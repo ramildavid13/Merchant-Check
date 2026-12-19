@@ -35,6 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import apikeys
 import cf
 
 VERSION = "1.0"
@@ -601,11 +602,12 @@ def edge_run(url, mode, out_png=None, timeout=20, cancel=None, hedge_after=7.0):
 
 # ---------------------------------------------------------------- helpers
 
-def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000):
+def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000, extra=None):
     """Returns (status, final_url, text). Raises on network error."""
     headers = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.8"}
     if accept:
         headers["Accept"] = accept
+    headers.update(extra or {})
     req = urllib.request.Request(url, headers=headers)
     ctx = ssl.create_default_context()
     try:
@@ -618,8 +620,8 @@ def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000):
         return e.code, url, body
 
 
-def get_json(url, timeout=TIMEOUT, accept="application/json"):
-    status, _, text = http_get(url, timeout=timeout, accept=accept)
+def get_json(url, timeout=TIMEOUT, accept="application/json", extra=None):
+    status, _, text = http_get(url, timeout=timeout, accept=accept, extra=extra)
     if status != 200:
         raise RuntimeError(f"HTTP {status}")
     return json.loads(text)
@@ -1105,7 +1107,7 @@ class Check:
     def urlscan(self):
         d = registrable(self.domain)
         try:
-            j = get_json(f"https://urlscan.io/api/v1/search/?q=domain:{d}&size=50")
+            j = get_json(f"https://urlscan.io/api/v1/search/?q=domain:{d}&size=50", extra=apikeys.urlscan_headers())
         except Exception as e:
             self.failed.append(f"urlscan.io axtarışı ({e})")
             self.rows["Reputasiya (urlscan)"] = ("yoxlanıla bilmədi", 0)
@@ -1124,6 +1126,9 @@ class Check:
             if pg.get("ip") and pg["ip"] not in SINKHOLE_IPS:
                 seen.setdefault(pg["ip"], pg.get("asnname", ""))
         self.data["urlscan_ips"] = list(seen.items())[:3]
+        self.data["urlscan_scans"] = [r.get("_id") or r["task"].get("uuid") for r in
+                                      sorted(res, key=lambda r: (r.get("task") or {}).get("time", ""), reverse=True)
+                                      if (r.get("_id") or (r.get("task") or {}).get("uuid"))][:5]
         self.rows["Reputasiya (urlscan)"] = (
             f"{j.get('total', 0)} köhnə skan" + (f", ilk: {times[0]}" if times else "") +
             f", malicious: {len(mal)}", pts)
@@ -1857,15 +1862,142 @@ class Check:
                + (" · səhifə kodu pulsuz hesabda verilmir (yalnız screenshot)" if info.get("no_dom") else ""))
         self.deep["Cloudflare URL Scanner"] = (txt, pts)
 
+    # ------------------------------------------------------------ threat intel APIs (free keys)
+    def abusech(self):
+        """URLhaus (malicious URLs, Spamhaus/SURBL) + ThreatFox (phishing / malware infrastructure)."""
+        if not apikeys.get("abusech"):
+            return
+        reg = registrable(self.domain)
+        if any(reg in doms for doms in OFFICIAL_SITES.values()):
+            self.deep["Təhdid bazaları (abuse.ch)"] = ("rəsmi bank / brend saytıdır, yoxlanmadı", 0)
+            return
+        parts, pts = [], 0
+        try:
+            j = apikeys.urlhaus_host(reg)
+            n = int((j or {}).get("url_count") or 0) if isinstance(j, dict) else 0
+            if n > 100:                                  # big platform (hosting, file sharing): info only
+                parts.append(f"URLhaus: {n} URL — paylaşılan platformadır, bal verilmədi")
+            elif n:
+                online = sum(1 for u in j.get("urls", []) if u.get("url_status") == "online")
+                parts.append(f"URLhaus: {n} zərərli URL (indi aktiv: {online})")
+                pts += 30
+                self.add(30, f"URLhaus bazasında bu domendə {n} zərərli URL var (aktiv: {online})")
+            bl = (j or {}).get("blacklists") or {} if isinstance(j, dict) else {}
+            listed = [f"{k.replace('_', ' ').upper()}: {v}" for k, v in bl.items() if v and v != "not listed"]
+            if listed and n <= 100:
+                parts.append("blok siyahısı: " + ", ".join(listed))
+                if pts < 30:
+                    pts = 30
+                    self.add(30, "Domen blok siyahısındadır: " + ", ".join(listed))
+            if not n and not listed:
+                parts.append("URLhaus: tapılmadı")
+        except Exception as e:
+            self.failed.append(f"URLhaus ({e})"[:120])
+        try:
+            j = apikeys.threatfox_search(reg)
+            hits = []
+            if isinstance(j, dict) and j.get("query_status") == "ok":
+                for it in j.get("data") or []:
+                    ioc = str(it.get("ioc", "")).lower()
+                    host = urllib.parse.urlparse(ioc if "://" in ioc else "//" + ioc).hostname or ""
+                    if host and registrable(host) == reg:
+                        hits.append(f"{it.get('threat_type_desc') or it.get('threat_type')}"
+                                    f"{' (' + it['malware_printable'] + ')' if it.get('malware_printable') else ''}")
+            if hits:
+                kinds = sorted(set(hits))[:3]
+                parts.append("ThreatFox: " + "; ".join(kinds))
+                pts += 40
+                self.add(40, "ThreatFox bazasında bu domen təhdid göstəricisi (IOC) kimi qeydə alınıb: " + "; ".join(kinds))
+            else:
+                parts.append("ThreatFox: tapılmadı")
+        except Exception as e:
+            self.failed.append(f"ThreatFox ({e})"[:120])
+        self.data["abusech_bad"] = pts > 0
+        if pts:
+            self.data["urlscan_bad"] = True               # no "old clean domain" bonus
+        self.deep["Təhdid bazaları (abuse.ch)"] = ("; ".join(parts) or "yoxlanmadı", pts)
+
+    def ipintel(self):
+        """The site's IP: AbuseIPDB reports (key) + Shodan InternetDB open ports / tags (no key)."""
+        d = self.data
+        ips = [ip for ip in d.get("dns", {}).get("A", []) if ip not in SINKHOLE_IPS]
+        if d.get("sinkhole") or not ips:
+            ips = [ip for ip, _ in d.get("urlscan_ips", [])]
+        if not ips:
+            return
+        ip = ips[0]
+        net = d.get("network") or {}
+        blob = f"{net.get('name', '')} {net.get('org', '')}".lower()
+        if any(s in blob for s in SHARED_NETS):
+            self.deep["IP reputasiyası"] = (f"{ip}: paylaşılan CDN / platforma ({net.get('org') or net.get('name')}), "
+                                            "IP reputasiyası sayta aid deyil", 0)
+            return
+        parts, pts = [], 0
+        if apikeys.get("abuseipdb"):
+            try:
+                a = apikeys.abuseipdb_check(ip)
+                sc, rep_n = int(a.get("abuseConfidenceScore") or 0), int(a.get("totalReports") or 0)
+                parts.append(f"AbuseIPDB: risk {sc}%, {rep_n} şikayət" + (f", {a['usageType']}" if a.get("usageType") else "")
+                             + (", Tor" if a.get("isTor") else ""))
+                d["abuseipdb"] = {"score": sc, "reports": rep_n}
+                if sc >= 50:
+                    pts += 20
+                    self.add(20, f"Saytın IP-si ({ip}) AbuseIPDB-də yüksək riskli: {sc}%, {rep_n} şikayət")
+                elif sc >= 10 and rep_n >= 5:
+                    pts += 10
+                    self.add(10, f"Saytın IP-si ({ip}) haqqında AbuseIPDB-də {rep_n} şikayət var")
+                if a.get("isTor"):
+                    pts += 10
+                    self.add(10, f"Sayt Tor çıxış nöqtəsində yerləşir ({ip})")
+            except Exception as e:
+                self.failed.append(f"AbuseIPDB ({e})"[:120])
+        try:
+            s = apikeys.internetdb(ip)
+            if s:
+                ports = s.get("ports") or []
+                tags = s.get("tags") or []
+                vulns = s.get("vulns") or []
+                names = s.get("hostnames") or []
+                parts.append(f"Shodan: portlar {', '.join(map(str, ports[:8])) or '—'}"
+                             + (f"; teqlər: {', '.join(tags)}" if tags else "")
+                             + (f"; {len(vulns)} məlum zəiflik" if vulns else "")
+                             + (f"; bu IP-də {len(names)} ad" if len(names) > 1 else ""))
+                bad_tags = [t for t in tags if t in ("malware", "c2", "compromised", "botnet")]
+                if bad_tags:
+                    pts += 20
+                    self.add(20, f"Shodan IP-ni '{', '.join(bad_tags)}' kimi işarələyib ({ip})")
+                d["internetdb"] = {"ports": ports, "tags": tags, "vulns": len(vulns)}
+            else:
+                parts.append("Shodan: məlumat yoxdur")
+        except apikeys.Blocked:
+            parts.append("Shodan: bank şəbəkəsində bloklanıb")
+        except Exception as e:
+            self.failed.append(f"Shodan InternetDB ({e})"[:120])
+        if parts:
+            self.deep["IP reputasiyası"] = (f"{ip} — " + "; ".join(parts), pts)
+
     def cf_followup(self):
         """When the site could not be opened from the bank: check Cloudflare's copy of the page."""
-        dom_ = self.data.get("cf_dom")
+        d = self.data
+        dom_, where = d.get("cf_dom"), "Cloudflare skanı"
+        unreadable = d.get("_blocked") or not (d.get("html") or "").strip()
+        if not dom_ and unreadable and apikeys.get("urlscan"):
+            for uuid in d.get("urlscan_scans", [])[:3]:      # newest first; read only, no new scan
+                try:
+                    dom_ = apikeys.urlscan_dom(uuid)
+                except Exception:
+                    continue
+                if dom_ and len(dom_) > 200:
+                    where = "urlscan skanı"
+                    d["us_dom_scan"] = uuid
+                    break
+                dom_ = None
         if not dom_:
             return
-        self._scan_dom(dom_, "Cloudflare skanı")
+        self._scan_dom(dom_, where)
         self.kit(pages=[(f"https://{self.domain}/", dom_)])
-        if self.data.get("kit") is not None:
-            self.data["kit_source"] = "Cloudflare skanından"
+        if d.get("kit") is not None:
+            d["kit_source"] = f"{where}ndan"
 
     # ---------------------------------------------------------------- shared: the site's own JS bundles
     def _site_js(self, pages):
@@ -2211,7 +2343,8 @@ class Check:
             bad = [r["domain"] for r in lk if r["feed"] or r["malicious"]]
             facts.append(("Bağlı saytlar (şəbəkə)", (f"{len(lk)} domen" + (f", {len(bad)} phishing" if bad else "") + ": " +
                                                      ", ".join(r["domain"] for r in lk[:5])) if lk else "tapılmadı"))
-        for key in ("Cloudflare Radar", "Cloudflare URL Scanner", "Şirkət reyestri (UK)", "Rəylərdə şikayətlər"):
+        for key in ("Cloudflare Radar", "Cloudflare URL Scanner", "Təhdid bazaları (abuse.ch)", "IP reputasiyası",
+                    "Şirkət reyestri (UK)", "Rəylərdə şikayətlər"):
             if key in self.deep:
                 facts.append((key, self.deep[key][0]))
         if self.verdict.startswith("❌"):
@@ -2431,7 +2564,9 @@ STEP_NAMES = {
     "complaints": "rəylərdə şikayətlər",
     "cf_radar": "Cloudflare Radar (populyarlıq, kateqoriya)",
     "cf_scan": "Cloudflare URL Scanner (sayt Cloudflare-də açılır)",
-    "cf_followup": "Cloudflare skanında kart / kit yoxlaması",
+    "cf_followup": "Cloudflare / urlscan skanında kart / kit yoxlaması",
+    "abusech": "abuse.ch: URLhaus + ThreatFox",
+    "ipintel": "IP reputasiyası: AbuseIPDB + Shodan",
 }
 
 
@@ -2462,9 +2597,9 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     background = [c.crtsh] + ([c.wayback, c.cf_scan] if deep else [])
     waves = [
         [c.normalize],
-        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar],
+        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
-        [c.brand_content, c.fakeshop] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
+        [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription, c.kit] + ([c.registry, c.complaints] if deep else []),
         [c.payment_flow],
     ]

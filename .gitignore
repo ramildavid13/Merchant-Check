@@ -8,3 +8,6 @@ history.jsonl
 *.png
 cloudflare.dat
 *.dat
+# açarlı komanda quraşdırıcısı: GitHub-a getməməlidir
+Merchant Check Setup (komanda).cmd
+team_keys.json

@@ -9,6 +9,9 @@ Bütün proqram faylları bu .cmd faylının içinə (zip + base64) yerləşdiri
         ortaq qovluq: komanda eyni tarixçəni və nəzarət siyahısını görür, yeniləmələr oradan gəlir
     python build_setup.py --publish "\\\\server\\share\\MerchantCheck"
         yeni versiyanı ortaq qovluğa qoyur: hamının proqramı "Yenilə" təklif edəcək
+    python build_setup.py --team-keys
+        "Merchant Check Setup (komanda).cmd" düzəldir: içində SİZİN Cloudflare / API açarlarınız var,
+        əməkdaş klikləyən kimi hamısı işləyir. Bu fayl yalnız bank daxilində paylaşılır, GitHub-a düşmür (.gitignore).
 """
 import shutil
 import argparse
@@ -20,7 +23,8 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "Merchant Check.pyw",
+TEAM_SETUP = "Merchant Check Setup (komanda).cmd"     # contains keys: never commit (see .gitignore)
+FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw",
          "README.md", "TELIMAT.md"]
 
 PS = r'''
@@ -103,7 +107,23 @@ CMD_HEAD = (
 )
 
 
-def build(shared="", out=None):
+def team_keys():
+    """The builder's own keys (from this PC's encrypted files) for the team Setup."""
+    import sys
+    sys.path.insert(0, str(HERE))
+    import apikeys
+    import cf
+    keys = {}
+    acc, tok, _ = cf.load_creds()
+    if tok:
+        keys["cloudflare"] = {"account_id": acc, "token": tok}
+    for name in apikeys.SERVICES:
+        if apikeys.get(name):
+            keys[name] = apikeys.get(name)
+    return keys
+
+
+def build(shared="", out=None, keys=None):
     cfg_path = HERE / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {"render": True}
     if shared:
@@ -116,13 +136,17 @@ def build(shared="", out=None):
         for f in FILES:
             z.write(HERE / f, f)
         z.writestr("config.json", json.dumps(cfg, ensure_ascii=False, indent=2))
+        if keys:                          # imported into each user's DPAPI file on first start, then deleted
+            z.writestr("team_keys.json", json.dumps(keys))
     payload = base64.b64encode(buf.getvalue()).decode()
     version = dt.datetime.now().strftime("%Y.%m.%d-%H%M")
     lines = "\r\n".join(payload[i:i + 76] for i in range(0, len(payload), 76))
     script = (PS.replace("__VERSION__", version)
               .replace("$ErrorActionPreference", "$payload = @'\r\n" + lines + "\r\n'@ -replace '\\s',''\r\n"
                        "$ErrorActionPreference", 1))
-    out = Path(out) if out else HERE / "Merchant Check Setup.cmd"
+    out = Path(out) if out else HERE / (TEAM_SETUP if keys else "Merchant Check Setup.cmd")
+    if keys and out.name == "Merchant Check Setup.cmd":
+        raise SystemExit("Açarlı Setup bu adla saxlanmaz: bu fayl GitHub-a gedir.")
     out.write_bytes((CMD_HEAD + "##PS-START\r\n" + script.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8"))
     return out, version
 
@@ -142,8 +166,14 @@ if __name__ == "__main__":
                     help="ortaq qovluq: tarixçə, nəzarət siyahısı və yeniləmələr (məs. \\\\server\\share\\MerchantCheck)")
     ap.add_argument("--publish", default="", help="yeni versiyanı bu ortaq qovluğa qoy")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--team-keys", action="store_true", help="açarlarınızı komanda Setup-ına əlavə et (yalnız bank daxili)")
     a = ap.parse_args()
-    path, ver = build(a.shared or a.publish, a.out)
+    keys = team_keys() if a.team_keys else None
+    if a.team_keys and not keys:
+        raise SystemExit("Bu kompüterdə saxlanmış açar yoxdur (⚙ Cloudflare / ⚙ API açarları).")
+    path, ver = build(a.shared or a.publish, a.out, keys)
+    if keys:
+        print("Açarlar daxildir:", ", ".join(keys), "— faylı yalnız bank daxilində paylaşın.")
     print(f"Hazırdır: {path}  (versiya {ver}, {path.stat().st_size // 1024} KB)")
     if a.publish:
         print(f"Ortaq qovluğa qoyuldu: {publish(path, ver, a.publish)}")

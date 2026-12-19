@@ -4,9 +4,11 @@ Sayt, descriptor və ya merchant adını yaz, Enter bas, nəticəni gör.
 "PDF report" qısa reportu Downloads\\Merchant Reports qovluğuna saxlayır.
 Yalnız domen / ad yoxlanır — PAN / MID / müştəri məlumatı yazmayın.
 """
+import base64
 import ctypes
 import datetime as dt
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +22,11 @@ from merchant_check import analyze, STEP_NAMES  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
 import cf  # noqa: E402
+import apikeys  # noqa: E402
+try:
+    apikeys.import_team_keys()      # keys shared via the team Setup → this user's encrypted files
+except Exception:
+    pass
 import updater  # noqa: E402
 import watch  # noqa: E402
 
@@ -28,23 +35,23 @@ try:                                    # sharp text on high-DPI screens
 except Exception:
     pass
 
-# SOC palette: dark, easy on the eyes for 24/7 monitoring; ABB blue as the accent
-ABB = "#2F80ED"          # accent (ABB blue, brighter for a dark background)
-ABB_DARK = "#2569C9"
-ABB_DEEP = "#1B4F99"
-ABB_LIGHT = "#58A5EB"
-ABB_TINT = "#1A2C45"     # hover / tab bar
-HEAD = "#08111F"         # header
-BG = "#0B1626"           # page
-CARD = "#12223A"         # panels
-CARD2 = "#172A46"        # inner tiles
-INK = "#E6EEF8"
-TEXT2 = "#9DB0C8"
-MUTED = "#61748D"
-LINE = "#22374F"
-LINE2 = "#2E4766"
-GREEN, AMBER, RED = "#4ADE80", "#FBBF24", "#F87171"
-TINT_G, TINT_A, TINT_R = "#10301F", "#33280E", "#3A161B"
+# Modern dark palette (neutral surfaces, ABB blue as the only accent) — easy on the eyes for 24/7 monitoring
+ABB = "#2F80ED"          # accent (ABB blue)
+ABB_DARK = "#286FD6"
+ABB_DEEP = "#1E4F94"
+ABB_LIGHT = "#79AEF7"
+ABB_TINT = "#172338"     # hover / selected
+HEAD = "#0F141B"         # header
+BG = "#0B0F14"           # page
+CARD = "#141A22"         # panels
+CARD2 = "#1A212B"        # inputs, inner tiles
+INK = "#E8EDF3"
+TEXT2 = "#9BA7B6"
+MUTED = "#687587"
+LINE = "#232B36"
+LINE2 = "#2F3946"
+GREEN, AMBER, RED = "#3FB97A", "#E3A93A", "#F0605A"
+TINT_G, TINT_A, TINT_R = "#0F2219", "#261F10", "#2A1416"
 THEME = {  # color, tint, label, word
     "✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
     "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
@@ -60,10 +67,491 @@ def hover(btn, normal, over):
     btn.bind("<Leave>", lambda e: btn["state"] != "disabled" and btn.config(bg=normal))
 
 
+# ---------------------------------------------------------------- modern widgets: rounded cards, buttons, icons
+ICON_FONT = "Segoe MDL2 Assets"          # set to Segoe Fluent Icons (Windows 11) after the window exists
+ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE890", "check": "\uE73E",
+         "list": "\uE8FD", "settings": "\uE713", "key": "\uE8D7", "cloud": "\uE753", "close": "\uE711",
+         "shield": "\uEA18", "refresh": "\uE72C", "excel": "\uE9F9", "save": "\uE74E", "delete": "\uE74D",
+         "copy": "\uE8C8", "clock": "\uE823", "globe": "\uE774", "warn": "\uE7BA", "alarm": "\uEA8F",
+         "remove": "\uE738", "done": "\uE930", "chart": "\uE9D2",
+         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3"}
+
+
+def blend(c1, c2, a):
+    """Mix two #rrggbb colours: a=1 → c1, a=0 → c2."""
+    x = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    y = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(p * a + q * (1 - a)):02x}" for p, q in zip(x, y))
+
+
+def round_pts(x1, y1, x2, y2, r):
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+    return [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+
+
+def parent_bg(w):
+    try:
+        return w.cget("bg")
+    except tk.TclError:
+        return BG
+
+
+class Card(tk.Canvas):
+    """Rounded panel. Children go into .body (a Frame); the card grows with its content."""
+
+    def __init__(self, master, fill=CARD, border=LINE, radius=12, fit_width=False, cursor="", **kw):
+        super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, height=8, width=8,
+                         cursor=cursor, **kw)
+        self.fill, self.border, self.radius, self.fit_width = fill, border, radius, fit_width
+        self.inset = int(radius * 0.3) + 2           # keeps the body off the rounded corners
+        self.body = tk.Frame(self, bg=fill, cursor=cursor)
+        self._shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=24, fill=fill, outline=border)
+        self._win = self.create_window(self.inset, self.inset, window=self.body, anchor="nw")
+        self.bind("<Configure>", self._redraw)
+        self.body.bind("<Configure>", self._fit)
+
+    def _fit(self, e=None):
+        h = self.body.winfo_reqheight() + 2 * self.inset
+        if int(float(self.cget("height"))) != h:
+            super().configure(height=h)
+        if self.fit_width:
+            w = self.body.winfo_reqwidth() + 2 * self.inset
+            if int(float(self.cget("width"))) != w:
+                super().configure(width=w)
+
+    def _redraw(self, e=None):
+        w, h = self.winfo_width(), self.winfo_height()
+        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, self.radius))
+        if not self.fit_width:
+            self.itemconfigure(self._win, width=max(1, w - 2 * self.inset))
+
+    def set_colors(self, fill=None, border=None):
+        if fill:
+            self.fill = fill
+            self.body.config(bg=fill)
+            self.itemconfigure(self._shape, fill=fill)
+        if border:
+            self.border = border
+            self.itemconfigure(self._shape, outline=border)
+
+    def refit(self):
+        self.body.update_idletasks()
+        self._fit()
+
+
+BTN_KINDS = {  # fill, hover fill, text, border
+    "primary": (ABB, ABB_DARK, "#FFFFFF", None),
+    "secondary": (CARD2, LINE2, INK, LINE2),
+    "ghost": (None, CARD2, TEXT2, None),
+    "danger": (None, TINT_R, RED, LINE2),
+    "success": (GREEN, blend(GREEN, "#000000", 0.85), "#08140E", None),
+    "warning": (AMBER, blend(AMBER, "#000000", 0.85), "#1A1306", None),
+}
+
+
+class RoundButton(tk.Canvas):
+    """Flat rounded button with an optional Segoe icon. config(text=, icon=, state=, command=) like tk.Button."""
+
+    def __init__(self, master, text="", icon=None, kind="secondary", command=None, size=10, bold=True,
+                 padx=14, pady=7, radius=8, state="normal"):
+        super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, cursor="hand2")
+        self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
+        self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
+        self.font = tkfont.Font(root=master, family=F, size=size, weight="bold" if bold else "normal")
+        self.ifont = tkfont.Font(root=master, family=ICON_FONT, size=size)
+        self._shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=24)
+        self._ic = self.create_text(0, 0, font=self.ifont, anchor="w")
+        self._tx = self.create_text(0, 0, font=self.font, anchor="w")
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<ButtonRelease-1>", self._click)
+        self._layout()
+
+    def _set_hover(self, on):
+        self._hover = on
+        self._paint()
+
+    def _click(self, e):
+        if self._state != "disabled" and self._cmd and 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
+            self._cmd()
+
+    def invoke(self):
+        if self._state != "disabled" and self._cmd:
+            self._cmd()
+
+    def _layout(self):
+        ic = ICONS.get(self._icon, self._icon or "")
+        tw = self.font.measure(self._text) if self._text else 0
+        iw = self.ifont.measure(ic) if ic else 0
+        gap = 8 if (tw and iw) else 0
+        h = self._fixed_h or (self.font.metrics("linespace") + 2 * self._pady)
+        w = tw + iw + gap + 2 * self._padx
+        super().configure(width=w, height=h)
+        x = self._padx
+        self.itemconfigure(self._ic, text=ic)
+        self.coords(self._ic, x, h / 2 + 1)
+        self.itemconfigure(self._tx, text=self._text)
+        self.coords(self._tx, x + iw + gap, h / 2)
+        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, self._radius))
+        self._paint()
+
+    def _paint(self):
+        fill, hov, fg, border = BTN_KINDS[self._kind]
+        bg = parent_bg(self.master)
+        if self._state == "disabled":
+            f, o, c = (CARD2 if fill else bg), (LINE if (fill or border) else bg), MUTED
+            super().configure(cursor="arrow")
+        else:
+            f = (hov if self._hover else fill) or bg
+            o, c = (border or f), (INK if (self._hover and self._kind == "ghost") else fg)
+            super().configure(cursor="hand2")
+        self.itemconfigure(self._shape, fill=f, outline=o)
+        self.itemconfigure(self._ic, fill=c)
+        self.itemconfigure(self._tx, fill=c)
+
+    def set_height(self, h):
+        if h > 10 and h != self._fixed_h:
+            self._fixed_h = h
+            self._layout()
+
+    def configure(self, cnf=None, **kw):
+        if cnf:
+            kw.update(cnf)
+        relayout = False
+        for k, attr in (("text", "_text"), ("icon", "_icon"), ("kind", "_kind")):
+            if k in kw:
+                setattr(self, attr, kw.pop(k))
+                relayout = True
+        if "command" in kw:
+            self._cmd = kw.pop("command")
+        if "state" in kw:
+            self._state = kw.pop("state")
+            relayout = True
+        if "bg" in kw:
+            super().configure(bg=kw.pop("bg"))
+            relayout = True
+        if kw:
+            super().configure(**kw)
+        if relayout:
+            self._layout()
+
+    config = configure
+
+    def cget(self, key):
+        return {"text": self._text, "state": self._state, "command": self._cmd}.get(key) if key in (
+            "text", "state", "command") else super().cget(key)
+
+
+def field(parent, textvariable=None, show="", font_size=10, icon=None):
+    """Rounded input box. Returns (card, entry); the border turns blue while typing."""
+    box = Card(parent, fill=CARD2, border=LINE2, radius=8)
+    if icon:
+        tk.Label(box.body, text=ICONS[icon], font=(ICON_FONT, font_size), bg=CARD2, fg=MUTED).pack(side="left", padx=(8, 0))
+    e = tk.Entry(box.body, textvariable=textvariable, show=show, font=(F, font_size), relief="flat", bd=0,
+                 bg=CARD2, fg=INK, insertbackground=INK, highlightthickness=0, selectbackground=ABB)
+    e.pack(side="left", fill="x", expand=True, padx=8, ipady=4)
+    e.bind("<FocusIn>", lambda ev: box.set_colors(border=ABB), add="+")
+    e.bind("<FocusOut>", lambda ev: box.set_colors(border=LINE2), add="+")
+    return box, e
+
+
+class PopupMenu:
+    """Context menu drawn in the app's own style (rounded, icons, smooth hover) instead of the
+    old Windows menu, which looks blocky on a dark theme. Same calls as tk.Menu: add_command / add_separator / tk_popup."""
+    KEY = "#010203"                                   # transparent colour → rounded corners
+
+    def __init__(self, master, **_):
+        self.master, self.items = master, []
+
+    def add_command(self, label, command=None, state="normal", icon=None):
+        self.items.append((label, command, state, icon))
+
+    def add_separator(self):
+        self.items.append(None)
+
+    def grab_release(self):
+        pass
+
+    def tk_popup(self, x, y):
+        PopupMenu.close_open()
+        win = tk.Toplevel(self.master)
+        win.overrideredirect(True)
+        win.configure(bg=self.KEY)
+        try:
+            win.wm_attributes("-transparentcolor", self.KEY)
+            win.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        PopupMenu.current = win
+        card_ = Card(win, fill=CARD2, border=LINE2, radius=10, fit_width=True)
+        card_.configure(bg=self.KEY)
+        card_.pack()
+        box = tk.Frame(card_.body, bg=CARD2)
+        box.pack(padx=4, pady=4)
+        fnt = (F, 9)
+        for it in self.items:
+            if it is None:
+                tk.Frame(box, bg=LINE2, height=1).pack(fill="x", padx=8, pady=4)
+                continue
+            label, cmd, st, icon = it
+            on = st != "disabled"
+            row_ = tk.Frame(box, bg=CARD2, cursor="hand2" if on else "arrow")
+            row_.pack(fill="x")
+            ic = tk.Label(row_, text=ICONS.get(icon, ""), font=(ICON_FONT, 9), width=2, bg=CARD2,
+                          fg=TEXT2 if on else LINE2)
+            ic.pack(side="left", padx=(8, 4), pady=6)
+            lb = tk.Label(row_, text=label, font=fnt, bg=CARD2, fg=INK if on else MUTED, anchor="w")
+            lb.pack(side="left", fill="x", expand=True, padx=(0, 18), pady=6)
+            parts = (row_, ic, lb)
+            if on:
+                def enter(e, parts=parts):
+                    for w in parts:
+                        w.config(bg=ABB_TINT)
+                    parts[1].config(fg=ABB_LIGHT)
+
+                def leave(e, parts=parts):
+                    for w in parts:
+                        w.config(bg=CARD2)
+                    parts[1].config(fg=TEXT2)
+
+                def click(e, cmd=cmd):
+                    PopupMenu.close_open()
+                    try:
+                        self.master.focus_set()       # back to the field / text the menu belongs to
+                    except tk.TclError:
+                        pass
+                    if cmd:
+                        cmd()
+                for w in parts:
+                    w.bind("<Enter>", enter)
+                    w.bind("<Leave>", leave)
+                    w.bind("<ButtonRelease-1>", click)
+        win.update_idletasks()
+        card_.refit()
+        win.update_idletasks()
+        w_, h_ = win.winfo_reqwidth(), win.winfo_reqheight()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        x = min(x, sw - w_ - 4)
+        y = y if y + h_ < sh - 40 else y - h_
+        win.geometry(f"+{x}+{y}")
+        win.bind("<Escape>", lambda e: PopupMenu.close_open())
+        win.bind("<FocusOut>", lambda e: win.after(80, lambda: PopupMenu.close_if_unfocused(win)))
+        win.focus_force()
+
+    current = None
+
+    @staticmethod
+    def close_open():
+        w = PopupMenu.current
+        PopupMenu.current = None
+        if w is not None:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
+    @staticmethod
+    def close_if_unfocused(win):
+        try:
+            f = win.focus_get()
+        except (tk.TclError, KeyError):
+            f = None
+        if f is None or str(f).split(".")[1:2] != str(win).split(".")[1:2]:
+            if PopupMenu.current is win:
+                PopupMenu.close_open()
+
+
+def section_title(parent, text, bg=BG, icon=None):
+    row_ = tk.Frame(parent, bg=bg)
+    if icon:
+        tk.Label(row_, text=ICONS[icon], font=(ICON_FONT, 9), bg=bg, fg=MUTED).pack(side="left", padx=(0, 6))
+    tk.Label(row_, text=text, bg=bg, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(side="left")
+    return row_
+
+
+# ---------------------------------------------------------------- selectable text (copy with mouse / Ctrl+C)
+def copy_text(s):
+    root.clipboard_clear()
+    root.clipboard_append(s)
+    status.config(text="✓ Kopyalandı", fg=GREEN)
+    root.after(2500, lambda: status.cget("text") == "✓ Kopyalandı" and status.config(text=""))
+
+
+def result_text():
+    """The whole result as plain text, for pasting into a ticket (JIRA / OTRS)."""
+    c = state.get("check")
+    if not c:
+        return ""
+    lines = [f"Merchant Check: {c.domain}", f"Nəticə: {c.verdict}   Risk score: {c.total}   Dispute riski: {c.dispute}"]
+    reasons = [txt for pts, txt in sorted(c.findings, key=lambda x: -x[0]) if pts > 0][:6]
+    if reasons:
+        lines.append("Əsas səbəblər:")
+        lines += [f"- {r}" for r in reasons]
+    return "\n".join(lines)
+
+
+class SelLabel(tk.Text):
+    """Looks like a Label, but the text can be selected with the mouse and copied (Ctrl+C or right click)."""
+    instances = []
+
+    def __init__(self, master, text="", wraplength=0, anchor=None, justify="left", font=None, width=None, **kw):
+        self._font = tkfont.Font(root=master, font=font or (F, 9))
+        self._wrap_px, self._text = wraplength, ""
+        kw.setdefault("bg", CARD)
+        kw.setdefault("fg", INK)
+        super().__init__(master, font=self._font, relief="flat", bd=0, highlightthickness=0, padx=0, pady=0,
+                         height=1, width=1, wrap="word" if wraplength else "none", cursor="xterm", takefocus=0,
+                         insertwidth=0, selectbackground=ABB, selectforeground="white",
+                         inactiveselectbackground=ABB_DEEP, **kw)
+        self.tag_configure("j", justify=justify)
+        SelLabel.instances.append(self)
+        self.bind("<Destroy>", lambda e: e.widget is self and self in SelLabel.instances and SelLabel.instances.remove(self))
+        self.bind("<Button-3>", self._menu)
+        self.bind("<Button-1>", lambda e: self.focus_set(), add="+")    # disabled Text gets no focus by itself
+        self.bind("<Control-c>", self._copy_sel)
+        self.bind("<Control-C>", self._copy_sel)
+        self.bind("<Control-a>", lambda e: (self.tag_add("sel", "1.0", "end-1c"), "break")[1])
+        self.bind("<Configure>", lambda e: self._fit_height())
+        self.bind("<FocusOut>", lambda e: self._menu_open or PopupMenu.current is not None or self.clear_sel())
+        self._menu_open = False
+        self._set(text)
+
+    def _set(self, text):
+        self._text = "" if text is None else str(text)
+        super().configure(state="normal")
+        self.delete("1.0", "end")
+        self.insert("1.0", self._text, "j")
+        super().configure(state="disabled")
+        self._fit()
+
+    def _fit(self):
+        zero = max(1, self._font.measure("0"))
+        widest = max((self._font.measure(l) for l in self._text.split("\n")), default=0)
+        px = min(widest, self._wrap_px) if self._wrap_px else widest
+        super().configure(width=max(1, -(-px // zero) + 1))
+        if self._wrap_px:                           # estimate now, exact count once laid out
+            rows = 0
+            for para in self._text.split("\n"):
+                cur, n = 0, 1
+                for w in para.split(" "):
+                    ww = self._font.measure(w + " ")
+                    if cur and cur + ww > px + zero:
+                        n, cur = n + 1, ww
+                    else:
+                        cur += ww
+                rows += n
+            super().configure(height=max(1, rows))
+        else:
+            super().configure(height=max(1, self._text.count("\n") + 1))
+
+    def _fit_height(self):
+        if self._wrap_px and self.winfo_width() > 20:
+            try:
+                n = self.count("1.0", "end", "displaylines")
+                n = n[0] if isinstance(n, tuple) else n
+                if n and int(self.cget("height")) != n:
+                    super().configure(height=n)
+            except tk.TclError:
+                pass
+
+    def clear_sel(self):
+        self.tag_remove("sel", "1.0", "end")
+
+    def _copy_sel(self, e=None):
+        try:
+            copy_text(self.get("sel.first", "sel.last"))
+        except tk.TclError:
+            pass
+        self.after(500, self.clear_sel)                 # brief highlight, then the selection goes away
+        return "break"
+
+    def _menu(self, e):
+        m = PopupMenu(self)
+        try:
+            sel = self.get("sel.first", "sel.last")
+        except tk.TclError:
+            sel = ""
+        if sel:
+            m.add_command(label="Seçiləni kopyala", icon="copy", command=lambda: (copy_text(sel), self.after(500, self.clear_sel)))
+        m.add_command(label="Bu mətni kopyala", icon="copy", command=lambda: copy_text(self._text))
+        if state.get("check"):
+            m.add_command(label="Bütün nəticəni kopyala (ticket üçün)", icon="list", command=lambda: copy_text(result_text()))
+        self._menu_open = True
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+            self._menu_open = False
+
+    def configure(self, cnf=None, **kw):
+        if cnf:
+            kw.update(cnf)
+        text = kw.pop("text", None)
+        kw.pop("anchor", None)
+        if "justify" in kw:
+            self.tag_configure("j", justify=kw.pop("justify"))
+        refit = False
+        if "font" in kw:
+            self._font = tkfont.Font(root=self, font=kw.pop("font"))
+            super().configure(font=self._font)
+            refit = True
+        if "wraplength" in kw:
+            self._wrap_px = kw.pop("wraplength")
+            super().configure(wrap="word" if self._wrap_px else "none")
+            refit = True
+        if kw:
+            super().configure(**kw)
+        if text is not None:
+            self._set(text)
+        elif refit:
+            self._fit()
+
+    config = configure
+
+    def cget(self, key):
+        return self._text if key == "text" else super().cget(key)
+
+
+# ---------------------------------------------------------------- Windows notification when a result is ready
+TOAST_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$e = [Security.SecurityElement]
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$($e::Escape($env:MC_TOAST_T))</text><text>$($e::Escape($env:MC_TOAST_B))</text></binding></visual><audio src='ms-winsoundevent:Notification.Default'/></toast>")
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def notify(title, body):
+    """Windows toast (bottom right) + blinking taskbar button when the window is not in front."""
+    try:
+        env = dict(os.environ, MC_TOAST_T=title, MC_TOAST_B=body)       # text goes in env vars, never into the script
+        enc = base64.b64encode(TOAST_PS.encode("utf-16-le")).decode()
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], env=env,
+                         creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+    try:
+        if root.focus_displayof() is None:
+            class FLASHWINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p), ("dwFlags", ctypes.c_uint),
+                            ("uCount", ctypes.c_uint), ("dwTimeout", ctypes.c_uint)]
+            hwnd = int(root.wm_frame(), 16)
+            fi = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x3 | 0xC, 0, 0)    # flash until the window is focused
+            ctypes.windll.user32.FlashWindowEx(ctypes.byref(fi))
+    except Exception:
+        pass
+
+
 def set_result(color, tint, title, sub):
-    for w in (res_body, verdict_lbl, sub_lbl):
+    result.set_colors(fill=tint, border=blend(color, tint, 0.45))
+    for w in (res_body, res_head, res_dot, verdict_lbl, sub_lbl):
         w.config(bg=tint)
-    res_strip.config(bg=color)
+    res_dot.config(fg=color)
     verdict_lbl.config(text=title, fg=color)
     sub_lbl.config(text=sub)
 
@@ -186,6 +674,7 @@ def show(c, err, scan=None):
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
                    err[:90] if err else "Ada uyğun sayt tapılmadı — domeni özünüz yazın")
         set_tiles(tile_values_empty())
+        notify("Merchant Check: sayt tapılmadı", state.get("raw") or "")
         return
     state["check"] = c
     key = (c.verdict.split() or ["?"])[0]
@@ -195,6 +684,7 @@ def show(c, err, scan=None):
                f"{prefix}{c.domain}   ·   risk score {c.total}   ·   dispute riski: {c.dispute}")
     set_tiles(tile_values(c))
     show_details(c)
+    notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
     prev = state["prev"] or history.find(c.domain)
     try:
         history.add(c, state["raw"])
@@ -255,8 +745,8 @@ def open_history():
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
     tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
-    q = tk.Entry(top, font=(F, 10), relief="flat", highlightthickness=1, highlightbackground=LINE2)
-    q.pack(side="left", fill="x", expand=True, padx=(6, 8), ipady=3)
+    q_box, q = field(top, icon="search")
+    q_box.pack(side="left", fill="x", expand=True, padx=(6, 8))
     foot_bar = tk.Frame(win, bg=BG)
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(F, 8), anchor="w")
@@ -302,8 +792,7 @@ def open_history():
         except Exception:
             pass
 
-    tk.Button(top, text="Excel-ə çıxar", font=(F, 9, "bold"), bg=ABB, fg="white", relief="flat", bd=0,
-              padx=12, pady=4, cursor="hand2", command=export).pack(side="left")
+    RoundButton(top, text="Excel-ə çıxar", icon="excel", kind="primary", size=9, command=export).pack(side="left")
     tree.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(0, 4))
     sb.pack(side="left", fill="y", pady=(0, 4), padx=(0, 12))
     q.bind("<KeyRelease>", fill)
@@ -320,10 +809,10 @@ watch_state = {"running": False}
 
 def update_watch_btn(c):
     if c is None:
-        watch_btn.config(state="disabled", text="👁  Nəzarətə al")
+        watch_btn.config(state="disabled", text="Nəzarətə al", icon="eye")
         return
     on = watch.is_watched(c.domain)
-    watch_btn.config(state="normal", text="✓  Nəzarətdədir — çıxar" if on else "👁  Nəzarətə al")
+    watch_btn.config(state="normal", text="Nəzarətdədir — çıxar" if on else "Nəzarətə al", icon="check" if on else "eye")
     update_watch_count()
 
 
@@ -349,6 +838,10 @@ def update_watch_count():
     except Exception:
         n = 0
     list_btn.config(text=f"Nəzarət siyahısı ({n})")
+    try:
+        stat_lbls["watch"].config(text=str(n))
+    except (NameError, KeyError):
+        pass
 
 
 def show_bar(bar, label, btn, text, btn_text, cmd, color):
@@ -445,7 +938,7 @@ def open_watchlist():
     for key, (color, _, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.pack(fill="both", expand=True, padx=12)
-    detail = tk.Label(win, text="", bg=BG, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=920)
+    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=920)
     detail.pack(fill="x", padx=12, pady=(6, 0))
     btns = tk.Frame(win, bg=BG)
     btns.pack(fill="x", padx=12, pady=8)
@@ -505,9 +998,8 @@ def open_watchlist():
 
     for text, cmd, primary in (("İndi hamısını yoxla", check_now, True), ("Dəyişiklikləri gördüm", ack, False),
                                ("Siyahıdan çıxar", remove_sel, False)):
-        tk.Button(btns, text=text, font=(F, 9, "bold"), bg=ABB if primary else CARD, fg="white" if primary else ABB,
-                  relief="flat", bd=0, highlightthickness=0 if primary else 1, highlightbackground=ABB,
-                  padx=12, pady=5, cursor="hand2", command=cmd).pack(side="left", padx=(0, 8))
+        RoundButton(btns, text=text, icon={"İndi hamısını yoxla": "refresh", "Dəyişiklikləri gördüm": "check"}.get(text, "remove"),
+                    kind="primary" if primary else "secondary", size=9, command=cmd).pack(side="left", padx=(0, 8))
     tk.Label(btns, text="İki dəfə klikləyin: əsas pəncərədə yoxla", bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
     tree.bind("<<TreeviewSelect>>", on_select)
     tree.bind("<Double-1>", open_in_main)
@@ -552,6 +1044,14 @@ def show_net(c):
     alarm = alarm or cf_bad
     if d.get("kit_source"):
         net_rows["kit"].config(text=net_rows["kit"].cget("text") + f"\n(mənbə: {d['kit_source']})")
+    intel = [c.deep[k] for k in ("Təhdid bazaları (abuse.ch)", "IP reputasiyası") if k in c.deep]
+    intel_bad = any(p > 0 for _, p in intel)
+    if intel:
+        net_rows["intel"].config(text="\n".join(x[:220] for x, _ in intel), fg=RED if intel_bad else INK)
+    else:
+        net_rows["intel"].config(text="nəticə yoxdur" + ("" if any(apikeys.get(n) for n in apikeys.SERVICES)
+                                                         else " — ⚙ API açarları ilə açar əlavə edin"), fg=MUTED)
+    alarm = alarm or intel_bad
     net_rows["reg"].config(text=(c.deep.get("Şirkət reyestri (UK)") or ("yoxlanmadı",))[0][:220], fg=INK)
     net_rows["rev"].config(text=(c.deep.get("Rəylərdə şikayətlər") or ("rəy tapılmadı",))[0][:220], fg=INK)
     tabs["net"][0].config(text="Şəbəkə və kit  ●" if alarm else "Şəbəkə və kit")
@@ -573,17 +1073,19 @@ def open_cf_settings():
              "Token bu kompüterdə Windows-un şifrələməsi (DPAPI) ilə saxlanır: yalnız sizin Windows istifadəçiniz "
              "aça bilir, Setup faylına və GitHub-a düşmür. Cloudflare-ə yalnız domen göndərilir, skanlar \"Unlisted\"-dir.")
     tk.Label(win, text=steps, bg=BG, fg=TEXT2, font=(F, 9), justify="left", wraplength=560).pack(anchor="w", padx=18)
-    form = tk.Frame(win, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-    form.pack(fill="x", padx=18, pady=12)
+    form_card = Card(win, radius=12)
+    form_card.pack(fill="x", padx=18, pady=12)
+    form = tk.Frame(form_card.body, bg=CARD)
+    form.pack(fill="x", padx=6, pady=6)
+    form.columnconfigure(1, weight=1)
     acc_var, tok_var = tk.StringVar(), tk.StringVar()
     acc, _, src = cf.load_creds()
     if acc:
         acc_var.set(acc)
     for row, (label, var, secret) in enumerate((("Account ID", acc_var, False), ("API token", tok_var, True))):
         tk.Label(form, text=label, bg=CARD, fg=INK, font=(F, 9, "bold")).grid(row=row, column=0, sticky="w", padx=12, pady=8)
-        e = tk.Entry(form, textvariable=var, font=(F, 10), width=46, relief="flat", highlightthickness=1,
-                     highlightbackground=LINE, highlightcolor=ABB, show="•" if secret else "")
-        e.grid(row=row, column=1, sticky="we", padx=(0, 12), pady=8)
+        fbox, e = field(form, textvariable=var, show="•" if secret else "")
+        fbox.grid(row=row, column=1, sticky="we", padx=(0, 12), pady=6)
     state_lbl = tk.Label(win, text=(f"✓ Qoşulub ({src}). Yeni token yazsanız, köhnəsi əvəzlənəcək." if src
                                     else "Hələ qoşulmayıb."),
                          bg=BG, fg=GREEN if src else TEXT2, font=(F, 9, "bold"), anchor="w", justify="left", wraplength=560)
@@ -629,19 +1131,83 @@ def open_cf_settings():
         tok_var.set("")
         state_lbl.config(text="Token bu kompüterdən silindi.", fg=TEXT2)
 
-    tk.Button(btns, text="Yoxla və saxla", font=(F, 10, "bold"), bg=ABB, fg="white", relief="flat", bd=0,
-              padx=16, pady=6, cursor="hand2", command=do_save).pack(side="left")
-    tk.Button(btns, text="Tokeni sil", font=(F, 9), bg=CARD, fg=RED, relief="flat", bd=0, highlightthickness=1,
-              highlightbackground=LINE, padx=12, pady=5, cursor="hand2", command=do_delete).pack(side="left", padx=8)
+    RoundButton(btns, text="Yoxla və saxla", icon="save", kind="primary", command=do_save).pack(side="left")
+    RoundButton(btns, text="Tokeni sil", icon="delete", kind="danger", size=9, command=do_delete).pack(side="left", padx=8)
+
+
+# ---------------------------------------------------------------- other API keys (urlscan, abuse.ch, AbuseIPDB)
+def open_api_settings():
+    win = tk.Toplevel(root)
+    win.title("Merchant Check — API açarları")
+    win.configure(bg=BG)
+    win.geometry("680x600")
+    win.resizable(False, False)
+    tk.Label(win, text="Pulsuz API açarları", bg=BG, fg=INK, font=(FD, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
+    tk.Label(win, text="Hər servisdə pulsuz hesab açın, açarı yaradın və aşağıya yapışdırın. Açarlar bu kompüterdə "
+                       "Windows şifrələməsi (DPAPI) ilə saxlanır, Setup faylına və GitHub-a düşmür. Servislərə yalnız "
+                       "domen və ya saytın IP-si göndərilir. Shodan InternetDB açarsızdır (bank şəbəkəsində bloklanıb, evdən işləyir).",
+             bg=BG, fg=TEXT2, font=(F, 9), justify="left", wraplength=620).pack(anchor="w", padx=18)
+    for name, info in apikeys.SERVICES.items():
+        box_card = Card(win, radius=12)
+        box_card.pack(fill="x", padx=18, pady=(10, 0))
+        box = box_card.body
+        top = tk.Frame(box, bg=CARD)
+        top.pack(fill="x", padx=12, pady=(8, 0))
+        tk.Label(top, text=info["title"], bg=CARD, fg=INK, font=(F, 10, "bold")).pack(side="left")
+        src = apikeys.source(name)
+        st = tk.Label(top, text=f"✓ qoşulub ({src})" if src else "qoşulmayıb", bg=CARD,
+                      fg=GREEN if src else MUTED, font=(F, 9, "bold"))
+        st.pack(side="right")
+        tk.Label(box, text=f"Verir: {info['gives']}\nAçar: {info['site']}", bg=CARD, fg=TEXT2, font=(F, 8),
+                 justify="left", anchor="w").pack(fill="x", padx=12)
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x", padx=12, pady=8)
+        var = tk.StringVar()
+        kbox, _ = field(row, textvariable=var, show="•", icon="key")
+        kbox.pack(side="left", fill="x", expand=True)
+
+        def do_save(name=name, var=var, st=st):
+            k = var.get().strip()
+            if not k:
+                st.config(text="açarı yazın", fg=AMBER)
+                return
+            st.config(text="yoxlanır…", fg=TEXT2)
+
+            def job():
+                ok, msg = apikeys.verify(name, k)
+
+                def done():
+                    if not win.winfo_exists():
+                        return
+                    if ok:
+                        try:
+                            apikeys.save(name, k)
+                        except Exception as e:
+                            st.config(text=f"saxlanmadı: {e}"[:60], fg=RED)
+                            return
+                        var.set("")
+                        st.config(text="✓ saxlandı, işləyir", fg=GREEN)
+                    else:
+                        st.config(text=f"✗ {msg}"[:70], fg=RED)
+                root.after(0, done)
+            threading.Thread(target=job, daemon=True).start()
+
+        def do_delete(name=name, var=var, st=st):
+            apikeys.delete(name)
+            var.set("")
+            st.config(text="silindi", fg=TEXT2)
+
+        RoundButton(row, text="Yoxla və saxla", icon="save", kind="primary", size=9, command=do_save).pack(side="left", padx=(8, 0))
+        RoundButton(row, text="Sil", icon="delete", kind="danger", size=9, padx=10, command=do_delete).pack(side="left", padx=(6, 0))
 
 
 def select_tab(name):
     for key, (btn, frame) in tabs.items():
         on = key == name
-        btn.config(bg=CARD if on else ABB_TINT, fg=ABB if on else TEXT2,
-                   font=(F, 9, "bold") if on else (F, 9))
+        btn.config(fg=INK if on else TEXT2, font=(F, 9, "bold") if on else (F, 9))
+        tab_lines[key].config(bg=ABB if on else CARD)
         frame.pack_forget()
-    tabs[name][1].pack(fill="x", padx=12, pady=(6, 8))
+    tabs[name][1].pack(fill="x", padx=16, pady=(10, 12))
 
 
 def show_details(c):
@@ -717,10 +1283,19 @@ def done(path, err):
 # ---------------------------------------------------------------- layout
 root = tk.Tk()
 _fams = set(tkfont.families(root))
-if "Segoe UI Variable Text" in _fams:                 # Windows 11: cleaner, more modern Segoe
-    F, FD = "Segoe UI Variable Text", "Segoe UI Variable Display"
+# semibold cuts: the regular Segoe weights look too thin on a dark background
+if "Segoe UI Variable Text Semibold" in _fams:        # Windows 11
+    F = "Segoe UI Variable Text Semibold"
+    FD = "Segoe UI Variable Display Semib" if "Segoe UI Variable Display Semib" in _fams else F
+elif "Segoe UI Semibold" in _fams:                    # Windows 10
+    F = FD = "Segoe UI Semibold"
 if "Cascadia Mono" in _fams:
     MONO = "Cascadia Mono"
+if "Segoe Fluent Icons" in _fams:
+    ICON_FONT = "Segoe Fluent Icons"
+elif "Segoe MDL2 Assets" not in _fams:                 # very old Windows: plain symbols
+    ICON_FONT = F
+    ICONS.update({k: "" for k in ICONS})
 for _n in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
     tkfont.nametofont(_n).configure(family=F, size=9)
 root.title("Merchant Check — ABB Anti-Fraud")
@@ -733,62 +1308,66 @@ root.option_add("*Entry.Background", CARD2)
 root.option_add("*Entry.Foreground", INK)
 root.option_add("*Entry.insertBackground", INK)
 root.option_add("*Entry.selectBackground", ABB)
-head = tk.Frame(root, bg=HEAD, height=58)
+head = tk.Frame(root, bg=HEAD, height=62)
 head.pack(fill="x")
 head.pack_propagate(False)
-tk.Label(head, text="◆", bg=HEAD, fg=ABB_LIGHT, font=(FD, 14)).pack(side="left", padx=(22, 6))
-tk.Label(head, text="MERCHANT CHECK", bg=HEAD, fg=INK, font=(FD, 14, "bold")).pack(side="left")
-clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 11))
-clock_lbl.pack(side="right", padx=22)
-live = tk.Label(head, text="● CANLI", bg=HEAD, fg=GREEN, font=(F, 9, "bold"))
-live.pack(side="right")
-tk.Label(head, text="ABB Anti-Fraud  ·  24/7", bg=HEAD, fg=MUTED, font=(F, 9)).pack(side="right", padx=16)
-accent = tk.Frame(root, bg=ABB_LIGHT, height=3)
+logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
+logo.create_polygon(round_pts(1, 1, 35, 35, 10), smooth=True, splinesteps=24, fill=ABB, outline=ABB)
+logo.create_text(18, 19, text=ICONS["shield"] or "◆", font=(ICON_FONT, 15), fill="white")
+logo.pack(side="left", padx=(22, 12))
+brand = tk.Frame(head, bg=HEAD)
+brand.pack(side="left")
+tk.Label(brand, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 13, "bold")).pack(anchor="w")
+tk.Label(brand, text="ABB Anti-Fraud  ·  merchant və sayt yoxlaması", bg=HEAD, fg=MUTED, font=(F, 8)).pack(anchor="w")
+clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 10))
+clock_lbl.pack(side="right", padx=(12, 22))
+live_box = Card(head, fill=TINT_G, border=blend(GREEN, TINT_G, 0.35), radius=10, fit_width=True)
+live_box.pack(side="right")
+live = tk.Label(live_box.body, text="●", bg=TINT_G, fg=GREEN, font=(F, 8))
+live.pack(side="left", padx=(8, 4))
+tk.Label(live_box.body, text="Canlı  ·  24/7", bg=TINT_G, fg=GREEN, font=(F, 8, "bold")).pack(side="left", padx=(0, 10), pady=1)
+accent = tk.Frame(root, bg=LINE, height=1)
 accent.pack(fill="x")
 update_bar = tk.Frame(root, bg=TINT_G)
 update_lbl = tk.Label(update_bar, text="", bg=TINT_G, fg=INK, font=(F, 9, "bold"), anchor="w")
-update_lbl.pack(side="left", padx=(24, 8), pady=6)
-update_bar_btn = tk.Button(update_bar, text="Yenilə", font=(F, 9, "bold"), bg=GREEN, fg="white", relief="flat",
-                           bd=0, padx=12, pady=3, cursor="hand2")
+update_lbl.pack(side="left", padx=(24, 8), pady=8)
+update_bar_btn = RoundButton(update_bar, text="Yenilə", icon="refresh", kind="success", size=9, padx=12, pady=4)
 update_bar_btn.pack(side="right", padx=24)
 watch_bar = tk.Frame(root, bg=TINT_A)
 watch_lbl = tk.Label(watch_bar, text="", bg=TINT_A, fg=INK, font=(F, 9, "bold"), anchor="w")
-watch_lbl.pack(side="left", padx=(24, 8), pady=6)
-watch_bar_btn = tk.Button(watch_bar, text="Bax", font=(F, 9, "bold"), bg=AMBER, fg="white", relief="flat",
-                          bd=0, padx=12, pady=3, cursor="hand2")
+watch_lbl.pack(side="left", padx=(24, 8), pady=8)
+watch_bar_btn = RoundButton(watch_bar, text="Bax", icon="eye", kind="warning", size=9, padx=12, pady=4)
 watch_bar_btn.pack(side="right", padx=24)
 
 foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
 body = tk.Frame(root, bg=BG)
 body.pack(fill="both", expand=True)
-side = tk.Frame(body, bg=BG, width=330)
-side.pack(side="right", fill="y", padx=(0, 20), pady=(16, 0))
+side = tk.Frame(body, bg=BG, width=320)
+side.pack(side="right", fill="y", padx=(0, 22), pady=(20, 0))
 side.pack_propagate(False)
 main = tk.Frame(body, bg=BG)
 main.pack(side="left", fill="both", expand=True)
 
 # input
-card = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-card.pack(fill="x", padx=24, pady=(18, 12))
-tk.Label(card, text="Sayt, descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
-         font=(F, 9)).pack(anchor="w", padx=16, pady=(12, 4))
-row = tk.Frame(card, bg=CARD)
-row.pack(fill="x", padx=16, pady=(0, 14))
-wrap = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB)
-wrap.pack(side="left", fill="x", expand=True)
-entry = tk.Entry(wrap, font=(F, 12), relief="flat", bg=CARD, fg=INK, insertbackground=INK)
-entry.pack(fill="x", ipady=7, padx=8)
-check_btn = tk.Button(row, text="Yoxla", font=(F, 11, "bold"), bg=ABB, fg="white", relief="flat", bd=0,
-                      activebackground=ABB_DEEP, activeforeground="white", disabledforeground="white",
-                      cursor="hand2", padx=24, pady=6, command=start)
+card = Card(main, radius=14)
+card.pack(fill="x", padx=24, pady=(20, 14))
+section_title(card.body, "YENİ YOXLAMA", bg=CARD, icon="search").pack(anchor="w", padx=14, pady=(10, 2))
+tk.Label(card.body, text="Sayt ünvanı, kart çıxarışındakı descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
+         font=(F, 9)).pack(anchor="w", padx=14, pady=(0, 8))
+row = tk.Frame(card.body, bg=CARD)
+row.pack(fill="x", padx=14, pady=(0, 12))
+search_box = Card(row, fill=CARD2, border=LINE2, radius=10)
+search_box.pack(side="left", fill="x", expand=True)
+tk.Label(search_box.body, text=ICONS["globe"], font=(ICON_FONT, 12), bg=CARD2, fg=MUTED).pack(side="left", padx=(10, 2))
+entry = tk.Entry(search_box.body, font=(F, 12), relief="flat", bd=0, bg=CARD2, fg=INK, insertbackground=INK,
+                 highlightthickness=0, selectbackground=ABB)
+entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(6, 10))
+check_btn = RoundButton(row, text="Yoxla", icon="search", kind="primary", size=11, padx=22, radius=10, command=start)
 check_btn.pack(side="left", padx=(10, 0))
-hover(check_btn, ABB, ABB_DARK)
-clear_btn = tk.Button(row, text="✕", font=(F, 11, "bold"), bg=CARD, fg=TEXT2, relief="flat", bd=0,
-                      highlightthickness=1, highlightbackground=LINE, activebackground=ABB_TINT,
-                      cursor="hand2", padx=12, pady=6, command=new_search)
-clear_btn.pack(side="left", padx=(6, 0))
-hover(clear_btn, CARD, ABB_TINT)
+clear_btn = RoundButton(row, icon="close", kind="secondary", size=10, padx=13, radius=10, command=new_search)
+clear_btn.pack(side="left", padx=(8, 0))
+search_box.bind("<Configure>", lambda e: (check_btn.set_height(e.height), clear_btn.set_height(e.height)), add="+")
 
 PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak"
 ph = {"on": True}
@@ -813,152 +1392,262 @@ def ph_out(_):
 entry.bind("<FocusIn>", ph_in)
 entry.bind("<FocusOut>", ph_out)
 entry.bind("<Return>", start)
+entry.bind("<FocusIn>", lambda e: search_box.set_colors(border=ABB), add="+")
+entry.bind("<FocusOut>", lambda e: search_box.set_colors(border=LINE2), add="+")
 root.bind("<Escape>", new_search)
+
+
+# ---------------------------------------------------------------- copy / paste everywhere
+def entry_menu(e):
+    """Right click in any input field: cut / copy / paste / select all."""
+    w = e.widget
+    if w is entry:
+        ph_in(None)
+    w.focus_set()
+    secret = bool(w.cget("show"))
+    try:
+        has_sel = w.selection_present()
+    except tk.TclError:
+        has_sel = False
+    try:
+        has_clip = bool(root.clipboard_get())
+    except tk.TclError:
+        has_clip = False
+    m = PopupMenu(w)
+    m.add_command(label="Kəs", icon="cut", state="normal" if has_sel and not secret else "disabled",
+                  command=lambda: w.event_generate("<<Cut>>"))
+    m.add_command(label="Kopyala", icon="copy", state="normal" if has_sel and not secret else "disabled",
+                  command=lambda: w.event_generate("<<Copy>>"))
+    m.add_command(label="Yapışdır", icon="paste", state="normal" if has_clip else "disabled",
+                  command=lambda: w.event_generate("<<Paste>>"))
+    if w is entry and has_clip:
+        def paste_and_check():
+            entry.delete(0, "end")
+            entry.event_generate("<<Paste>>")
+            start()
+        m.add_command(label="Yapışdır və yoxla", icon="search", command=paste_and_check)
+    m.add_separator()
+    m.add_command(label="Hamısını seç", icon="selectall", command=lambda: (w.select_range(0, "end"), w.icursor("end")))
+    m.tk_popup(e.x_root, e.y_root)
+
+
+root.bind_class("Entry", "<Button-3>", entry_menu)
+
+
+def paste_clean(e):
+    """Search box: pasted text from Excel / a ticket comes with spaces and line breaks; keep one clean line."""
+    try:
+        clip = root.clipboard_get()
+    except tk.TclError:
+        return "break"
+    ph_in(None)
+    clip = " ".join(clip.split())
+    if entry.selection_present():
+        entry.delete("sel.first", "sel.last")
+    entry.insert("insert", clip)
+    return "break"
+
+
+entry.bind("<<Paste>>", paste_clean)
+root.bind_class("Entry", "<Control-a>", lambda e: (e.widget.select_range(0, "end"), e.widget.icursor("end"), "break")[2])
+
+# Ctrl+C / V / X / A by key position, so they also work with the Russian (or any non-Latin) keyboard layout
+VK_EVENTS = {67: "<<Copy>>", 86: "<<Paste>>", 88: "<<Cut>>", 65: "select"}
+
+
+def ctrl_any_layout(e):
+    action = VK_EVENTS.get(e.keycode)
+    if not action or (e.keysym or "").lower() in ("c", "v", "x", "a"):
+        return                                   # Latin layout: the normal bindings already did it
+    w = e.widget
+    if isinstance(w, SelLabel):
+        if action == "<<Copy>>":
+            return w._copy_sel()
+        if action == "select":
+            w.tag_add("sel", "1.0", "end-1c")
+        return "break"
+    if isinstance(w, tk.Entry):
+        if action == "select":
+            w.select_range(0, "end")
+            w.icursor("end")
+        else:
+            if w is entry and action == "<<Paste>>":
+                ph_in(None)
+            w.event_generate(action)
+        return "break"
+
+
+root.bind_all("<Control-KeyPress>", ctrl_any_layout)
+
+
+def clear_selections(e):
+    if PopupMenu.current is not None and not str(e.widget).startswith(str(PopupMenu.current)):
+        PopupMenu.close_open()
+    if isinstance(e.widget, (SelLabel, tk.Entry, tk.Menu)):
+        return
+    for w in SelLabel.instances:
+        w.clear_sel()
+
+
+root.bind_all("<Button-1>", clear_selections, add="+")
 
 # progress
 style = ttk.Style()
 style.theme_use("clam")
-style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=LINE, rowheight=26, font=(F, 9))
-style.configure("Treeview.Heading", background=ABB_TINT, foreground=INK, bordercolor=LINE, relief="flat")
-style.map("Treeview", background=[("selected", ABB_DEEP)], foreground=[("selected", "white")])
+style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=CARD,
+                lightcolor=CARD, darkcolor=CARD, borderwidth=0, rowheight=32, font=(F, 9))
+style.configure("Treeview.Heading", background=CARD2, foreground=TEXT2, bordercolor=LINE, lightcolor=CARD2,
+                darkcolor=CARD2, relief="flat", font=(F, 9, "bold"), padding=(8, 7))
+style.map("Treeview", background=[("selected", ABB_TINT)], foreground=[("selected", INK)])
 style.map("Treeview.Heading", background=[("active", LINE2)])
-style.configure("Vertical.TScrollbar", background=CARD2, troughcolor=BG, bordercolor=LINE, arrowcolor=TEXT2)
-style.configure("ABB.Horizontal.TProgressbar", troughcolor=LINE, background=ABB, bordercolor=LINE,
-                lightcolor=ABB, darkcolor=ABB, thickness=4)
+style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])     # no outer border
+style.configure("Vertical.TScrollbar", background=LINE2, troughcolor=CARD, bordercolor=CARD, arrowcolor=TEXT2,
+                lightcolor=LINE2, darkcolor=LINE2, gripcount=0, arrowsize=12)
+style.map("Vertical.TScrollbar", background=[("active", MUTED)])
+style.configure("ABB.Horizontal.TProgressbar", troughcolor=BG, background=ABB, bordercolor=BG,
+                lightcolor=ABB, darkcolor=ABB, thickness=3)
 progress = ttk.Progressbar(main, mode="indeterminate", style="ABB.Horizontal.TProgressbar")
 
 # result card with colored left strip
-result = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+result = Card(main, radius=14)
 result.pack(fill="x", padx=24)
-res_strip = tk.Frame(result, bg=LINE, width=6)
-res_strip.pack(side="left", fill="y")
-res_body = tk.Frame(result, bg=CARD)
-res_body.pack(side="left", fill="both", expand=True)
-verdict_lbl = tk.Label(res_body, text="Hazırdır", font=(FD, 19, "bold"), bg=CARD, fg=ABB, anchor="w")
-verdict_lbl.pack(anchor="w", padx=16, pady=(14, 0))
-sub_lbl = tk.Label(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
-                   anchor="w", justify="left", wraplength=520)
-sub_lbl.pack(anchor="w", padx=16, pady=(2, 14))
-prev_lbl = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=620)
-prev_lbl.pack(fill="x", padx=26, pady=(4, 0))
-apps_lbl = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
-apps_lbl.pack(fill="x", padx=26, pady=(2, 0))
+res_body = tk.Frame(result.body, bg=CARD)
+res_body.pack(fill="x", padx=16, pady=(12, 14))
+res_head = tk.Frame(res_body, bg=CARD)
+res_head.pack(fill="x")
+res_dot = tk.Label(res_head, text="●", font=(F, 14), bg=CARD, fg=ABB)
+res_dot.pack(side="left", padx=(0, 8))
+verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 18, "bold"), bg=CARD, fg=ABB, anchor="w")
+verdict_lbl.pack(side="left", anchor="w")
+sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
+                   anchor="w", justify="left", wraplength=560)
+sub_lbl.pack(anchor="w", pady=(4, 0))
+prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=640)
+prev_lbl.pack(fill="x", padx=28, pady=(8, 0))
+apps_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
+apps_lbl.pack(fill="x", padx=28, pady=(2, 0))
 
 # fact tiles
 grid = tk.Frame(main, bg=BG)
 grid.pack(fill="x", padx=24, pady=(12, 0))
 tiles = []
-for i, (name, val, col) in enumerate(tile_values_empty()):
-    t = tk.Frame(grid, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-    t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-    grid.columnconfigure(i, weight=1)
-    n = tk.Label(t, text=name, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w")
-    n.pack(anchor="w", padx=10, pady=(8, 0))
-    v = tk.Label(t, text=val, bg=CARD, fg=col, font=(FD, 13, "bold"), anchor="w")
-    v.pack(anchor="w", padx=10, pady=(0, 8))
+for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "shield", "warn", "key"))):
+    tcard = Card(grid, radius=12)
+    tcard.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
+    grid.columnconfigure(i, weight=1, uniform="tiles")
+    top_ = tk.Frame(tcard.body, bg=CARD)
+    top_.pack(fill="x", padx=12, pady=(10, 0))
+    tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 9), bg=CARD, fg=MUTED).pack(side="left", padx=(0, 6))
+    n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w")
+    n.pack(side="left")
+    v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 14, "bold"), anchor="w")
+    v.pack(anchor="w", padx=12, pady=(2, 10))
     tiles.append((v, n))
 
 # details card: payment system / subscription (tabs)
-details = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-tabbar = tk.Frame(details, bg=ABB_TINT)
-tabbar.pack(fill="x")
-pay_frame = tk.Frame(details, bg=CARD)
-sub_frame = tk.Frame(details, bg=CARD)
-net_frame = tk.Frame(details, bg=CARD)
-tabs = {}
+details = Card(main, radius=14)
+tabbar = tk.Frame(details.body, bg=CARD)
+tabbar.pack(fill="x", padx=10, pady=(6, 0))
+tk.Frame(details.body, bg=LINE, height=1).pack(fill="x")
+pay_frame = tk.Frame(details.body, bg=CARD)
+sub_frame = tk.Frame(details.body, bg=CARD)
+net_frame = tk.Frame(details.body, bg=CARD)
+tabs, tab_lines = {}, {}
 for key, label, frame in (("pay", "Ödəniş sistemi və axın", pay_frame), ("sub", "Abunəlik", sub_frame),
                           ("net", "Şəbəkə və kit", net_frame)):
-    b = tk.Label(tabbar, text=label, bg=ABB_TINT, fg=TEXT2, font=(F, 9), padx=12, pady=5, cursor="hand2")
-    b.pack(side="left")
-    b.bind("<Button-1>", lambda e, k=key: select_tab(k))
+    holder = tk.Frame(tabbar, bg=CARD, cursor="hand2")
+    holder.pack(side="left", padx=(0, 4))
+    b = tk.Label(holder, text=label, bg=CARD, fg=TEXT2, font=(F, 9), padx=8, pady=6, cursor="hand2")
+    b.pack()
+    line_ = tk.Frame(holder, bg=CARD, height=2)
+    line_.pack(fill="x", padx=6)
+    for w in (holder, b, line_):
+        w.bind("<Button-1>", lambda e, k=key: select_tab(k))
     tabs[key] = (b, frame)
+    tab_lines[key] = line_
 
-pay_head = tk.Label(pay_frame, text="", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w",
+pay_head = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w",
                     justify="left", wraplength=570)
 pay_head.pack(anchor="w")
-pay_steps = tk.Label(pay_frame, text="", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left",
+pay_steps = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left",
                      wraplength=570)
 pay_steps.pack(anchor="w", pady=(4, 0))
-pay_hint = tk.Label(pay_frame, text="", bg=CARD, fg=ABB, font=(F, 8), anchor="w", justify="left",
+pay_hint = SelLabel(pay_frame, text="", bg=CARD, fg=ABB, font=(F, 8), anchor="w", justify="left",
                     wraplength=570)
 pay_hint.pack(anchor="w", pady=(4, 0))
 
-sub_price = tk.Label(sub_frame, text="", bg=CARD, fg=INK, font=(F, 11, "bold"), anchor="w",
+sub_price = SelLabel(sub_frame, text="", bg=CARD, fg=INK, font=(F, 11, "bold"), anchor="w",
                      justify="left", wraplength=570)
 sub_price.pack(anchor="w")
-sub_info = tk.Label(sub_frame, text="", bg=CARD, fg=TEXT2, font=(F, 9), anchor="w")
+sub_info = SelLabel(sub_frame, text="", bg=CARD, fg=TEXT2, font=(F, 9), anchor="w")
 sub_info.pack(anchor="w")
-sub_warn = tk.Label(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 9), anchor="w", justify="left",
+sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 9), anchor="w", justify="left",
                     wraplength=570)
 sub_warn.pack(anchor="w")
 
 net_rows = {}
 for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("cf", "Cloudflare"),
-                   ("reg", "Şirkət reyestri (UK)"), ("rev", "Rəylərdə şikayətlər")):
+                   ("intel", "Təhdid bazaları / IP"), ("reg", "Şirkət reyestri (UK)"), ("rev", "Rəylərdə şikayətlər")):
     row = tk.Frame(net_frame, bg=CARD)
-    row.pack(fill="x", anchor="w", pady=(0, 3))
-    tk.Label(row, text=title, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), width=18, anchor="nw").pack(side="left", anchor="n")
-    v = tk.Label(row, text="—", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=440)
+    row.pack(fill="x", anchor="w", pady=(0, 6))
+    tk.Label(row, text=title, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), width=20, anchor="nw").pack(side="left", anchor="n", pady=(1, 0))
+    v = SelLabel(row, text="—", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=440)
     v.pack(side="left", anchor="w")
     net_rows[key] = v
 
 # bottom
 bottom = tk.Frame(main, bg=BG)
 bottom.pack(fill="x", padx=24, pady=(14, 0))
-pdf_btn = tk.Button(bottom, text="⭳  PDF report yüklə", font=(F, 10, "bold"), bg=CARD, fg=ABB,
-                    relief="flat", bd=0, highlightthickness=1, highlightbackground=ABB,
-                    activebackground=ABB_TINT, activeforeground=ABB, disabledforeground=MUTED,
-                    cursor="hand2", padx=16, pady=7, state="disabled", command=make_pdf)
+pdf_btn = RoundButton(bottom, text="PDF report", icon="pdf", kind="primary", state="disabled", command=make_pdf)
 pdf_btn.pack(side="left")
-hover(pdf_btn, CARD, ABB_TINT)
-hist_btn = tk.Button(bottom, text="⟲  Tarixçə", font=(F, 10, "bold"), bg=CARD, fg=ABB,
-                     relief="flat", bd=0, highlightthickness=1, highlightbackground=ABB,
-                     activebackground=ABB_TINT, activeforeground=ABB, cursor="hand2", padx=16, pady=7,
-                     command=open_history)
+hist_btn = RoundButton(bottom, text="Tarixçə", icon="history", kind="secondary", command=open_history)
 hist_btn.pack(side="left", padx=(8, 0))
-hover(hist_btn, CARD, ABB_TINT)
-watch_btn = tk.Button(bottom, text="👁  Nəzarətə al", font=(F, 10, "bold"), bg=CARD, fg=ABB,
-                      relief="flat", bd=0, highlightthickness=1, highlightbackground=ABB,
-                      activebackground=ABB_TINT, activeforeground=ABB, disabledforeground=MUTED,
-                      cursor="hand2", padx=14, pady=7, state="disabled", command=toggle_watch)
+watch_btn = RoundButton(bottom, text="Nəzarətə al", icon="eye", kind="secondary", state="disabled", command=toggle_watch)
 watch_btn.pack(side="left", padx=(8, 0))
-hover(watch_btn, CARD, ABB_TINT)
-list_btn = tk.Button(bottom, text="Nəzarət siyahısı (0)", font=(F, 9, "underline"), bg=BG, fg=ABB,
-                     relief="flat", bd=0, activebackground=BG, activeforeground=ABB_DARK, cursor="hand2",
-                     command=open_watchlist)
+list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
+                       padx=10, command=open_watchlist)
 list_btn.pack(side="right")
-cf_btn = tk.Button(bottom, text="⚙ Cloudflare", font=(F, 9, "underline"), bg=BG, fg=ABB, relief="flat", bd=0,
-                   activebackground=BG, activeforeground=ABB_DARK, cursor="hand2", command=open_cf_settings)
-cf_btn.pack(side="right", padx=(0, 10))
+cf_btn = RoundButton(bottom, text="Cloudflare", icon="cloud", kind="ghost", size=9, bold=False, padx=10,
+                     command=open_cf_settings)
+cf_btn.pack(side="right")
+api_btn = RoundButton(bottom, text="API açarları", icon="key", kind="ghost", size=9, bold=False, padx=10,
+                      command=open_api_settings)
+api_btn.pack(side="right")
 status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
-timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=(MONO, 10, "bold"), anchor="w")
+timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=(MONO, 9), anchor="w")
 timer_lbl.pack(side="bottom", fill="x", padx=24, pady=(0, 4))
 tk.Frame(foot, bg=LINE, height=1).pack(fill="x")
-tk.Label(foot, text="Daxili istifadə üçün · yalnız domen və ya ad yazın · PAN, MID, müştəri məlumatı yazmayın",
-         bg=BG, fg=MUTED, font=(F, 8)).pack(pady=8)
+foot_row = tk.Frame(foot, bg=BG)
+foot_row.pack(pady=8)
+tk.Label(foot_row, text=ICONS["shield"], font=(ICON_FONT, 8), bg=BG, fg=MUTED).pack(side="left", padx=(0, 6))
+tk.Label(foot_row, text="Daxili istifadə üçün  ·  yalnız domen və ya ad yazın  ·  PAN, MID, müştəri məlumatı yazmayın",
+         bg=BG, fg=MUTED, font=(F, 8)).pack(side="left")
 
 # ---------------------------------------------------------------- SOC side panel
-def side_title(text):
-    tk.Label(side, text=text, bg=BG, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+def side_title(text, icon):
+    section_title(side, text, icon=icon).pack(fill="x", pady=(0, 8))
 
 
-side_title("NÖVBƏ  ·  BU GÜN")
+side_title("NÖVBƏ  ·  BU GÜN", "chart")
 stats = tk.Frame(side, bg=BG)
-stats.pack(fill="x")
+stats.pack(fill="x", pady=(0, 10))
 stat_lbls = {}
-for i, (key, label, col) in enumerate((("total", "Yoxlanıb", INK), ("phish", "Phishing", RED),
-                                       ("susp", "Şübhəli", AMBER), ("watch", "Nəzarətdə", ABB_LIGHT))):
-    box = tk.Frame(stats, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-    box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
-    stats.columnconfigure(i % 2, weight=1)
-    tk.Label(box, text=label, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w").pack(anchor="w", padx=10, pady=(7, 0))
-    v = tk.Label(box, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
-    v.pack(anchor="w", padx=10, pady=(0, 6))
+for i, (key, label, col, ic) in enumerate((("total", "Yoxlanıb", INK, "done"), ("phish", "Phishing", RED, "alarm"),
+                                           ("susp", "Şübhəli", AMBER, "warn"), ("watch", "Nəzarətdə", ABB_LIGHT, "eye"))):
+    box = Card(stats, radius=12)
+    box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 10, 0), pady=(0, 10))
+    stats.columnconfigure(i % 2, weight=1, uniform="stats")
+    top_ = tk.Frame(box.body, bg=CARD)
+    top_.pack(fill="x", padx=12, pady=(10, 0))
+    tk.Label(top_, text=label, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w").pack(side="left")
+    tk.Label(top_, text=ICONS[ic], bg=CARD, fg=col, font=(ICON_FONT, 10)).pack(side="right")
+    v = tk.Label(box.body, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
+    v.pack(anchor="w", padx=12, pady=(0, 8))
     stat_lbls[key] = v
 
-side_title("SON YOXLAMALAR")
+side_title("SON YOXLAMALAR", "history")
 feed = tk.Frame(side, bg=BG)
 feed.pack(fill="both", expand=True)
 
@@ -968,6 +1657,16 @@ def rerun(domain):
     entry.delete(0, "end")
     entry.insert(0, domain)
     start()
+
+
+def feed_menu(e, domain):
+    m = PopupMenu(root)
+    m.add_command(label="Domeni kopyala", icon="copy", command=lambda: copy_text(domain or ""))
+    m.add_command(label="Yenidən yoxla", icon="refresh", command=lambda: rerun(domain))
+    try:
+        m.tk_popup(e.x_root, e.y_root)
+    finally:
+        m.grab_release()
 
 
 def refresh_side():
@@ -989,28 +1688,32 @@ def refresh_side():
     if not recs:
         tk.Label(feed, text="Hələ yoxlama yoxdur", bg=BG, fg=MUTED, font=(F, 9)).pack(anchor="w")
         return
-    for r in recs[:9]:
+    for r in recs[:8]:
         v = (r.get("verdict") or "").split()
         color, tint, label, _ = THEME.get(v[0] if v else "", (TEXT2, CARD, "?", ""))
-        row_ = tk.Frame(feed, bg=CARD, highlightthickness=1, highlightbackground=LINE, cursor="hand2")
-        row_.pack(fill="x", pady=(0, 5))
-        tk.Frame(row_, bg=color, width=3).pack(side="left", fill="y")
-        inner = tk.Frame(row_, bg=CARD, cursor="hand2")
-        inner.pack(side="left", fill="x", expand=True, padx=8, pady=4)
-        top = tk.Frame(inner, bg=CARD)
+        row_ = Card(feed, radius=10, cursor="hand2")
+        row_.pack(fill="x", pady=(0, 6))
+        inner = tk.Frame(row_.body, bg=CARD, cursor="hand2")
+        inner.pack(fill="x", padx=10, pady=6)
+        top = tk.Frame(inner, bg=CARD, cursor="hand2")
         top.pack(fill="x")
-        tk.Label(top, text=f"{label} {r.get('score', '')}", bg=CARD, fg=color, font=(F, 9, "bold")).pack(side="left")
+        badge = Card(top, fill=tint, border=tint, radius=7, fit_width=True)
+        badge.pack(side="left")
+        tk.Label(badge.body, text=f"{label}  {r.get('score', '')}", bg=tint, fg=color, font=(F, 8, "bold")).pack(padx=5)
         try:
             hhmm = dt.datetime.fromisoformat(r["ts"]).strftime("%H:%M" if r["ts"].startswith(today) else "%d.%m")
         except Exception:
             hhmm = ""
         tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=(MONO, 8)).pack(side="right")
-        tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:36], bg=CARD, fg=INK, font=(F, 9),
-                 anchor="w").pack(fill="x")
-        for w in (row_, inner, top, *inner.winfo_children(), *top.winfo_children()):
+        tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:38], bg=CARD, fg=INK, font=(F, 9),
+                 anchor="w").pack(fill="x", pady=(4, 0))
+        ws = [row_, row_.body, inner, top, badge, badge.body, *inner.winfo_children(), *top.winfo_children(),
+              *badge.body.winfo_children()]
+        for w in ws:
             w.bind("<Button-1>", lambda e, d=r.get("domain") or r.get("input"): rerun(d))
-            w.bind("<Enter>", lambda e, f=row_: f.config(highlightbackground=ABB))
-            w.bind("<Leave>", lambda e, f=row_: f.config(highlightbackground=LINE))
+            w.bind("<Button-3>", lambda e, d=r.get("domain") or r.get("input"): feed_menu(e, d))
+            w.bind("<Enter>", lambda e, f=row_: f.set_colors(border=ABB))
+            w.bind("<Leave>", lambda e, f=row_: f.set_colors(border=LINE))
 
 
 def tick_clock():

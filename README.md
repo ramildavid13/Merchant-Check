@@ -77,6 +77,37 @@ Token əlavə edilsə, iki yoxlama da işə düşür:
 Token `%LOCALAPPDATA%\MerchantCheck\cloudflare.dat` faylında Windows DPAPI ilə şifrəli saxlanır: yalnız həmin Windows istifadəçisi aça bilir, Setup-a və GitHub-a düşmür. Alternativ: `CLOUDFLARE_API_TOKEN` və `CLOUDFLARE_ACCOUNT_ID` mühit dəyişənləri.
 ⚠️ Xarici servisə domen göndərilməsini IT security ilə razılaşdırın.
 
+## Pulsuz təhdid API-ları (urlscan, abuse.ch, AbuseIPDB, Shodan) — istəyə bağlı
+
+Proqramda **⚙ API açarları** linkini basın, açarı yapışdırıb **Yoxla və saxla** basın. Servislərə yalnız domen və ya saytın IP-si gedir.
+
+| Servis | Açar haradan | Nə verir | Bal |
+|---|---|---|---|
+| **urlscan.io** | urlscan.io → Settings & API → API Keys | Sayt bankdan açılmayanda köhnə urlscan skanındakı **səhifə kodu** oxunur: kart / OTP forması, phishing kit izləri (+40-a qədər) | — |
+| **abuse.ch** (URLhaus + ThreatFox) | auth.abuse.ch → Optional → Auth-Key | URLhaus-da zərərli URL-lər və ya Spamhaus/SURBL: +30. ThreatFox-da təhdid göstəricisi (IOC): +40 | +30 / +40 |
+| **AbuseIPDB** | abuseipdb.com → Account → API | Saytın IP-sinə gələn şikayətlər: risk ≥50%: +20, ≥10% və 5+ şikayət: +10, Tor: +10 | +10 / +20 |
+| **Shodan InternetDB** | açar lazım deyil | IP-dəki açıq portlar, teqlər (compromised / malware: +20), məlum zəifliklər. **Bank şəbəkəsində bloklanıb** | +20 |
+
+- Rəsmi bank saytları və 100-dən çox zərərli URL olan böyük platformalar (fayl paylaşma, hosting) bal almır.
+- Cloudflare və digər CDN IP-ləri yoxlanmır: o IP minlərlə sayta aiddir.
+- Açarlar `%LOCALAPPDATA%\MerchantCheck\apikeys.dat` faylında DPAPI ilə şifrəli saxlanır. Alternativ: `URLSCAN_API_KEY`, `ABUSECH_AUTH_KEY`, `ABUSEIPDB_API_KEY` mühit dəyişənləri.
+- Nəticələr **Şəbəkə və kit** tabında, **Təhdid bazaları / IP** sətrindədir.
+
+## Açarları komanda ilə paylaşmaq (bir klik)
+
+Komanda rəhbəri açarları öz proqramında saxlayır (**⚙ Cloudflare**, **⚙ API açarları**), sonra:
+
+```
+python build_setup.py --team-keys
+```
+
+`Merchant Check Setup (komanda).cmd` yaranır. Əməkdaş onu klikləyir, proqram açılanda açarlar onun Windows profilində DPAPI ilə şifrələnir və açıq mətnli fayl silinir. Heç nə yazmaq lazım deyil.
+
+- ⚠️ Bu faylın içində açarlar var. **Yalnız bank daxilində paylaşın** (ortaq qovluq, daxili poçt). GitHub-a, xarici çata yükləməyin. `.gitignore` onu git-dən kənarda saxlayır.
+- Bütün komanda eyni hesabın limitini işlədir (Cloudflare skan limiti, urlscan gündəlik limit).
+- Açar sızarsa: Cloudflare-də **Roll** edin, yeni açarı proqramda saxlayın və komanda Setup-ını yenidən düzəldin.
+- Əməkdaşın öz açarı varsa, o saxlanılır, üzərinə yazılmır.
+
 ## Yeni quraşdırıcı düzəltmək
 
 Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Check Setup.cmd` yaranır.

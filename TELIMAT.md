@@ -60,7 +60,10 @@ python --version
 7. Yuxarıda yaşıl **"⬆ Yeni versiya var — Yenilə"** zolağı çıxsa, **Yenilə** basın: proqram özü yenilənib yenidən açılır.
 8. **Şəbəkə və kit** tabı: phishing kit izləri (Telegram bot, webhook), eyni şəbəkədəki başqa saytlar, UK şirkət reyestri, rəylərdəki şikayətlər. Qırmızı nöqtə (●) varsa, oraya mütləq baxın.
 9. **⚙ Cloudflare** (istəyə bağlı): Cloudflare tokeni əlavə etsəniz, bank şəbəkəsindən açılmayan saytlar da Cloudflare-in serverində yoxlanır. Qaydası README-dədir, tokeni heç kimə göndərməyin.
-10. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
+10. **⚙ API açarları** (istəyə bağlı): urlscan, abuse.ch və AbuseIPDB-nin pulsuz açarlarını yazsanız, phishing bazaları və IP şikayətləri də yoxlanır. Hər əməkdaş öz açarını yaradır, açarı heç kimə göndərməyin.
+11. **Kopyalamaq**: nəticədəki istənilən mətni mouse ilə seçib **Ctrl+C** basın (seçim özü itir). Axtarış sahəsində sağ klik → **Yapışdır** və ya **Yapışdır və yoxla**. Sağ paneldə yoxlamaya sağ klik → **Domeni kopyala**. Ctrl+C / Ctrl+V rus klaviaturasında da işləyir. Sağ klik → **Bütün nəticəni kopyala** ticket (JIRA / OTRS) üçün hazır mətn verir.
+12. **Bildiriş**: yoxlama bitəndə ekranın sağ aşağısında Windows bildirişi çıxır. Başqa pəncərədə olsanız, tapşırıq panelindəki ikon yanıb-sönür.
+13. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
 
 ---
 
