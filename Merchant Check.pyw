@@ -92,6 +92,8 @@ THEME = {  # color, tint, label, word
     "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
     "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
 }
+PURPLE = "#7C3AED" if LIGHT else "#A78BFA"            # header badges (Live 24/7, ABB ANTI-FRAUD)
+PURPLE_TINT = "#F1EBFE" if LIGHT else "#1F1836"
 F = FD = "Segoe UI"     # text / headings; set to the Windows 11 fonts below when installed
 MONO = "Consolas"
 state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
@@ -159,7 +161,7 @@ class Card(tk.Canvas):
 
     def _redraw(self, e=None):
         w, h = self.winfo_width(), self.winfo_height()
-        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, self.radius))
+        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, 0))   # straight corners
         if not self.fit_width:
             self.itemconfigure(self._win, width=max(1, w - 2 * self.inset))
 
@@ -230,7 +232,7 @@ class RoundButton(tk.Canvas):
         self.coords(self._ic, x, h / 2 + 1)
         self.itemconfigure(self._tx, text=self._text)
         self.coords(self._tx, x + iw + gap, h / 2)
-        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, self._radius))
+        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, 0))   # straight corners
         self._paint()
 
     def _paint(self):
@@ -622,7 +624,7 @@ class NavItem(tk.Canvas):
         super().__init__(master, width=62, height=58, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
         self.active = self.hover = False
         self.command = command
-        self.shape = self.create_polygon(round_pts(3, 2, 59, 56, 12), smooth=True, splinesteps=24, fill=HEAD,
+        self.shape = self.create_polygon(round_pts(3, 2, 59, 56, 0), smooth=True, splinesteps=24, fill=HEAD,
                                          outline=HEAD)
         self.ic = self.create_text(31, 22, text=ICONS.get(icon, ""), font=(ICON_FONT, 15), fill=TEXT2)
         self.lb = self.create_text(31, 44, text=label, font=(F, 8), fill=TEXT2)
@@ -1782,26 +1784,34 @@ root.option_add("*Entry.Background", CARD2)
 root.option_add("*Entry.Foreground", INK)
 root.option_add("*Entry.insertBackground", INK)
 root.option_add("*Entry.selectBackground", ABB)
-head = tk.Frame(root, bg=HEAD, height=62)
+head = tk.Frame(root, bg=HEAD, height=72)
 head.pack(fill="x")
 head.pack_propagate(False)
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-logo.create_polygon(round_pts(1, 1, 35, 35, 9), smooth=True, splinesteps=24, fill="#141A22", outline="#3A4656")
+logo.create_polygon(round_pts(1, 1, 35, 35, 0), smooth=True, splinesteps=24, fill="#141A22", outline="#3A4656")
 logo.create_text(18, 15, text="MC", font=("Verdana", 10, "bold"), fill="#E8EDF3")
 for _i, _c in enumerate(("#3FB97A", "#E3A93A", "#F0605A")):       # green / amber / red risk line
     logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
 logo.pack(side="left", padx=(22, 12))
 brand = tk.Frame(head, bg=HEAD)
 brand.pack(side="left")
-tk.Label(brand, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 13, "bold")).pack(anchor="w")
-tk.Label(brand, text="ABB Anti-Fraud  ·  merchant və sayt yoxlaması", bg=HEAD, fg=MUTED, font=(F, 9)).pack(anchor="w")
+_bt = tk.Frame(brand, bg=HEAD)
+_bt.pack(anchor="w")
+tk.Label(_bt, text="Merchant", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left")
+tk.Label(_bt, text="Check", bg=HEAD, fg=ABB_LIGHT, font=(FD, 15, "bold")).pack(side="left", padx=(4, 0))
+_bs = tk.Frame(brand, bg=HEAD)
+_bs.pack(anchor="w", pady=(1, 0))
+_pill = Card(_bs, fill=PURPLE_TINT, border=blend(PURPLE, HEAD, 0.45), radius=6, fit_width=True)
+_pill.pack(side="left")
+tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=PURPLE_TINT, fg=PURPLE, font=(F, 8, "bold")).pack(padx=7)
+tk.Label(_bs, text="Merchant və sayt yoxlaması", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
 clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 10))
 clock_lbl.pack(side="right", padx=(12, 22))
-live_box = Card(head, fill=TINT_G, border=blend(GREEN, TINT_G, 0.35), radius=10, fit_width=True)
+live_box = Card(head, fill=PURPLE_TINT, border=blend(PURPLE, PURPLE_TINT, 0.45), radius=10, fit_width=True)
 live_box.pack(side="right")
-live = tk.Label(live_box.body, text="●", bg=TINT_G, fg=GREEN, font=(F, 9))
+live = tk.Label(live_box.body, text="●", bg=PURPLE_TINT, fg=PURPLE, font=(F, 9))
 live.pack(side="left", padx=(8, 4))
-tk.Label(live_box.body, text="Canlı  ·  24/7", bg=TINT_G, fg=GREEN, font=(F, 9, "bold")).pack(side="left", padx=(0, 10), pady=1)
+tk.Label(live_box.body, text="CANLI  ·  24/7", bg=PURPLE_TINT, fg=PURPLE, font=(F, 9, "bold")).pack(side="left", padx=(0, 10), pady=1)
 accent = tk.Frame(root, bg=LINE, height=1)
 accent.pack(fill="x")
 update_bar = tk.Frame(root, bg=TINT_G)
@@ -2609,7 +2619,7 @@ NAV["check"]._set(active=True)
 
 def tick_clock():
     clock_lbl.config(text=dt.datetime.now().strftime("%d.%m.%Y  %H:%M:%S"))
-    live.config(fg=GREEN if int(time.time()) % 2 else "#2E9E5B")
+    live.config(fg=PURPLE if int(time.time()) % 2 else blend(PURPLE, PURPLE_TINT, 0.45))
     root.after(1000, tick_clock)
 
 
