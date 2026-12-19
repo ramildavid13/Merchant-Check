@@ -5,6 +5,7 @@ Sayt, descriptor və ya merchant adını yaz, Enter bas, nəticəni gör.
 Yalnız domen / ad yoxlanır — PAN / MID / müştəri məlumatı yazmayın.
 """
 import ctypes
+import datetime as dt
 import os
 import sys
 import threading
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merchant_check import analyze, STEP_NAMES  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
+import cf  # noqa: E402
 import updater  # noqa: E402
 import watch  # noqa: E402
 
@@ -25,23 +27,27 @@ try:                                    # sharp text on high-DPI screens
 except Exception:
     pass
 
-# ABB palette (from abb-bank.az: theme-color #0056C1)
-ABB = "#0056C1"
-ABB_DARK = "#134FC2"
-ABB_DEEP = "#003F8F"
+# SOC palette: dark, easy on the eyes for 24/7 monitoring; ABB blue as the accent
+ABB = "#2F80ED"          # accent (ABB blue, brighter for a dark background)
+ABB_DARK = "#2569C9"
+ABB_DEEP = "#1B4F99"
 ABB_LIGHT = "#58A5EB"
-ABB_TINT = "#E8F1FC"
-BG = "#F3F4F6"
-CARD = "#FFFFFF"
-INK = "#111827"
-TEXT2 = "#4B5563"
-MUTED = "#9CA3AF"
-LINE = "#E5E7EB"
-GREEN, AMBER, RED = "#1D8A4A", "#C77700", "#D92D3A"
+ABB_TINT = "#1A2C45"     # hover / tab bar
+HEAD = "#08111F"         # header
+BG = "#0B1626"           # page
+CARD = "#12223A"         # panels
+CARD2 = "#172A46"        # inner tiles
+INK = "#E6EEF8"
+TEXT2 = "#9DB0C8"
+MUTED = "#61748D"
+LINE = "#22374F"
+LINE2 = "#2E4766"
+GREEN, AMBER, RED = "#4ADE80", "#FBBF24", "#F87171"
+TINT_G, TINT_A, TINT_R = "#10301F", "#33280E", "#3A161B"
 THEME = {  # color, tint, label, word
-    "✅": (GREEN, "#E7F6EC", "REAL", "aşağı risk"),
-    "⚠️": (AMBER, "#FEF4E2", "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
-    "❌": (RED, "#FDECEE", "PHISHING", "yüksək risk"),
+    "✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
+    "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
+    "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
 }
 F = "Segoe UI"
 state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
@@ -203,6 +209,7 @@ def show(c, err, scan=None):
     except Exception:
         pass
     update_watch_btn(c)
+    refresh_side()
     entry.select_range(0, "end")
     entry.focus_set()
 
@@ -246,7 +253,7 @@ def open_history():
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
     tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
-    q = tk.Entry(top, font=(F, 10), relief="flat", highlightthickness=1, highlightbackground="#C9D3DF")
+    q = tk.Entry(top, font=(F, 10), relief="flat", highlightthickness=1, highlightbackground=LINE2)
     q.pack(side="left", fill="x", expand=True, padx=(6, 8), ipady=3)
     foot_bar = tk.Frame(win, bg=BG)
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
@@ -358,7 +365,7 @@ def refresh_watch_notice():
     if ch:
         names = ", ".join(i["domain"] for i in ch[:3]) + ("…" if len(ch) > 3 else "")
         show_bar(watch_bar, watch_lbl, watch_bar_btn, f"👁  Nəzarət: {len(ch)} merchant-da dəyişiklik var ({names})",
-                 "Bax", open_watchlist, "#FEF4E2")
+                 "Bax", open_watchlist, TINT_A)
     else:
         watch_bar.pack_forget()
     update_watch_count()
@@ -397,7 +404,7 @@ def check_update():
         if ver:
             root.after(0, lambda: show_bar(update_bar, update_lbl, update_bar_btn,
                                            f"⬆  Yeni versiya var: {ver} (sizdə: {updater.installed_version() or '—'})",
-                                           "Yenilə", do_update, "#E7F6EC"))
+                                           "Yenilə", do_update, TINT_G))
     threading.Thread(target=job, daemon=True).start()
 
 
@@ -432,7 +439,7 @@ def open_watchlist():
     for col, w in zip(cols, (180, 170, 55, 115, 300, 90)):
         tree.heading(col, text=col)
         tree.column(col, width=w, anchor="w")
-    tree.tag_configure("changed", background="#FEF4E2")
+    tree.tag_configure("changed", background=TINT_A)
     for key, (color, _, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.pack(fill="both", expand=True, padx=12)
@@ -507,6 +514,125 @@ def open_watchlist():
     fill()
 
 
+def show_net(c):
+    """Third tab: phishing kit traces, linked sites, registry, review complaints."""
+    d = c.data
+    alarm = False
+    kit = d.get("kit")
+    if d.get("sinkhole") and kit is None:
+        net_rows["kit"].config(text="⛔ bankın DNS qoruması domeni bloklayıb — saytın kodu oxunmadı", fg=RED)
+        alarm = True
+    elif kit is None:
+        net_rows["kit"].config(text="yoxlanmadı (sayt açılmadı)", fg=MUTED)
+    else:
+        net_rows["kit"].config(text="\n".join("⚠ " + x for x in kit) if kit else "tapılmadı", fg=RED if kit else INK)
+        alarm = alarm or bool(kit)
+    lk = d.get("linked")
+    if lk:
+        lines = []
+        for r in lk[:6]:
+            tag = f"  ⛔ {r['feed']}" if r["feed"] else "  ⛔ malicious" if r["malicious"] else "  ⚠ brend/tələ" if r["bait"] else ""
+            lines.append(f"{r['domain']} — {r['why'][0]}{tag}")
+        if len(lk) > 6:
+            lines.append(f"… daha {len(lk) - 6} domen (PDF-də)")
+        bad = any(r["feed"] or r["malicious"] for r in lk)
+        net_rows["linked"].config(text="\n".join(lines), fg=RED if bad else INK)
+        alarm = alarm or bad
+    else:
+        net_rows["linked"].config(text=(c.deep.get("Bağlı saytlar (şəbəkə)") or ("tapılmadı",))[0][:160]
+                                  if "linked" in d else "yoxlanmadı", fg=INK)
+    cf_lines = [c.deep[k][0] for k in ("Cloudflare URL Scanner", "Cloudflare Radar") if k in c.deep]
+    cf_bad = bool((d.get("cf_scan") or {}).get("malicious")) or any(
+        p > 0 for k in ("Cloudflare URL Scanner", "Cloudflare Radar") for p in [c.deep.get(k, ("", 0))[1]])
+    net_rows["cf"].config(text="\n".join(x[:200] for x in cf_lines) if cf_lines else
+                          ("qoşulmayıb — ⚙ Cloudflare düyməsi ilə token əlavə edin" if not cf.enabled() else "nəticə yoxdur"),
+                          fg=RED if cf_bad else (INK if cf_lines else MUTED))
+    alarm = alarm or cf_bad
+    if d.get("kit_source"):
+        net_rows["kit"].config(text=net_rows["kit"].cget("text") + f"\n(mənbə: {d['kit_source']})")
+    net_rows["reg"].config(text=(c.deep.get("Şirkət reyestri (UK)") or ("yoxlanmadı",))[0][:220], fg=INK)
+    net_rows["rev"].config(text=(c.deep.get("Rəylərdə şikayətlər") or ("rəy tapılmadı",))[0][:220], fg=INK)
+    tabs["net"][0].config(text="Şəbəkə və kit  ●" if alarm else "Şəbəkə və kit")
+
+
+# ---------------------------------------------------------------- Cloudflare settings
+def open_cf_settings():
+    win = tk.Toplevel(root)
+    win.title("Merchant Check — Cloudflare")
+    win.configure(bg=BG)
+    win.geometry("600x470")
+    win.resizable(False, False)
+    tk.Label(win, text="Cloudflare Radar + URL Scanner", bg=BG, fg=INK, font=(F, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
+    steps = ("1. dash.cloudflare.com-da pulsuz hesab açın (və ya mövcud hesaba girin).\n"
+             "2. Account ID: dashboard-un sağ tərəfində (Account Home → ⋯ → Copy account ID).\n"
+             "3. My Profile → API Tokens → Create Token → Custom token. İcazələr:\n"
+             "      Account › URL Scanner › Edit      Account › Radar › Read\n"
+             "4. Tokeni aşağıya yapışdırın və \"Yoxla və saxla\" basın.\n\n"
+             "Token bu kompüterdə Windows-un şifrələməsi (DPAPI) ilə saxlanır: yalnız sizin Windows istifadəçiniz "
+             "aça bilir, Setup faylına və GitHub-a düşmür. Cloudflare-ə yalnız domen göndərilir, skanlar \"Unlisted\"-dir.")
+    tk.Label(win, text=steps, bg=BG, fg=TEXT2, font=(F, 9), justify="left", wraplength=560).pack(anchor="w", padx=18)
+    form = tk.Frame(win, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+    form.pack(fill="x", padx=18, pady=12)
+    acc_var, tok_var = tk.StringVar(), tk.StringVar()
+    acc, _, src = cf.load_creds()
+    if acc:
+        acc_var.set(acc)
+    for row, (label, var, secret) in enumerate((("Account ID", acc_var, False), ("API token", tok_var, True))):
+        tk.Label(form, text=label, bg=CARD, fg=INK, font=(F, 9, "bold")).grid(row=row, column=0, sticky="w", padx=12, pady=8)
+        e = tk.Entry(form, textvariable=var, font=(F, 10), width=46, relief="flat", highlightthickness=1,
+                     highlightbackground=LINE, highlightcolor=ABB, show="•" if secret else "")
+        e.grid(row=row, column=1, sticky="we", padx=(0, 12), pady=8)
+    state_lbl = tk.Label(win, text=(f"✓ Qoşulub ({src}). Yeni token yazsanız, köhnəsi əvəzlənəcək." if src
+                                    else "Hələ qoşulmayıb."),
+                         bg=BG, fg=GREEN if src else TEXT2, font=(F, 9, "bold"), anchor="w", justify="left", wraplength=560)
+    state_lbl.pack(fill="x", padx=18)
+    btns = tk.Frame(win, bg=BG)
+    btns.pack(fill="x", padx=18, pady=12)
+
+    def do_save():
+        a, k = acc_var.get().strip(), tok_var.get().strip()
+        if not a or not k:
+            state_lbl.config(text="Account ID və tokeni yazın.", fg=AMBER)
+            return
+        state_lbl.config(text="Yoxlanır…", fg=TEXT2)
+
+        def job():
+            try:
+                ok, errors = cf.verify(a, k)
+            except Exception as e:
+                ok, errors = [], [str(e)[:120]]
+
+            def done():
+                if not win.winfo_exists():
+                    return
+                if ok:
+                    try:
+                        cf.save_creds(a, k)
+                    except Exception as e:
+                        state_lbl.config(text=f"Saxlanmadı: {e}", fg=RED)
+                        return
+                    tok_var.set("")
+                    msg = f"✓ Saxlandı. İşləyir: {', '.join(ok)}."
+                    if errors:
+                        msg += "\nİşləmir: " + "; ".join(errors) + "\n(tokenə çatışmayan icazəni əlavə edin)"
+                    state_lbl.config(text=msg, fg=GREEN if not errors else AMBER)
+                else:
+                    state_lbl.config(text="Token işləmədi, saxlanmadı:\n" + "\n".join(errors), fg=RED)
+            root.after(0, done)
+        threading.Thread(target=job, daemon=True).start()
+
+    def do_delete():
+        cf.delete_creds()
+        acc_var.set("")
+        tok_var.set("")
+        state_lbl.config(text="Token bu kompüterdən silindi.", fg=TEXT2)
+
+    tk.Button(btns, text="Yoxla və saxla", font=(F, 10, "bold"), bg=ABB, fg="white", relief="flat", bd=0,
+              padx=16, pady=6, cursor="hand2", command=do_save).pack(side="left")
+    tk.Button(btns, text="Tokeni sil", font=(F, 9), bg=CARD, fg=RED, relief="flat", bd=0, highlightthickness=1,
+              highlightbackground=LINE, padx=12, pady=5, cursor="hand2", command=do_delete).pack(side="left", padx=8)
+
+
 def select_tab(name):
     for key, (btn, frame) in tabs.items():
         on = key == name
@@ -520,9 +646,11 @@ def show_details(c):
     """Details card with two tabs: payment system / subscription."""
     p = (c.data.get("payment") if c else None) or None
     s = (c.data.get("subscription") if c else None) or {}
-    if not p and not s.get("detected"):
+    net_info = c is not None and any(k in c.data for k in ("kit", "linked", "sinkhole"))
+    if not p and not s.get("detected") and not net_info:
         details.pack_forget()
         return
+    show_net(c)
     # payment tab
     if p:
         if p["psps"]:
@@ -552,7 +680,7 @@ def show_details(c):
         sub_info.config(text="")
         sub_warn.config(text="")
         tabs["sub"][0].config(text="Abunəlik")
-    select_tab("pay")
+    select_tab("pay" if p else "net")
     details.pack(fill="x", padx=24, pady=(12, 0), after=grid)
 
 
@@ -586,40 +714,60 @@ def done(path, err):
 
 # ---------------------------------------------------------------- layout
 root = tk.Tk()
-root.title("Merchant Check — ABB Anti-Fraud")
+root.title("Merchant Check — SOC · ABB Anti-Fraud")
 root.configure(bg=BG)
-root.geometry("720x890")
-root.minsize(640, 640)
+root.geometry("1100x880")
+root.minsize(960, 700)
 
 # header
-head = tk.Frame(root, bg=ABB, height=64)
+root.option_add("*Entry.Background", CARD2)
+root.option_add("*Entry.Foreground", INK)
+root.option_add("*Entry.insertBackground", INK)
+root.option_add("*Entry.selectBackground", ABB)
+head = tk.Frame(root, bg=HEAD, height=58)
 head.pack(fill="x")
 head.pack_propagate(False)
-tk.Label(head, text="Merchant Check", bg=ABB, fg="white", font=(F, 16, "bold")).pack(side="left", padx=(24, 0))
-tk.Label(head, text="ABB  ·  Anti-Fraud", bg=ABB, fg="#CFE3FA", font=(F, 10)).pack(side="right", padx=24)
+tk.Label(head, text="◆", bg=HEAD, fg=ABB_LIGHT, font=(F, 14)).pack(side="left", padx=(22, 6))
+tk.Label(head, text="MERCHANT CHECK", bg=HEAD, fg=INK, font=(F, 14, "bold")).pack(side="left")
+tk.Label(head, text="  ·  SOC", bg=HEAD, fg=ABB_LIGHT, font=(F, 12, "bold")).pack(side="left")
+clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=("Consolas", 11))
+clock_lbl.pack(side="right", padx=22)
+live = tk.Label(head, text="● CANLI", bg=HEAD, fg=GREEN, font=(F, 9, "bold"))
+live.pack(side="right")
+tk.Label(head, text="ABB Anti-Fraud  ·  24/7", bg=HEAD, fg=MUTED, font=(F, 9)).pack(side="right", padx=16)
 accent = tk.Frame(root, bg=ABB_LIGHT, height=3)
 accent.pack(fill="x")
-update_bar = tk.Frame(root, bg="#E7F6EC")
-update_lbl = tk.Label(update_bar, text="", bg="#E7F6EC", fg=INK, font=(F, 9, "bold"), anchor="w")
+update_bar = tk.Frame(root, bg=TINT_G)
+update_lbl = tk.Label(update_bar, text="", bg=TINT_G, fg=INK, font=(F, 9, "bold"), anchor="w")
 update_lbl.pack(side="left", padx=(24, 8), pady=6)
 update_bar_btn = tk.Button(update_bar, text="Yenilə", font=(F, 9, "bold"), bg=GREEN, fg="white", relief="flat",
                            bd=0, padx=12, pady=3, cursor="hand2")
 update_bar_btn.pack(side="right", padx=24)
-watch_bar = tk.Frame(root, bg="#FEF4E2")
-watch_lbl = tk.Label(watch_bar, text="", bg="#FEF4E2", fg=INK, font=(F, 9, "bold"), anchor="w")
+watch_bar = tk.Frame(root, bg=TINT_A)
+watch_lbl = tk.Label(watch_bar, text="", bg=TINT_A, fg=INK, font=(F, 9, "bold"), anchor="w")
 watch_lbl.pack(side="left", padx=(24, 8), pady=6)
 watch_bar_btn = tk.Button(watch_bar, text="Bax", font=(F, 9, "bold"), bg=AMBER, fg="white", relief="flat",
                           bd=0, padx=12, pady=3, cursor="hand2")
 watch_bar_btn.pack(side="right", padx=24)
 
+foot = tk.Frame(root, bg=BG)
+foot.pack(side="bottom", fill="x")
+body = tk.Frame(root, bg=BG)
+body.pack(fill="both", expand=True)
+side = tk.Frame(body, bg=BG, width=330)
+side.pack(side="right", fill="y", padx=(0, 20), pady=(16, 0))
+side.pack_propagate(False)
+main = tk.Frame(body, bg=BG)
+main.pack(side="left", fill="both", expand=True)
+
 # input
-card = tk.Frame(root, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+card = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
 card.pack(fill="x", padx=24, pady=(18, 12))
 tk.Label(card, text="Sayt, descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
          font=(F, 9)).pack(anchor="w", padx=16, pady=(12, 4))
 row = tk.Frame(card, bg=CARD)
 row.pack(fill="x", padx=16, pady=(0, 14))
-wrap = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground="#C9D3DF", highlightcolor=ABB)
+wrap = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB)
 wrap.pack(side="left", fill="x", expand=True)
 entry = tk.Entry(wrap, font=(F, 12), relief="flat", bg=CARD, fg=INK, insertbackground=INK)
 entry.pack(fill="x", ipady=7, padx=8)
@@ -662,12 +810,17 @@ root.bind("<Escape>", new_search)
 # progress
 style = ttk.Style()
 style.theme_use("clam")
+style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=LINE, rowheight=24)
+style.configure("Treeview.Heading", background=ABB_TINT, foreground=INK, bordercolor=LINE, relief="flat")
+style.map("Treeview", background=[("selected", ABB_DEEP)], foreground=[("selected", "white")])
+style.map("Treeview.Heading", background=[("active", LINE2)])
+style.configure("Vertical.TScrollbar", background=CARD2, troughcolor=BG, bordercolor=LINE, arrowcolor=TEXT2)
 style.configure("ABB.Horizontal.TProgressbar", troughcolor=LINE, background=ABB, bordercolor=LINE,
                 lightcolor=ABB, darkcolor=ABB, thickness=4)
-progress = ttk.Progressbar(root, mode="indeterminate", style="ABB.Horizontal.TProgressbar")
+progress = ttk.Progressbar(main, mode="indeterminate", style="ABB.Horizontal.TProgressbar")
 
 # result card with colored left strip
-result = tk.Frame(root, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+result = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
 result.pack(fill="x", padx=24)
 res_strip = tk.Frame(result, bg=LINE, width=6)
 res_strip.pack(side="left", fill="y")
@@ -678,13 +831,13 @@ verdict_lbl.pack(anchor="w", padx=16, pady=(14, 0))
 sub_lbl = tk.Label(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
                    anchor="w", justify="left", wraplength=520)
 sub_lbl.pack(anchor="w", padx=16, pady=(2, 14))
-prev_lbl = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=620)
+prev_lbl = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=620)
 prev_lbl.pack(fill="x", padx=26, pady=(4, 0))
-apps_lbl = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
+apps_lbl = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
 apps_lbl.pack(fill="x", padx=26, pady=(2, 0))
 
 # fact tiles
-grid = tk.Frame(root, bg=BG)
+grid = tk.Frame(main, bg=BG)
 grid.pack(fill="x", padx=24, pady=(12, 0))
 tiles = []
 for i, (name, val, col) in enumerate(tile_values_empty()):
@@ -698,13 +851,15 @@ for i, (name, val, col) in enumerate(tile_values_empty()):
     tiles.append((v, n))
 
 # details card: payment system / subscription (tabs)
-details = tk.Frame(root, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+details = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=LINE)
 tabbar = tk.Frame(details, bg=ABB_TINT)
 tabbar.pack(fill="x")
 pay_frame = tk.Frame(details, bg=CARD)
 sub_frame = tk.Frame(details, bg=CARD)
+net_frame = tk.Frame(details, bg=CARD)
 tabs = {}
-for key, label, frame in (("pay", "Ödəniş sistemi və axın", pay_frame), ("sub", "Abunəlik", sub_frame)):
+for key, label, frame in (("pay", "Ödəniş sistemi və axın", pay_frame), ("sub", "Abunəlik", sub_frame),
+                          ("net", "Şəbəkə və kit", net_frame)):
     b = tk.Label(tabbar, text=label, bg=ABB_TINT, fg=TEXT2, font=(F, 9), padx=12, pady=5, cursor="hand2")
     b.pack(side="left")
     b.bind("<Button-1>", lambda e, k=key: select_tab(k))
@@ -729,8 +884,18 @@ sub_warn = tk.Label(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 9), anchor="
                     wraplength=570)
 sub_warn.pack(anchor="w")
 
+net_rows = {}
+for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("cf", "Cloudflare"),
+                   ("reg", "Şirkət reyestri (UK)"), ("rev", "Rəylərdə şikayətlər")):
+    row = tk.Frame(net_frame, bg=CARD)
+    row.pack(fill="x", anchor="w", pady=(0, 3))
+    tk.Label(row, text=title, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), width=18, anchor="nw").pack(side="left", anchor="n")
+    v = tk.Label(row, text="—", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=440)
+    v.pack(side="left", anchor="w")
+    net_rows[key] = v
+
 # bottom
-bottom = tk.Frame(root, bg=BG)
+bottom = tk.Frame(main, bg=BG)
 bottom.pack(fill="x", padx=24, pady=(14, 0))
 pdf_btn = tk.Button(bottom, text="⭳  PDF report yüklə", font=(F, 10, "bold"), bg=CARD, fg=ABB,
                     relief="flat", bd=0, highlightthickness=1, highlightbackground=ABB,
@@ -754,16 +919,100 @@ list_btn = tk.Button(bottom, text="Nəzarət siyahısı (0)", font=(F, 9, "under
                      relief="flat", bd=0, activebackground=BG, activeforeground=ABB_DARK, cursor="hand2",
                      command=open_watchlist)
 list_btn.pack(side="right")
-status = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
+cf_btn = tk.Button(bottom, text="⚙ Cloudflare", font=(F, 9, "underline"), bg=BG, fg=ABB, relief="flat", bd=0,
+                   activebackground=BG, activeforeground=ABB_DARK, cursor="hand2", command=open_cf_settings)
+cf_btn.pack(side="right", padx=(0, 10))
+status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
-foot = tk.Frame(root, bg=BG)
-foot.pack(side="bottom", fill="x")
-timer_lbl = tk.Label(root, text="", bg=BG, fg=ABB, font=(F, 10, "bold"), anchor="w")
+timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=("Consolas", 10, "bold"), anchor="w")
 timer_lbl.pack(side="bottom", fill="x", padx=24, pady=(0, 4))
 tk.Frame(foot, bg=LINE, height=1).pack(fill="x")
 tk.Label(foot, text="Daxili istifadə üçün · yalnız domen və ya ad yazın · PAN, MID, müştəri məlumatı yazmayın",
          bg=BG, fg=MUTED, font=(F, 8)).pack(pady=8)
+
+# ---------------------------------------------------------------- SOC side panel
+def side_title(text):
+    tk.Label(side, text=text, bg=BG, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+
+
+side_title("NÖVBƏ  ·  BU GÜN")
+stats = tk.Frame(side, bg=BG)
+stats.pack(fill="x")
+stat_lbls = {}
+for i, (key, label, col) in enumerate((("total", "Yoxlanıb", INK), ("phish", "Phishing", RED),
+                                       ("susp", "Şübhəli", AMBER), ("watch", "Nəzarətdə", ABB_LIGHT))):
+    box = tk.Frame(stats, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+    box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
+    stats.columnconfigure(i % 2, weight=1)
+    tk.Label(box, text=label, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w").pack(anchor="w", padx=10, pady=(7, 0))
+    v = tk.Label(box, text="0", bg=CARD, fg=col, font=("Consolas", 20, "bold"), anchor="w")
+    v.pack(anchor="w", padx=10, pady=(0, 6))
+    stat_lbls[key] = v
+
+side_title("SON YOXLAMALAR")
+feed = tk.Frame(side, bg=BG)
+feed.pack(fill="both", expand=True)
+
+
+def rerun(domain):
+    ph_in(None)
+    entry.delete(0, "end")
+    entry.insert(0, domain)
+    start()
+
+
+def refresh_side():
+    try:
+        recs = history.load()
+    except Exception:
+        recs = []
+    today = dt.date.today().isoformat()
+    tod = [r for r in recs if (r.get("ts") or "").startswith(today)]
+    stat_lbls["total"].config(text=str(len(tod)))
+    stat_lbls["phish"].config(text=str(sum(1 for r in tod if (r.get("verdict") or "").startswith("❌"))))
+    stat_lbls["susp"].config(text=str(sum(1 for r in tod if (r.get("verdict") or "").startswith("⚠"))))
+    try:
+        stat_lbls["watch"].config(text=str(len(watch.load())))
+    except Exception:
+        pass
+    for w in feed.winfo_children():
+        w.destroy()
+    if not recs:
+        tk.Label(feed, text="Hələ yoxlama yoxdur", bg=BG, fg=MUTED, font=(F, 9)).pack(anchor="w")
+        return
+    for r in recs[:9]:
+        v = (r.get("verdict") or "").split()
+        color, tint, label, _ = THEME.get(v[0] if v else "", (TEXT2, CARD, "?", ""))
+        row_ = tk.Frame(feed, bg=CARD, highlightthickness=1, highlightbackground=LINE, cursor="hand2")
+        row_.pack(fill="x", pady=(0, 5))
+        tk.Frame(row_, bg=color, width=3).pack(side="left", fill="y")
+        inner = tk.Frame(row_, bg=CARD, cursor="hand2")
+        inner.pack(side="left", fill="x", expand=True, padx=8, pady=4)
+        top = tk.Frame(inner, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text=f"{label} {r.get('score', '')}", bg=CARD, fg=color, font=("Consolas", 9, "bold")).pack(side="left")
+        try:
+            hhmm = dt.datetime.fromisoformat(r["ts"]).strftime("%H:%M" if r["ts"].startswith(today) else "%d.%m")
+        except Exception:
+            hhmm = ""
+        tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=("Consolas", 8)).pack(side="right")
+        tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:36], bg=CARD, fg=INK, font=(F, 9),
+                 anchor="w").pack(fill="x")
+        for w in (row_, inner, top, *inner.winfo_children(), *top.winfo_children()):
+            w.bind("<Button-1>", lambda e, d=r.get("domain") or r.get("input"): rerun(d))
+            w.bind("<Enter>", lambda e, f=row_: f.config(highlightbackground=ABB))
+            w.bind("<Leave>", lambda e, f=row_: f.config(highlightbackground=LINE))
+
+
+def tick_clock():
+    clock_lbl.config(text=dt.datetime.now().strftime("%d.%m.%Y  %H:%M:%S"))
+    live.config(fg=GREEN if int(time.time()) % 2 else "#2E9E5B")
+    root.after(1000, tick_clock)
+
+
+refresh_side()
+tick_clock()
 
 entry.focus_set()
 update_watch_count()

@@ -22,16 +22,20 @@ Təhlükəsizlik:
 
 import argparse
 import datetime as dt
+import hashlib
 import html
 import json
 import re
 import socket
 import ssl
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+import cf
 
 VERSION = "1.0"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -238,6 +242,35 @@ CRYPTO_RE = re.compile(r"\b(bc1[a-z0-9]{25,59}|T[1-9A-HJ-NP-Za-km-z]{33}|0x[a-fA
 
 
 # --- subscription / pricing
+# ---------------------------------------------------------------- phishing kit / network / registry
+TG_TOKEN_RE = re.compile(r"(?<!\d)(\d{8,10}):(AA[A-Za-z0-9_-]{33})(?![A-Za-z0-9_-])")          # Telegram bot token
+TG_API_RE = re.compile(r"api\.telegram\.org/bot", re.I)
+DISCORD_RE = re.compile(r"discord(?:app)?\.com/api/webhooks/\d{5,}", re.I)
+EXFIL_SERVICES = [  # services that receive form data from a browser without the site's own server
+    (r"script\.google\.com/macros/s/", "Google Apps Script"), (r"formspree\.io/f/", "Formspree"),
+    (r"getform\.io/f/", "Getform"), (r"webhook\.site/", "webhook.site"), (r"\.pipedream\.net", "Pipedream"),
+    (r"ngrok(-free)?\.(app|io|dev)", "ngrok tunel"), (r"api\.emailjs\.com|emailjs\.send\(", "EmailJS"),
+    (r"formsubmit\.co/", "FormSubmit"), (r"sheetdb\.io/api", "SheetDB"), (r"hooks\.zapier\.com/hooks", "Zapier webhook"),
+    (r"requestcatcher\.com|requestbin", "RequestBin"), (r"submit-form\.com/", "submit-form.com"),
+]
+KIT_PHP_RE = re.compile(r"<form[^>]+action=[\"'][^\"']*?\b(next|send|post|mail(er)?|login|verify|card|cc|otp|sms|"
+                        r"step\d?|process|submit|res(ult)?|billing|confirm|pay)\.php", re.I)
+ANTIBOT_RE = re.compile(r"anti-?bot|blocker\.php|\bbots?\.php|crawlerdetect|killbot|phishtank|netcraft|"
+                        r"\bisbot\s*\(|blacklist(ed)?_ips?|banned_ips", re.I)
+GEOIP_RE = re.compile(r"ipapi\.co/json|ip-api\.com/json|ipinfo\.io/json|api\.ipify\.org|geoplugin\.net|ipwho\.is", re.I)
+OPENDIR_RE = re.compile(r"<title>\s*Index of /", re.I)
+SINKHOLE_IPS = {"198.135.184.22", "72.5.65.111"}   # Palo Alto DNS Security sinkhole (the bank's DNS blocks the domain)
+SHARED_NETS = ("cloudflare", "akamai", "fastly", "amazon", "aws", "google", "microsoft", "azure", "vercel", "netlify",
+               "shopify", "wix", "squarespace", "github", "automattic", "wordpress", "incapsula", "imperva",
+               "sucuri", "stackpath", "bunny", "cdn77", "edgecast", "limelight", "tilda", "webflow")
+CO_TYPES = [("llp", r"\bl\.?l\.?p\b"), ("lp", r"\bl\.?p\b|limited partnership"), ("plc", r"\bp\.?l\.?c\b"),
+            ("llc", r"\bl\.?l\.?c\b"), ("ltd", r"\bltd\b|\blimited\b"), ("inc", r"\binc\b|\bcorp(oration)?\b")]
+REVIEW_FRAUD = re.compile(r"\b(scam|fraud|unauthori[sz]ed|without (my )?(permission|consent)|charged me|double charged|"
+                          r"refund|stole|rip.?off|hidden (fee|charge)|took my money|can'?t cancel|cannot cancel)", re.I)
+CO_SUFFIX = re.compile(r"\b(ltd|limited|llc|l\.l\.c|inc|plc|gmbh|corp|corporation|co|company|lp|l\.p|llp|mmc|sia|oü|ou|bv|"
+                       r"s\.a|sa|srl|s\.r\.o|sp\.? z o\.?o)\b\.?", re.I)
+
+
 PRICE_RE = re.compile(
     r"(?P<sym>[$€£₼₽₺])\s?(?P<a1>\d{1,4}(?:[.,]\d{1,2})?)(?!\d)"
     r"|(?<![\d.,])(?P<a2>\d{1,4}(?:[.,]\d{1,2})?)\s?(?P<code>USD|EUR|GBP|AZN|RUB|TRY|manat|₼|€|\$)", re.I)
@@ -658,6 +691,7 @@ class Check:
         self.notes = []
         self.data = {}
         self.dispute_signals = []
+        self._js_lock = threading.Lock()
 
     def add(self, points, text):
         self.findings.append((points, text))
@@ -756,10 +790,31 @@ class Check:
         mx = ", ".join(out.get("MX", [])[:3]) or "MX yoxdur"
         if a_ok and not a:
             self.notes.append("Domen IP-yə resolve olmur (sayt bağlı və ya silinib ola bilər).")
+        if set(a) & SINKHOLE_IPS:
+            self.data["sinkhole"] = True
+            self.add(30, "Bankın DNS qoruması (Palo Alto) bu domeni zərərli kimi bloklayıb: domen sinkhole ünvanına "
+                         "yönləndirilir, sayt bank şəbəkəsindən açılmır")
+            self.data["dns"]["NS"], self.data["dns"]["MX"] = [], []     # these belong to the sinkhole, not the site
+            self.rows["DNS / Hosting"] = (f"⛔ bankın DNS qoruması bloklayıb (sinkhole {', '.join(a[:2])}); "
+                                          f"real NS / MX bank şəbəkəsindən görünmür", 30)
+            return
         self.rows["DNS / Hosting"] = (f"A: {', '.join(a[:3]) or 'yoxdur'}; NS: {host}; MX: {mx}", 0)
 
     # --- 4a. live TLS certificate
+    def _blocked(self):
+        """True when the bank's DNS sends this domain to the sinkhole (then the site cannot be opened from here)."""
+        if "_blocked" not in self.data:
+            try:
+                ips = {i[4][0] for i in socket.getaddrinfo(self.domain, 443, socket.AF_INET, socket.SOCK_STREAM)}
+            except Exception:
+                ips = set()
+            self.data["_blocked"] = bool(ips & SINKHOLE_IPS)
+        return self.data["_blocked"]
+
     def tls(self):
+        if self._blocked():
+            self.data["tls"] = {"error": "bankın DNS qoruması bloklayıb"}
+            return
         try:
             ctx = ssl.create_default_context()
             with socket.create_connection((self.domain, 443), timeout=15) as s:
@@ -798,6 +853,7 @@ class Check:
             return
         firsts = sorted(parse_date(c.get("not_before")) for c in certs if c.get("not_before"))
         names = sorted({n.strip().lower() for c in certs for n in c.get("name_value", "").split("\n") if n.strip()})
+        self.data["crt_names"] = names
         subs = sorted({n[:-len(d)].rstrip(".") for n in names if n.endswith(d) and n != d} - {"", "*", "www"})
         pts = 0
         first = firsts[0] if firsts else None
@@ -855,6 +911,10 @@ class Check:
     # --- 6. page content (static HTML only)
     def content(self):
         url = f"https://{self.domain}/"
+        if self._blocked():
+            self.failed.append("Sayt açılmadı (sinkhole)")
+            self.rows["Saytın məzmunu"] = ("bankın DNS qoruması bloklayıb, məzmun yoxlanmadı", 0)
+            return
         try:
             status, final, body = http_get(url)
         except Exception as e:
@@ -977,6 +1037,9 @@ class Check:
         from concurrent.futures import ThreadPoolExecutor
         import tempfile
         url = self.data.get("final_url") or f"https://{self.domain}/"
+        if self._blocked():
+            self.data["render_note"] = "bankın DNS qoruması bloklayıb — render edilmədi"
+            return
         if not self.data.get("dns", {}).get("A"):
             self.data["render_note"] = "sayt resolve olmur — render edilmədi"
             return
@@ -1055,6 +1118,12 @@ class Check:
             pts = 30
             self.add(30, f"urlscan.io-da {len(mal)} skan 'malicious' kimi işarələnib")
         self.data["urlscan_bad"] = bool(mal)
+        seen = {}
+        for r in res:
+            pg = r.get("page") or {}
+            if pg.get("ip") and pg["ip"] not in SINKHOLE_IPS:
+                seen.setdefault(pg["ip"], pg.get("asnname", ""))
+        self.data["urlscan_ips"] = list(seen.items())[:3]
         self.rows["Reputasiya (urlscan)"] = (
             f"{j.get('total', 0)} köhnə skan" + (f", ilk: {times[0]}" if times else "") +
             f", malicious: {len(mal)}", pts)
@@ -1093,6 +1162,9 @@ class Check:
     # 3. hosting network (IP RDAP) + registrar
     def hosting(self):
         ips = self.data.get("dns", {}).get("A", [])
+        if self.data.get("sinkhole"):                # the IP is the bank's sinkhole, not the real host
+            real = [ip for ip, _ in self.data.get("urlscan_ips", [])]
+            ips = real[:1]
         pts, txt = 0, []
         reg = (self.data.get("registrar") or "").lower()
         if reg and any(r in reg for r in RISKY_REGISTRARS):
@@ -1228,20 +1300,7 @@ class Check:
             d["payment"] = None
             return
         # the site's own JavaScript bundles (read as text, never executed): PSP SDKs often load from there
-        bundles, js_text = [], ""
-        for url, b in pages:
-            for s in re.findall(r"<script[^>]+src=[\"']([^\"']+)[\"']", b or "", re.I):
-                full = urllib.parse.urljoin(url, s)
-                host = urllib.parse.urlparse(full).hostname or ""
-                if registrable(host) == registrable(self.domain) and full not in bundles:
-                    bundles.append(full)
-        for js in bundles[:10]:
-            try:
-                st, _, body = http_get(js, timeout=15)
-                if st == 200:
-                    js_text += "\n" + body[:3_000_000]
-            except Exception:
-                pass
+        js_text, bundles = self._site_js(pages)
         psps, modes, in_js = {}, [], []
         for rx, name, mode in PAY_SIGS:
             if re.search(rx, src, re.I):
@@ -1647,6 +1706,7 @@ class Check:
                          "count": int(count.group(1)) if count else 0,
                          "installs": installs.group(1) if installs else "", "website": site_host,
                          "official": official}
+                self.data["gplay_html"] = ap
                 break
             if found:
                 break
@@ -1681,9 +1741,391 @@ class Check:
         txt += " — reyestrdə əl ilə təsdiqləyin (linklər aşağıda)"
         self.deep["Şirkət reyestri"] = (txt, 0)
 
+    # ---------------------------------------------------------------- Cloudflare (Radar + URL Scanner)
+    def cf_radar(self):
+        if not cf.enabled():
+            return
+        try:
+            r = cf.radar_domain(registrable(self.domain))
+        except Exception as e:
+            self.failed.append(f"Cloudflare Radar ({str(e)[:70]})")
+            return
+        self.data["cf_radar"] = r
+        bad = [c for c in r["categories"] if re.search(r"phish|malware|spyware|command and control|botnet|"
+                                                       r"crypto ?min|spam|security (risk|threat)", c, re.I)]
+        pts = 0
+        if bad:
+            pts = 30
+            self.add(30, f"Cloudflare Radar domeni təhlükəli kateqoriyaya salıb: {', '.join(bad)}")
+        try:
+            bucket = int(r.get("bucket") or 0)
+        except ValueError:
+            bucket = 0
+        if r.get("rank") or (bucket and bucket <= 100_000):
+            if not bad:
+                pts -= 10
+                self.add(-10, f"Cloudflare Radar: dünyanın ən populyar {r.get('rank') or bucket:,} saytı arasındadır")
+        rank_txt = (f"top {r['rank']}" if r.get("rank") else f"top {bucket:,}" if bucket else "reytinqdə yoxdur")
+        cats = ", ".join(r["categories"]) or "kateqoriya yoxdur"
+        self.deep["Cloudflare Radar"] = (f"{rank_txt}; {cats}", pts)
+
+    def cf_scan(self):
+        """Cloudflare opens the site on its own servers (works even when the bank's DNS blocks it)."""
+        if not cf.enabled():
+            return
+        d = self.data
+        dom_ = registrable(self.domain)
+        unreadable = d.get("_blocked") or not (d.get("html") or "").strip()
+        suspicious = unreadable or sum(p for p, _ in self.findings) >= 30
+        try:
+            old = cf.search(dom_)
+        except Exception as e:
+            self.failed.append(f"Cloudflare URL Scanner axtarışı ({str(e)[:70]})")
+            old = []
+        fresh = [s for s in old if s["time"] and (now() - parse_date(s["time"])).days <= 7] if old else []
+        sid, how = (fresh[0]["id"], "son 7 gündəki skan") if fresh else (None, "")
+        why_none = "sayt şübhəli görünmədi, yeni skan göndərilmədi"
+        if not sid and suspicious:
+            try:
+                sid, how = cf.submit(f"https://{self.domain}/"), "yeni skan (unlisted)"
+            except cf.CFError as e:
+                if e.status == 409 and old:                       # recently scanned: take the newest one
+                    sid, how = old[0]["id"], "son skan"
+                elif e.status == 429:
+                    why_none = "Cloudflare skan limiti doldu (pulsuz hesab) — bir neçə dəqiqə sonra yenidən yoxlayın"
+                    self.failed.append("Cloudflare skan limiti doldu (429)")
+                else:
+                    self.failed.append(f"Cloudflare URL Scanner skanı ({str(e)[:70]})")
+        if not sid and old:
+            sid, how = old[0]["id"], "köhnə skan"
+        if not sid:
+            self.deep["Cloudflare URL Scanner"] = (f"skan yoxdur ({why_none})", 0)
+            return
+        try:
+            res = cf.result(sid, wait=40, cancel=self.cancel)
+        except Exception as e:
+            self.failed.append(f"Cloudflare URL Scanner nəticəsi ({str(e)[:70]})")
+            return
+        if not res:
+            self.deep["Cloudflare URL Scanner"] = (f"skan 40 saniyədə bitmədi ({how})", 0)
+            return
+        page = res.get("page") or {}
+        task = res.get("task") or {}
+        ov = (res.get("verdicts") or {}).get("overall") or {}
+        try:                                          # Cloudflare gives UTC; show local time
+            local = parse_date(task.get("time")).astimezone().strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            local = (task.get("time") or "")[:16].replace("T", " ")
+        info = {"id": sid, "how": how, "time": local,
+                "malicious": bool(ov.get("malicious")), "categories": ov.get("categories") or [],
+                "ip": page.get("ip"), "asn": page.get("asnname") or page.get("asn"), "country": page.get("country"),
+                "final_url": page.get("url"), "title": page.get("title"), "status": page.get("status"),
+                "success": task.get("success", True)}
+        d["cf_scan"] = info
+        if info["ip"] and info["ip"] not in SINKHOLE_IPS:
+            ips = d.setdefault("urlscan_ips", [])
+            if info["ip"] not in [ip for ip, _ in ips]:
+                ips.insert(0, (info["ip"], info["asn"] or ""))
+        pts = 0
+        if info["malicious"]:
+            pts = 30
+            self.add(30, "Cloudflare URL Scanner saytı zərərli (malicious) sayıb" +
+                     (f": {', '.join(info['categories'])}" if info["categories"] else ""))
+        final_host = urllib.parse.urlparse(info["final_url"] or "").hostname or ""
+        if final_host and registrable(final_host) != dom_:
+            info["redirect"] = final_host
+        if unreadable and info["success"]:
+            try:
+                d["cf_dom"] = cf.dom(sid)
+            except Exception as e:
+                if "not available" in str(e).lower():
+                    info["no_dom"] = True                 # free Cloudflare plan: no page code, screenshot only
+            if not d.get("screenshot"):
+                try:
+                    import tempfile
+                    d["screenshot"] = cf.screenshot(sid, Path(tempfile.gettempdir()) / f"mc_cf_{dom_}.png")
+                except Exception:
+                    pass
+        if not info["success"] and not info["malicious"]:
+            self.deep["Cloudflare URL Scanner"] = (f"Cloudflare da saytı aça bilmədi (domen yoxdur və ya bağlıdır) · "
+                                                   f"{how}, {info['time']}", 0)
+            return
+        txt = (f"{'⛔ MALICIOUS' if info['malicious'] else 'zərərli sayılmayıb'} · {how}, {info['time']}"
+               + (f" · IP {info['ip']} ({info['asn']}, {info['country']})" if info["ip"] else "")
+               + (f" · yönləndirir: {info['redirect']}" if info.get("redirect") else "")
+               + (f" · başlıq: \"{info['title'][:60]}\"" if info.get("title") else "")
+               + (" · səhifə kodu pulsuz hesabda verilmir (yalnız screenshot)" if info.get("no_dom") else ""))
+        self.deep["Cloudflare URL Scanner"] = (txt, pts)
+
+    def cf_followup(self):
+        """When the site could not be opened from the bank: check Cloudflare's copy of the page."""
+        dom_ = self.data.get("cf_dom")
+        if not dom_:
+            return
+        self._scan_dom(dom_, "Cloudflare skanı")
+        self.kit(pages=[(f"https://{self.domain}/", dom_)])
+        if self.data.get("kit") is not None:
+            self.data["kit_source"] = "Cloudflare skanından"
+
+    # ---------------------------------------------------------------- shared: the site's own JS bundles
+    def _site_js(self, pages):
+        """Downloads the site's own JavaScript files once (read as text, never executed). Returns (text, urls)."""
+        with self._js_lock:
+            if "js_text" in self.data:
+                return self.data["js_text"], self.data["js_bundles"]
+            bundles, parts, hashes = [], [], {}
+            for url, b in pages:
+                for s in re.findall(r"<script[^>]+src=[\"']([^\"']+)[\"']", b or "", re.I):
+                    full = urllib.parse.urljoin(url, s)
+                    host = urllib.parse.urlparse(full).hostname or ""
+                    if registrable(host) == registrable(self.domain) and full not in bundles:
+                        bundles.append(full)
+
+            def one(js):
+                try:
+                    st, _, body = http_get(js, timeout=15)
+                    return js, (body if st == 200 else "")
+                except Exception:
+                    return js, ""
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                for js, body in pool.map(one, bundles[:10]):
+                    if body:
+                        parts.append(body[:3_000_000])
+                        if len(body) > 2000:            # tiny files are too generic to pivot on
+                            hashes[js] = hashlib.sha256(body.encode("utf-8", "surrogateescape")).hexdigest()
+            self.data["js_text"] = "\n".join(parts)
+            self.data["js_bundles"] = bundles
+            self.data["js_hashes"] = hashes
+            return self.data["js_text"], bundles
+
+    # ---------------------------------------------------------------- phishing kit traces
+    def kit(self, pages=None):
+        d = self.data
+        base = d.get("final_url", f"https://{self.domain}/")
+        pages = pages or d.get("pay_pages") or [(base, d.get("html", "")), (base, d.get("dom", ""))]
+        src = "\n".join(b or "" for _, b in pages)
+        if not src.strip():
+            self.rows["Phishing kit izləri"] = ("sayt açılmadı, yoxlanmadı", 0)
+            return
+        js, _ = self._site_js(pages)
+        code = src + "\n" + js
+        form = bool(d.get("own_card_form") or "card_otp" in d.get("counted", set())
+                    or re.search(r"type=[\"']password", src, re.I))
+        what_form = "kart" if d.get("own_card_form") or "card_otp" in d.get("counted", set()) else "login/parol"
+        found, pts = [], 0
+        tok = TG_TOKEN_RE.search(code)
+        if tok or TG_API_RE.search(code):
+            label = f"bot id {tok.group(1)[:4]}…, token gizlədildi" if tok else "Telegram Bot API"
+            found.append(f"Telegram ({label})" if tok else label)
+            if form:
+                pts += 40
+                self.add(40, f"Saytın kodu məlumatı birbaşa Telegram-a göndərir ({label}) və saytda {what_form} "
+                             f"forması var (phishing kit əlaməti: oğurlanan məlumat Telegram-a gedir)")
+            else:
+                pts += 15
+                self.add(15, f"Saytın kodu məlumatı brauzerdən birbaşa Telegram-a göndərir ({label}) "
+                             f"(kiçik mağazalar sifariş bildirişi üçün də işlədir)")
+        if DISCORD_RE.search(code):
+            found.append("Discord webhook")
+            p = 40 if form else 15
+            pts += p
+            self.add(p, "Saytın kodu məlumatı Discord webhook-a göndərir" +
+                     (f" və saytda {what_form} forması var (phishing kit əlaməti)" if form else ""))
+        ex = [name for rx, name in EXFIL_SERVICES if re.search(rx, code, re.I)]
+        if ex:
+            found.append("forma məlumatı xarici servisə: " + ", ".join(ex))
+            if form:
+                pts += 25
+                self.add(25, f"{what_form.capitalize()} forması məlumatı öz serverinə yox, xarici servisə göndərir: "
+                             f"{', '.join(ex)}")
+        php = KIT_PHP_RE.search(src)
+        if php:
+            found.append(f"forma {php.group(1)}.php faylına göndərilir")
+            if d.get("own_card_form"):
+                pts += 15
+                self.add(15, f"Kart forması {php.group(1)}.php faylına göndərilir (phishing kit-lərdə tipik ad)")
+        bot = ANTIBOT_RE.search(code)
+        if bot:
+            found.append(f"antibot / skaner bloklama kodu (\"{bot.group(0)}\")")
+            pts += 15
+            self.add(15, f"Saytda bot və təhlükəsizlik skanerlərini bloklayan kod var (\"{bot.group(0)}\") — "
+                         f"phishing kit-lərdə tipikdir")
+        geo = GEOIP_RE.search(code)
+        if geo:
+            found.append(f"ziyarətçinin IP/ölkəsini öyrənir ({geo.group(0).split('/')[0]})")
+        if OPENDIR_RE.search(src):
+            found.append("açıq qovluq siyahısı (Index of /)")
+            pts += 10
+            self.add(10, "Saytda açıq qovluq siyahısı (Index of /) görünür")
+        d["kit"] = found
+        self.rows["Phishing kit izləri"] = ("; ".join(found) if found else "tapılmadı", pts)
+
+    # ---------------------------------------------------------------- linked sites (same network)
+    def linked(self):
+        d = self.data
+        me = registrable(self.domain)
+        links = {}                                           # domain -> set(reasons)
+
+        def put(dom, why):
+            dom = registrable((dom or "").lower().lstrip("*.").strip("."))
+            if dom and dom != me and "." in dom:
+                links.setdefault(dom, set()).add(why)
+        # 1) same SSL certificate (crt.sh names that are not this domain)
+        for n in d.get("crt_names", []):
+            put(n, "eyni SSL sertifikatı")
+        # 2) same IP (only when the IP is not a big shared CDN / hosting platform)
+        net = d.get("network") or {}
+        live = [ip for ip in (d.get("dns") or {}).get("A", []) if ip not in SINKHOLE_IPS][:2]
+        cand = [(ip, f"{net.get('name', '')} {net.get('org', '')}") for ip in live]
+        if not cand:                                  # blocked by the bank's DNS or dead: urlscan history
+            cand = list(d.get("urlscan_ips", []))[:2]
+        notes, malicious = [], set()
+        queries = []
+        for ip, owner in cand:
+            if any(s in (owner or "").lower() for s in SHARED_NETS):
+                notes.append(f"IP {ip} ortaq platformadadır ({owner.strip()[:40]}): IP ilə axtarılmadı")
+            else:
+                queries.append((f'page.ip:"{ip}"', "eyni IP " + ip))
+        # 3) the same JavaScript file (identical code = same kit / same developer)
+        for js, h in list((d.get("js_hashes") or {}).items())[:3]:
+            queries.append((f"hash:{h}", "eyni JS fayl (" + js.rsplit("/", 1)[-1][:40] + ")"))
+
+        def search(q):
+            try:
+                return q, get_json("https://urlscan.io/api/v1/search/?" + urllib.parse.urlencode({"q": q[0], "size": 100}),
+                                   timeout=15)
+            except Exception as e:
+                return q, {"error": str(e)}
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for (q, why), j in pool.map(search, queries):
+                if "error" in j:
+                    self.failed.append(f"urlscan şəbəkə axtarışı ({j['error'][:60]})")
+                    continue
+                doms = {registrable((r.get("page") or {}).get("domain", "") or "") for r in j.get("results", [])}
+                doms.discard(me)
+                doms.discard("")
+                if len(doms) > 40:                           # shared hosting or a common library: not a real link
+                    notes.append(f"{why}: {len(doms)}+ sayt (ortaq hosting / kitabxana), nəzərə alınmadı")
+                    continue
+                for r in j.get("results", []):
+                    dom = registrable((r.get("page") or {}).get("domain", "") or "")
+                    if dom and dom != me:
+                        put(dom, why)
+                        if (r.get("verdicts") or {}).get("malicious"):
+                            malicious.add(dom)
+        if not links:
+            self.deep["Bağlı saytlar (şəbəkə)"] = ("eyni SSL / IP / JS kodu ilə başqa sayt tapılmadı" +
+                                                   (" · " + "; ".join(notes) if notes else ""), 0)
+            d["linked"] = []
+            return
+        sets = feed_sets()
+        brand_words = {w for v in BRANDS for w in re.split(r"[^a-z0-9]+", v.lower()) if len(w) >= 4} | BAIT_WORDS
+        rows = []
+        for dom, why in links.items():
+            feed = next((f for f, s in sets.items() if dom in s or f"www.{dom}" in s), None)
+            bait = any(w in re.split(r"[.\-]", dom) for w in brand_words)
+            rows.append({"domain": dom, "why": sorted(why), "feed": feed, "malicious": dom in malicious, "bait": bait})
+        rows.sort(key=lambda r: (not (r["feed"] or r["malicious"]), not r["bait"], r["domain"]))
+        d["linked"] = rows[:30]
+        bad = [r for r in rows if r["feed"] or r["malicious"]]
+        baity = [r for r in rows if r["bait"] and r not in bad]
+        pts = 0
+        if bad:
+            pts += 25
+            self.add(25, f"Bu saytla eyni şəbəkədə (SSL / IP / JS kodu) phishing domenləri var: "
+                         f"{', '.join(r['domain'] for r in bad[:5])}")
+        if len(baity) >= 2:
+            pts += 15
+            self.add(15, f"Eyni şəbəkədə brend / tələ sözlü domenlər: {', '.join(r['domain'] for r in baity[:5])}")
+        txt = f"{len(rows)} bağlı domen" + (f", {len(bad)} phishing" if bad else "") + ": " + \
+              ", ".join(f"{r['domain']} ({r['why'][0]})" for r in rows[:6]) + ("…" if len(rows) > 6 else "")
+        if notes:
+            txt += " · " + "; ".join(notes)
+        self.deep["Bağlı saytlar (şəbəkə)"] = (txt, pts)
+
+    # ---------------------------------------------------------------- company registry (UK Companies House)
+    def registry(self):
+        comps = [c for c in self.data.get("companies", []) if c and len(c) >= 4][:2]
+        if not comps:
+            self.deep["Şirkət reyestri (UK)"] = ("şirkət adı tapılmadı, reyestrdə axtarılmadı", 0)
+            return
+
+        def norm(s):
+            return re.sub(r"[^a-z0-9]+", " ", CO_SUFFIX.sub(" ", html.unescape(s).lower())).strip()
+
+        def kind(s):
+            s = html.unescape(s).lower()
+            return next((k for k, rx in CO_TYPES if re.search(rx, s)), None)
+        out, pts = [], 0
+        for comp in comps:
+            try:
+                st, _, b = http_get("https://find-and-update.company-information.service.gov.uk/search/companies?" +
+                                    urllib.parse.urlencode({"q": comp}), timeout=12)
+            except Exception as e:
+                self.failed.append(f"UK Companies House ({e})")
+                continue
+            match = None
+            for li in re.findall(r'<li class="type-company">(.*?)</li>', b, re.S)[:10]:
+                name = re.search(r'title="View company">\s*(.*?)\s*</a>', li, re.S)
+                meta = re.search(r'<p class="meta crumbtrail">\s*([A-Z0-9]{6,10})\s*-\s*(.*?)\s*</p>', li, re.S)
+                if not name or not meta:
+                    continue
+                k1, k2 = kind(name.group(1)), kind(comp)
+                if norm(name.group(1)) == norm(comp) and (k1 == k2 or not k1 or not k2):
+                    addr = re.findall(r"<p>(.*?)</p>", li, re.S)
+                    match = {"name": html.unescape(name.group(1)).strip(), "number": meta.group(1),
+                             "status": re.sub(r"\s+", " ", meta.group(2)), "address": html.unescape(addr[-1]).strip() if addr else ""}
+                    break
+            if not match:
+                out.append(f"{comp}: UK reyestrində tapılmadı (başqa ölkədə qeydiyyatda ola bilər)")
+                continue
+            info = f"{match['name']} (№ {match['number']}) — {match['status']}"
+            dissolved = re.search(r"dissolved|liquidation|struck off", match["status"], re.I)
+            inc = re.search(r"(Incorporated|Registered) on (\d{1,2} \w+ \d{4})", match["status"])
+            if dissolved:
+                pts += 20
+                self.add(20, f"Saytdakı şirkət UK reyestrində ləğv olunub: {info}")
+            elif inc:
+                try:
+                    age = (dt.datetime.now() - dt.datetime.strptime(inc.group(2), "%d %B %Y")).days
+                except ValueError:
+                    age = None
+                if age is not None and age < 180:
+                    pts += 10
+                    self.add(10, f"Şirkət cəmi {age} gün əvvəl qeydiyyatdan keçib: {info}")
+                elif age is not None and age > 3 * 365:
+                    pts -= 5
+                    self.add(-5, f"Şirkət UK reyestrində {age // 365} ildir aktivdir: {match['name']}")
+            out.append(info + (f", ünvan: {match['address']}" if match["address"] else ""))
+            self.data.setdefault("registry", []).append(match)
+        self.deep["Şirkət reyestri (UK)"] = ("; ".join(out) or "yoxlanıla bilmədi", pts)
+
+    # ---------------------------------------------------------------- complaints in app store reviews
+    def complaints(self):
+        page = self.data.get("gplay_html")
+        if not page:
+            return
+        revs = re.findall(r'aria-label="Rated (\d) stars? out of five stars".{0,2500}?<div class="h3YV2d">([^<]+)</div>',
+                          page, re.S)
+        if not revs:
+            return
+        bad = [html.unescape(t) for s, t in revs if int(s) <= 2 and REVIEW_FRAUD.search(html.unescape(t))]
+        self.data["gplay_complaints"] = (len(bad), len(revs))
+        txt = f"Google Play-də görünən {len(revs)} rəydən {len(bad)}-i pul / fırıldaq şikayətidir"
+        if bad:
+            txt += f": \"{bad[0][:120]}…\""
+        if len(revs) >= 3 and len(bad) >= 2:
+            self.dispute_signals.append(f"Google Play rəylərinin {len(bad)}/{len(revs)}-i ödəniş, ləğv, fırıldaq şikayətidir")
+        self.deep["Rəylərdə şikayətlər"] = (txt, 0)
+
     # ------------------------------------------------------------ score / report
 
     def score(self):
+        if self.data.get("sinkhole"):
+            self.failed = [("Sayt açılmadı: bankın DNS qoruması bu domeni bloklayıb (sinkhole), səhifənin məzmunu "
+                            "yoxlanmadı" if f.startswith("Sayt açılmadı") else f) for f in self.failed]
         s = sum(p for p, _ in self.findings)
         age = self.data.get("age_days")
         if age and age > 3 * 365 and not self.data.get("urlscan_bad") and s < 30:
@@ -1760,6 +2202,18 @@ class Check:
                 form = "kart / OTP forması yoxdur"
             facts.append(("Səhifədəki formalar", form))
         facts.append(("Reputasiya", "phishing kimi işarələnib" if d.get("urlscan_bad") else "mənfi qeyd tapılmadı"))
+        if d.get("sinkhole"):
+            facts.append(("Bankın DNS qoruması", "⛔ domeni bloklayıb (Palo Alto sinkhole) — sayt bank şəbəkəsindən açılmır"))
+        if "kit" in d:
+            facts.append(("Phishing kit izləri", "; ".join(d["kit"]) or "tapılmadı"))
+        if "linked" in d:
+            lk = d["linked"]
+            bad = [r["domain"] for r in lk if r["feed"] or r["malicious"]]
+            facts.append(("Bağlı saytlar (şəbəkə)", (f"{len(lk)} domen" + (f", {len(bad)} phishing" if bad else "") + ": " +
+                                                     ", ".join(r["domain"] for r in lk[:5])) if lk else "tapılmadı"))
+        for key in ("Cloudflare Radar", "Cloudflare URL Scanner", "Şirkət reyestri (UK)", "Rəylərdə şikayətlər"):
+            if key in self.deep:
+                facts.append((key, self.deep[key][0]))
         if self.verdict.startswith("❌"):
             rec = "Merchant/domeni blokla, scheme-ə fraud kimi cavab ver, bu merchant-dan keçən kartları yoxla (CPP)."
         elif self.verdict.startswith("⚠️"):
@@ -1774,7 +2228,7 @@ class Check:
                 "reasons": reasons or ["Risk əlaməti tapılmadı"], "facts": facts, "rec": rec,
                 "failed": len(self.failed), "screenshot": d.get("screenshot"),
                 "subscription": d.get("subscription"), "sub_text": self.subscription_summary(),
-                "payment": d.get("payment"),
+                "payment": d.get("payment"), "linked": d.get("linked") or [], "kit": d.get("kit"),
                 "analyst": getattr(self, "analyst_verdict", None)}
 
     def links(self):
@@ -1785,6 +2239,7 @@ class Check:
             f"- urlscan.io: https://urlscan.io/domain/{d}",
             f"- ScamAdviser: https://www.scamadviser.com/check-website/{d}",
             f"- Trustpilot: https://www.trustpilot.com/review/{d}",
+            f"- Reddit: https://www.reddit.com/search/?q={q(chr(34) + d + chr(34))}",
             f"- Google: https://www.google.com/search?q={q(chr(34) + d + chr(34) + ' scam OR fraud OR phishing')}",
             f"- Wayback: https://web.archive.org/web/*/{d}",
         ]
@@ -1970,6 +2425,13 @@ STEP_NAMES = {
     "subscription": "abunəlik və aylıq qiymətlər",
     "googleplay": "Google Play yoxlaması",
     "payment_flow": "ödəniş sistemi və əməliyyat axını",
+    "kit": "phishing kit izləri (Telegram bot, webhook, antibot)",
+    "linked": "bağlı saytlar: eyni SSL / IP / JS kodu",
+    "registry": "şirkət reyestri (UK Companies House)",
+    "complaints": "rəylərdə şikayətlər",
+    "cf_radar": "Cloudflare Radar (populyarlıq, kateqoriya)",
+    "cf_scan": "Cloudflare URL Scanner (sayt Cloudflare-də açılır)",
+    "cf_followup": "Cloudflare skanında kart / kit yoxlaması",
 }
 
 
@@ -1997,13 +2459,13 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     c.cancel = cancel
     # Checks run in waves; the checks inside one wave do not depend on each other and run in parallel.
     # crt.sh and Wayback are slow outside services: they run in the background and never hold up the rest.
-    background = [c.crtsh] + ([c.wayback] if deep else [])
+    background = [c.crtsh] + ([c.wayback, c.cf_scan] if deep else [])
     waves = [
         [c.normalize],
-        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds],
+        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
         [c.brand_content, c.fakeshop] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
-        [c.subscription],
+        [c.subscription, c.kit] + ([c.registry, c.complaints] if deep else []),
         [c.payment_flow],
     ]
 
@@ -2028,6 +2490,9 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
                 bg = [pool.submit(run_step, s) for s in background]
         for f in bg:
             f.result()
+        if deep:                                    # needs crt.sh names + JS hashes + Cloudflare IP
+            run_step(c.cf_followup)
+            run_step(c.linked)
     if cancel is not None and cancel.is_set():
         return None
     c.score()

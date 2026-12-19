@@ -59,6 +59,24 @@ python build_setup.py --publish "\\server\share\MerchantCheck"
 Bu əmr yeni `Merchant Check Setup.cmd` düzəldir və onu `version.txt` ilə birlikdə ortaq qovluğa qoyur.
 ⚠️ Həmin qovluğa **yazmaq** hüququ yalnız proqramı yeniləyən şəxsdə olmalıdır: oraya qoyulan fayl hamının kompüterində işə düşür.
 
+## Cloudflare (Radar + URL Scanner) — istəyə bağlı
+
+Token əlavə edilsə, iki yoxlama da işə düşür:
+- **Cloudflare Radar**: domen dünyanın ən populyar saytları arasındadırmı (top 100 000-dədirsə −10) və onun kateqoriyası. "Phishing / Malware" kateqoriyası varsa +30.
+- **Cloudflare URL Scanner**: sayt Cloudflare-in serverində açılır. **Bankın DNS-i saytı bloklayanda belə** səhifənin kodu, screenshot-u, real IP-si və "malicious" hökmü alınır (malicious: +30). Kart / OTP forması və phishing kit izləri bu surətdə yoxlanır.
+  - Yeni skan yalnız sayt bank şəbəkəsindən açılmayanda və ya şübhəli əlamət olanda göndərilir (skan 10–40 saniyə çəkir). Əks halda yalnız son skanlara baxılır.
+  - Skanlar **Unlisted** rejimindədir. Cloudflare-ə yalnız sayt ünvanı gedir.
+  - **Pulsuz hesabın məhdudiyyətləri:** səhifə kodu (DOM) verilmir, yalnız hökm (malicious), real IP, başlıq və screenshot gəlir. Skan sayı limitlidir: limit dolanda proqram bunu yazır, bir neçə dəqiqə sonra yenidən yoxlayın. Son 7 gündə skan olunmuş saytda yeni skan göndərilmir, köhnəsi götürülür.
+
+**Qoşmaq:**
+1. dash.cloudflare.com-da pulsuz hesab açın.
+2. Account ID-ni kopyalayın (Account Home → ⋯ → Copy account ID).
+3. My Profile → API Tokens → Create Token → Custom token. İcazələr: *Account › URL Scanner › Edit* və *Account › Radar › Read*.
+4. Proqramda **⚙ Cloudflare** linkini basın, Account ID və tokeni yazın, **Yoxla və saxla** basın.
+
+Token `%LOCALAPPDATA%\MerchantCheck\cloudflare.dat` faylında Windows DPAPI ilə şifrəli saxlanır: yalnız həmin Windows istifadəçisi aça bilir, Setup-a və GitHub-a düşmür. Alternativ: `CLOUDFLARE_API_TOKEN` və `CLOUDFLARE_ACCOUNT_ID` mühit dəyişənləri.
+⚠️ Xarici servisə domen göndərilməsini IT security ilə razılaşdırın.
+
 ## Yeni quraşdırıcı düzəltmək
 
 Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Check Setup.cmd` yaranır.
@@ -128,6 +146,11 @@ Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir 
 | 8 | Wayback tarixçəsi: domen əvvəl başqa məqsədlə işlənibmi | web.archive.org |
 | 9 | App Store: rəsmi tətbiq, satıcı şirkət, reytinq, ödəniş şikayətləri | itunes.apple.com |
 | 9a | Google Play: Android tətbiqi, tərtibatçı, reytinq, yükləmə sayı; tətbiqin saytı bu domendirsə rəsmi sayılır | play.google.com |
+| 11 | **Phishing kit izləri**: kodda Telegram bot (token gizlədilir), Discord webhook, forma məlumatını xarici servisə göndərmə (Formspree, Google Apps Script, ngrok…), `next.php` / `send.php` tipli forma, antibot / skaner bloklama, açıq qovluq (Index of /). Kart və ya login forması ilə birlikdə Telegram/Discord tapılsa: +40 (❌) | saytın HTML-i və öz JS faylları (yalnız mətn kimi oxunur) |
+| 12 | **Bağlı saytlar (şəbəkə)**: eyni SSL sertifikatındakı domenlər, eyni IP-dəki saytlar, eyni JS faylı olan saytlar. Qonşu domen phishing bazasındadırsa +25, brend / tələ sözlü qonşular +15. Cloudflare kimi ortaq platformalar və ümumi kitabxanalar nəzərə alınmır | crt.sh, urlscan.io (yalnız axtarış) |
+| 13 | **Şirkət reyestri (UK)**: saytdakı şirkət UK Companies House-da axtarılır (növü də uyğun olmalıdır: Ltd ≠ L.P.). Ləğv olunubsa +20, 6 aydan gəncdirsə +10, 3 ildən çox aktivdirsə −5 | find-and-update.company-information.service.gov.uk |
+| 14 | **Rəylərdə şikayətlər**: Google Play-də görünən rəylərdə "scam, fraud, refund, unauthorized" kimi şikayətlər | play.google.com |
+| — | **Bankın DNS qoruması**: domen bank şəbəkəsində Palo Alto tərəfindən bloklanıbsa (sinkhole), bu ayrıca göstərilir (+30). Bu halda sayt açılmır; real IP urlscan tarixçəsindən götürülür | bankın DNS-i |
 | 10 | Şirkət: reyestr və sanksiya üçün hazır linklər | OpenCorporates, OpenSanctions, ölkə reyestri |
 
 ## Ödəniş sistemi və əməliyyat axını
@@ -180,6 +203,9 @@ Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+3
 - Şübhəli saytı iş brauzerində açmayın. Əl ilə baxmaq lazımdırsa, izolə olunmuş mühitdən istifadə edin.
 
 ## Məhdudiyyətlər
+
+- Trustpilot, Reddit, ScamAdviser və axtarış sistemləri (Google, Bing, DuckDuckGo) avtomatik sorğuları bloklayır. Proqram onlara baxmır, reportda hazır linklər var: əl ilə açıb baxın.
+- urlscan səhifə kodunu (DOM) yalnız hesaba giriş edənlərə verir. Bank DNS-i bloklayan saytda kit izləri yoxlanmır.
 
 - Ödəniş səhifəsi JavaScript ilə açılırsa, PSP-ni skript görməyə bilər. Bu halda report-da "əl ilə yoxlayın" yazılır.
 - Şirkət reyestri və sanksiya yoxlaması avtomatik deyil, report-da hazır linklər verilir.

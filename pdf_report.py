@@ -54,6 +54,18 @@ def build_html(s):
                 if pm.get("weak") else "")
         pay = (f"<h2>Ödəniş sistemi və əməliyyat axını</h2>{ptable}{weak}"
                f"<ol class='flow'>{steps}</ol><div class='hint'>{e(pm['check'])}</div>")
+    net = ""
+    if s.get("linked"):
+        def status(r):
+            if r["feed"]:
+                return f"<b style='color:#D92D3A'>phishing bazasında ({e(r['feed'])})</b>"
+            if r["malicious"]:
+                return "<b style='color:#D92D3A'>urlscan: malicious</b>"
+            return "brend / tələ sözü" if r["bait"] else "—"
+        trs = "".join(f"<tr><td><b>{e(r['domain'])}</b></td><td>{e(', '.join(r['why']))}</td><td>{status(r)}</td></tr>"
+                      for r in s["linked"][:12])
+        net = (f"<h2>Bağlı saytlar (eyni SSL / IP / JS kodu)</h2><table class='subt'><tr><th>Domen</th><th>Əlaqə</th>"
+               f"<th>Status</th></tr>{trs}</table>")
     sub = ""
     sb = s.get("subscription") or {}
     if sb.get("detected"):
@@ -161,6 +173,7 @@ tr:nth-child(even) td {{ background: #f8fafc; }}
 <h2>Əsas faktlar</h2><table>{facts}</table>
 {pay}
 {sub}
+{net}
 <h2>Tövsiyə</h2><div class="rec">{e(s["rec"])}</div>
 {analyst}
 {failed}

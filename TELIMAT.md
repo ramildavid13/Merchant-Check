@@ -58,7 +58,9 @@ python --version
 5. **⟲ Tarixçə**: əvvəlki yoxlamalar, axtarış, Excel-ə çıxarış.
 6. **👁 Nəzarətə al**: şübhəli merchant hər 24 saatdan bir avtomatik yenidən yoxlanır (proqram açıq olanda). Dəyişiklik olsa, yuxarıda sarı zolaq çıxır. Siyahıya baxmaq: **Nəzarət siyahısı** linki.
 7. Yuxarıda yaşıl **"⬆ Yeni versiya var — Yenilə"** zolağı çıxsa, **Yenilə** basın: proqram özü yenilənib yenidən açılır.
-8. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
+8. **Şəbəkə və kit** tabı: phishing kit izləri (Telegram bot, webhook), eyni şəbəkədəki başqa saytlar, UK şirkət reyestri, rəylərdəki şikayətlər. Qırmızı nöqtə (●) varsa, oraya mütləq baxın.
+9. **⚙ Cloudflare** (istəyə bağlı): Cloudflare tokeni əlavə etsəniz, bank şəbəkəsindən açılmayan saytlar da Cloudflare-in serverində yoxlanır. Qaydası README-dədir, tokeni heç kimə göndərməyin.
+10. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
 
 ---
 

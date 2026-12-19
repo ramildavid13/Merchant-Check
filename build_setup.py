@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "Merchant Check.pyw",
+FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "Merchant Check.pyw",
          "README.md", "TELIMAT.md"]
 
 PS = r'''
