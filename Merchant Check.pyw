@@ -7,6 +7,8 @@ Yalnız domen / ad yoxlanır — PAN / MID / müştəri məlumatı yazmayın.
 import base64
 import ctypes
 import datetime as dt
+import json
+import math
 import os
 import subprocess
 import sys
@@ -52,6 +54,30 @@ LINE = "#232B36"
 LINE2 = "#2F3946"
 GREEN, AMBER, RED = "#3FB97A", "#E3A93A", "#F0605A"
 TINT_G, TINT_A, TINT_R = "#0F2219", "#261F10", "#2A1416"
+
+# user interface preferences (theme, notifications, animations): ui.json next to the app
+UI_FILE = Path(__file__).resolve().parent / "ui.json"
+UI = {"theme": "dark", "notify": True, "anim": True}
+try:
+    UI.update(json.loads(UI_FILE.read_text(encoding="utf-8")))
+except Exception:
+    pass
+
+
+def save_ui():
+    try:
+        UI_FILE.write_text(json.dumps(UI, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+LIGHT = UI.get("theme") == "light"
+if LIGHT:                                   # light palette for day shifts
+    ABB, ABB_DARK, ABB_DEEP, ABB_LIGHT, ABB_TINT = "#2F80ED", "#286FD6", "#1E4F94", "#1D63C9", "#E7F0FD"
+    HEAD, BG, CARD, CARD2 = "#FFFFFF", "#F2F4F7", "#FFFFFF", "#F6F8FA"
+    INK, TEXT2, MUTED, LINE, LINE2 = "#16202B", "#4E5A69", "#8691A0", "#E2E7EE", "#CFD7E1"
+    GREEN, AMBER, RED = "#1E9A57", "#C27F12", "#D6453E"
+    TINT_G, TINT_A, TINT_R = "#E6F5ED", "#FBF2E1", "#FCEAE9"
 THEME = {  # color, tint, label, word
     "✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
     "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
@@ -74,7 +100,9 @@ ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE89
          "shield": "\uEA18", "refresh": "\uE72C", "excel": "\uE9F9", "save": "\uE74E", "delete": "\uE74D",
          "copy": "\uE8C8", "clock": "\uE823", "globe": "\uE774", "warn": "\uE7BA", "alarm": "\uEA8F",
          "remove": "\uE738", "done": "\uE930", "chart": "\uE9D2",
-         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3"}
+         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3",
+         "moon": "\uE708", "sun": "\uE706", "keyboard": "\uE765", "info": "\uE946", "bell": "\uEA8F",
+         "play": "\uE768"}
 
 
 def blend(c1, c2, a):
@@ -362,6 +390,261 @@ class PopupMenu:
                 PopupMenu.close_open()
 
 
+_anim_ids = {}
+
+
+def animate(key, frames, fn, ms=16):
+    """Calls fn(t) with t going 0→1 (ease-out) over `frames` steps; a newer animation with the same key wins.
+    When animations are turned off in Settings, fn(1) runs at once."""
+    _anim_ids[key] = token = _anim_ids.get(key, 0) + 1
+    if not UI.get("anim", True):
+        fn(1.0)
+        return
+
+    def step(i):
+        if _anim_ids.get(key) != token:
+            return
+        try:
+            fn(1 - (1 - i / frames) ** 3)
+        except tk.TclError:
+            return
+        if i < frames:
+            root.after(ms, step, i + 1)
+    step(1)
+
+
+def hover_card(card, over=None):
+    """Card border lights up under the mouse."""
+    over = over or LINE2
+
+    def bind_all_children(w):
+        w.bind("<Enter>", lambda e: card.set_colors(border=over), add="+")
+        w.bind("<Leave>", lambda e: card.set_colors(border=LINE), add="+")
+        for ch in w.winfo_children():
+            bind_all_children(ch)
+    bind_all_children(card)
+
+
+class Tooltip:
+    """Small hint under a widget after the mouse rests on it (shows the keyboard shortcut)."""
+
+    def __init__(self, widget, text):
+        self.w, self.text, self.tip, self.job = widget, text, None, None
+        widget.bind("<Enter>", self._sched, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _sched(self, e=None):
+        self._cancel()
+        self.job = self.w.after(550, self._show)
+
+    def _cancel(self):
+        if self.job:
+            try:
+                self.w.after_cancel(self.job)
+            except tk.TclError:
+                pass
+            self.job = None
+
+    def _show(self):
+        self.job = None
+        if self.tip or not self.w.winfo_exists():
+            return
+        tw = tk.Toplevel(self.w)
+        tw.overrideredirect(True)
+        try:
+            tw.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        fr = tk.Frame(tw, bg=LINE2)
+        fr.pack()
+        tk.Label(fr, text=self.text, bg=CARD2, fg=INK, font=(F, 8), padx=9, pady=4).pack(padx=1, pady=1)
+        tw.update_idletasks()
+        x = self.w.winfo_rootx() + self.w.winfo_width() // 2 - tw.winfo_reqwidth() // 2
+        y = self.w.winfo_rooty() + self.w.winfo_height() + 6
+        if y + tw.winfo_reqheight() > self.w.winfo_screenheight() - 40:
+            y = self.w.winfo_rooty() - tw.winfo_reqheight() - 6
+        tw.geometry(f"+{max(0, x)}+{y}")
+        self.tip = tw
+
+    def _hide(self, e=None):
+        self._cancel()
+        if self.tip:
+            try:
+                self.tip.destroy()
+            except tk.TclError:
+                pass
+            self.tip = None
+
+
+class ScrollFrame(tk.Frame):
+    """Vertically scrolling area (mouse wheel works while the pointer is over it). Children go into .inner."""
+
+    def __init__(self, master, bg=BG):
+        super().__init__(master, bg=bg)
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
+        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = tk.Frame(self.canvas, bg=bg)
+        self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.sb.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.sb.pack(side="right", fill="y")
+        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+        self.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._wheel))
+        self.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"))
+
+    def _wheel(self, e):
+        if self.canvas.winfo_exists() and self.inner.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(int(-e.delta / 120) * 3, "units")
+
+
+class Switch(tk.Canvas):
+    """On / off toggle like in Windows 11 settings."""
+
+    def __init__(self, master, value, command):
+        super().__init__(master, width=42, height=22, bg=parent_bg(master), highlightthickness=0, bd=0,
+                         cursor="hand2")
+        self.value, self.command = bool(value), command
+        self.bind("<ButtonRelease-1>", self.toggle)
+        self.draw()
+
+    def draw(self):
+        self.delete("all")
+        fill = ABB if self.value else LINE2
+        self.create_polygon(round_pts(1, 1, 41, 21, 10), smooth=True, splinesteps=24, fill=fill, outline=fill)
+        x = 31 if self.value else 11
+        self.create_oval(x - 7, 4, x + 7, 18, fill="white", outline="")
+
+    def toggle(self, e=None):
+        self.value = not self.value
+        self.draw()
+        self.command(self.value)
+
+
+class Gauge(tk.Canvas):
+    """Half-circle risk meter: 0–29 green, 30–59 amber, 60+ red. The value arc and the number count up."""
+    W, H, R, TH = 176, 106, 66, 11
+
+    def __init__(self, master, bg=CARD):
+        super().__init__(master, width=self.W, height=self.H, bg=bg, highlightthickness=0, bd=0)
+        self.score, self.color, self.shown, self._spin, self._t = None, MUTED, 1.0, None, 0.0
+        self.redraw()
+
+    def redraw(self, shown=None, sweep=None):
+        if shown is not None:
+            self.shown = shown
+        self.delete("all")
+        bg = self.cget("bg")
+        cx, cy, r, th = self.W / 2, self.H - 18, self.R, self.TH
+        box = (cx - r, cy - r, cx + r, cy + r)
+        for a, b, col in ((0, .3, GREEN), (.3, .6, AMBER), (.6, 1.0, RED)):
+            gap = 2 if b < 1 else 0
+            self.create_arc(*box, start=180 - 180 * a, extent=-(180 * (b - a) - gap), style="arc", width=th,
+                            outline=blend(col, bg, 0.22))
+        if sweep is not None:                                  # still checking: a blue segment sweeps along
+            p = (math.sin(sweep) + 1) / 2 * 0.8
+            self.create_arc(*box, start=180 - 180 * p, extent=-36, style="arc", width=th, outline=ABB)
+            self.create_text(cx, cy - 20, text="…", font=(FD, 20, "bold"), fill=ABB_LIGHT)
+        elif self.score is not None:
+            f = max(0.0, min(1.0, self.score / 100.0)) * self.shown
+            if f > 0.005:
+                self.create_arc(*box, start=180, extent=-180 * f, style="arc", width=th, outline=self.color)
+            a = math.pi * (1 - f)
+            x, y = cx + r * math.cos(a), cy - r * math.sin(a)
+            self.create_oval(x - 8, y - 8, x + 8, y + 8, fill=self.color, outline=bg, width=3)
+            self.create_text(cx, cy - 20, text=str(round(self.score * self.shown)), font=(FD, 22, "bold"),
+                             fill=self.color)
+        else:
+            self.create_text(cx, cy - 20, text="—", font=(FD, 20, "bold"), fill=MUTED)
+        self.create_text(cx, cy + 5, text="risk score", font=(F, 7), fill=MUTED)
+        self.create_text(cx - r, cy + 12, text="0", font=(F, 7), fill=MUTED)
+        self.create_text(cx + r, cy + 12, text="100+", font=(F, 7), fill=MUTED)
+
+    def show(self, score, color):
+        self.stop_spin()
+        self.score, self.color = score, color
+        animate("gauge", 40, lambda t: self.redraw(shown=t))
+
+    def reset(self):
+        self.stop_spin()
+        self.score = None
+        self.redraw()
+
+    def start_spin(self):
+        self.stop_spin()
+        self.score = None
+        if not UI.get("anim", True):
+            self.redraw(sweep=1.2)
+            return
+
+        def frame():
+            self._t += 0.09
+            self.redraw(sweep=self._t)
+            self._spin = self.after(30, frame)
+        frame()
+
+    def stop_spin(self):
+        if self._spin:
+            self.after_cancel(self._spin)
+            self._spin = None
+
+
+class NavItem(tk.Canvas):
+    """One button of the left navigation rail: icon + small label, rounded highlight when active."""
+
+    def __init__(self, master, icon, label, command):
+        super().__init__(master, width=62, height=58, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
+        self.active = self.hover = False
+        self.command = command
+        self.shape = self.create_polygon(round_pts(3, 2, 59, 56, 12), smooth=True, splinesteps=24, fill=HEAD,
+                                         outline=HEAD)
+        self.ic = self.create_text(31, 22, text=ICONS.get(icon, ""), font=(ICON_FONT, 15), fill=TEXT2)
+        self.lb = self.create_text(31, 44, text=label, font=(F, 7), fill=TEXT2)
+        self.bind("<Enter>", lambda e: self._set(hover=True))
+        self.bind("<Leave>", lambda e: self._set(hover=False))
+        self.bind("<ButtonRelease-1>", lambda e: self.command())
+
+    def _set(self, active=None, hover=None):
+        if active is not None:
+            self.active = active
+        if hover is not None:
+            self.hover = hover
+        fill = ABB_TINT if self.active else (CARD2 if self.hover else HEAD)
+        col = ABB_LIGHT if self.active else (INK if self.hover else TEXT2)
+        self.itemconfigure(self.shape, fill=fill, outline=fill)
+        self.itemconfigure(self.ic, fill=col)
+        self.itemconfigure(self.lb, fill=col)
+
+    def set_icon(self, icon, label):
+        self.itemconfigure(self.ic, text=ICONS.get(icon, ""))
+        self.itemconfigure(self.lb, text=label)
+
+    def set_badge(self, n):
+        self.delete("badge")
+        if n:
+            s = str(n) if n < 100 else "99+"
+            w = 8 + 6 * len(s)
+            self.create_polygon(round_pts(58 - w, 3, 58, 17, 7), smooth=True, splinesteps=16, fill=ABB, outline=ABB,
+                                tags="badge")
+            self.create_text(58 - w / 2, 10, text=s, font=(F, 7, "bold"), fill="white", tags="badge")
+
+
+def paint_bg(w, bg):
+    """Give every plain widget inside w the background bg (rounded cards keep their own fill)."""
+    for ch in w.winfo_children():
+        if isinstance(ch, Card):
+            tk.Canvas.configure(ch, bg=bg)        # only the corners, so they blend with the new background
+            continue
+        if isinstance(ch, RoundButton):
+            continue
+        try:
+            ch.configure(bg=bg)
+        except tk.TclError:
+            pass
+        paint_bg(ch, bg)
+
+
 def section_title(parent, text, bg=BG, icon=None):
     row_ = tk.Frame(parent, bg=bg)
     if icon:
@@ -529,6 +812,8 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 def notify(title, body):
     """Windows toast (bottom right) + blinking taskbar button when the window is not in front."""
     try:
+        if not UI.get("notify", True):
+            raise RuntimeError("toast off")
         env = dict(os.environ, MC_TOAST_T=title, MC_TOAST_B=body)       # text goes in env vars, never into the script
         enc = base64.b64encode(TOAST_PS.encode("utf-16-le")).decode()
         subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc], env=env,
@@ -548,9 +833,11 @@ def notify(title, body):
 
 
 def set_result(color, tint, title, sub):
-    result.set_colors(fill=tint, border=blend(color, tint, 0.45))
-    for w in (res_body, res_head, res_dot, verdict_lbl, sub_lbl):
-        w.config(bg=tint)
+    result.set_colors(fill=tint)
+    paint_bg(result.body, tint)
+    gauge.redraw()
+    target, start_col = blend(color, tint, 0.45), result.border
+    animate("res_border", 18, lambda t: result.set_colors(border=blend(target, start_col, t)))
     res_dot.config(fg=color)
     verdict_lbl.config(text=title, fg=color)
     sub_lbl.config(text=sub)
@@ -587,6 +874,7 @@ def start(event=None):
     if history.looks_like_pan(raw):
         set_result(RED, THEME["❌"][1], "Kart nömrəsi yazmayın",
                    "Yazılan mətndə 13–19 rəqəmli nömrə var. Yalnız sayt və ya merchant adı yazın.")
+        gauge.reset()
         entry.delete(0, "end")
         return
     try:
@@ -604,6 +892,9 @@ def start(event=None):
     update_watch_btn(None)
     status.config(text="")
     set_result(ABB, ABB_TINT, "Yoxlanır…", "Analiz təxminən 10 saniyə çəkir")
+    reasons_box.pack_forget()
+    steps_reset()
+    gauge.start_spin()
     set_tiles([(n, "…", MUTED) for n, _, _ in tile_values_empty()])
     details.pack_forget()
     progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
@@ -633,6 +924,9 @@ def new_search(event=None):
     entry.focus_set()
     set_result(LINE, CARD, "Hazırdır", "Saytı və ya adı yazıb Enter basın")
     verdict_lbl.config(fg=ABB)
+    reasons_box.pack_forget()
+    steps_wrap.pack_forget()
+    gauge.reset()
     set_tiles(tile_values_empty())
     details.pack_forget()
     prev_lbl.config(text="")
@@ -641,6 +935,60 @@ def new_search(event=None):
     update_watch_btn(None)
     status.config(text="")
     timer_lbl.config(text="")
+
+
+def show_reasons(c, tint):
+    """Top findings as a short list inside the result card: +40 card + OTP form, −30 official site…"""
+    for w in reasons_box.winfo_children():
+        w.destroy()
+    pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])[:5]
+    items = pos or sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])[:3]
+    if not items:
+        reasons_box.pack_forget()
+        return
+    tk.Label(reasons_box, text="ƏSAS SƏBƏBLƏR", bg=tint, fg=MUTED, font=(F, 7, "bold")).pack(anchor="w", pady=(10, 4))
+    for pts, txt in items:
+        col = RED if pts >= 30 else AMBER if pts >= 10 else GREEN if pts < 0 else TEXT2
+        r = tk.Frame(reasons_box, bg=tint)
+        r.pack(fill="x", pady=2)
+        b = Card(r, fill=blend(col, tint, 0.16), border=blend(col, tint, 0.3), radius=6, fit_width=True)
+        b.pack(side="left", anchor="n")
+        tk.Label(b.body, text=f"{int(pts):+d}".replace("-", "−"), bg=blend(col, tint, 0.16), fg=col,
+                 font=(MONO, 8, "bold"), width=4).pack()
+        SelLabel(r, text=str(txt), bg=tint, fg=INK, font=(F, 9), anchor="w", justify="left",
+                 wraplength=410).pack(side="left", fill="x", padx=(8, 0))
+    reasons_box.pack(fill="x")
+
+
+steps_state = {"rows": {}}
+
+
+def steps_reset():
+    for w in steps_box.winfo_children():
+        w.destroy()
+    steps_state["rows"] = {}
+    steps_title.config(text="ADDIMLAR")
+    steps_wrap.pack(fill="x", padx=16, pady=(0, 12))
+
+
+def step_event(name):
+    """Live checklist while a search runs: ● running, ✓ finished."""
+    done = name.endswith(":done")
+    key = name.split(":")[0]
+    rows = steps_state["rows"]
+    if key != "find_domain" and "find_domain" in rows:
+        rows["find_domain"].config(text="✓  " + rows["find_domain"].cget("text")[3:], fg=GREEN)
+    if key not in rows:
+        n = len(rows)
+        lb = tk.Label(steps_box, text="", bg=steps_box.cget("bg"), font=(F, 8), anchor="w")
+        lb.grid(row=n // 3, column=n % 3, sticky="w", padx=(0, 10), pady=1)
+        rows[key] = lb
+    txt = STEP_NAMES.get(key, key)
+    if len(txt) > 30:
+        txt = txt[:29].rstrip() + "…"
+    rows[key].config(text=("✓  " if done else "●  ") + txt, fg=GREEN if done else ABB_LIGHT)
+    fin = sum(1 for w in rows.values() if w.cget("text").startswith("✓"))
+    steps_title.config(text=f"ADDIMLAR  ·  {fin} / {len(rows)} hazırdır")
 
 
 def tile_values_empty():
@@ -652,7 +1000,7 @@ def work(raw, scan, cancel):
     def on_step(name):
         if scan == state["scan"]:
             root.after(0, lambda: scan == state["scan"] and state["busy"] and
-                       sub_lbl.config(text=f"Yoxlanır: {STEP_NAMES.get(name, name)}"))
+                       step_event(name))
     try:
         c = analyze(raw, deep=True, on_step=on_step, cancel=cancel)
         err = None
@@ -669,11 +1017,14 @@ def show(c, err, scan=None):
     progress.stop()
     progress.pack_forget()
     secs = time.perf_counter() - state["t0"] if state["t0"] else 0
+    steps_wrap.pack_forget()
     timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
     if c is None:
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
                    err[:90] if err else "Ada uyğun sayt tapılmadı — domeni özünüz yazın")
         set_tiles(tile_values_empty())
+        reasons_box.pack_forget()
+        gauge.reset()
         notify("Merchant Check: sayt tapılmadı", state.get("raw") or "")
         return
     state["check"] = c
@@ -683,6 +1034,8 @@ def show(c, err, scan=None):
     set_result(color, tint, f"{label} — {word}",
                f"{prefix}{c.domain}   ·   risk score {c.total}   ·   dispute riski: {c.dispute}")
     set_tiles(tile_values(c))
+    gauge.show(c.total, color)
+    show_reasons(c, tint)
     show_details(c)
     notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
     prev = state["prev"] or history.find(c.domain)
@@ -738,10 +1091,10 @@ def show_prev(prev, c):
 
 
 def open_history():
-    win = tk.Toplevel(root)
-    win.title("Merchant Check — tarixçə")
-    win.configure(bg=BG)
-    win.geometry("900x480")
+    show_page("history")
+
+
+def build_history(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
     tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
@@ -781,7 +1134,7 @@ def open_history():
         ph_in(None)
         entry.delete(0, "end")
         entry.insert(0, r.get("domain") or r.get("input"))
-        win.destroy()
+        show_page("check")
         start()
 
     def export():
@@ -838,6 +1191,10 @@ def update_watch_count():
     except Exception:
         n = 0
     list_btn.config(text=f"Nəzarət siyahısı ({n})")
+    try:
+        NAV["watch"].set_badge(n)
+    except (NameError, KeyError):
+        pass
     try:
         stat_lbls["watch"].config(text=str(n))
     except (NameError, KeyError):
@@ -921,10 +1278,10 @@ watch_win = {"refresh": None}
 
 
 def open_watchlist():
-    win = tk.Toplevel(root)
-    win.title("Merchant Check — nəzarət siyahısı")
-    win.configure(bg=BG)
-    win.geometry("960x520")
+    show_page("watch")
+
+
+def build_watchlist(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
     tk.Label(top, text="Nəzarətdəki merchant-lar hər 24 saatdan bir avtomatik yoxlanır (proqram açıq olanda).",
@@ -993,7 +1350,7 @@ def open_watchlist():
         ph_in(None)
         entry.delete(0, "end")
         entry.insert(0, i["domain"])
-        win.destroy()
+        show_page("check")
         start()
 
     for text, cmd, primary in (("İndi hamısını yoxla", check_now, True), ("Dəyişiklikləri gördüm", ack, False),
@@ -1059,11 +1416,10 @@ def show_net(c):
 
 # ---------------------------------------------------------------- Cloudflare settings
 def open_cf_settings():
-    win = tk.Toplevel(root)
-    win.title("Merchant Check — Cloudflare")
-    win.configure(bg=BG)
-    win.geometry("600x470")
-    win.resizable(False, False)
+    show_page("settings", "cf")
+
+
+def build_cf(win):
     tk.Label(win, text="Cloudflare Radar + URL Scanner", bg=BG, fg=INK, font=(FD, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
     steps = ("1. dash.cloudflare.com-da pulsuz hesab açın (və ya mövcud hesaba girin).\n"
              "2. Account ID: dashboard-un sağ tərəfində (Account Home → ⋯ → Copy account ID).\n"
@@ -1137,11 +1493,10 @@ def open_cf_settings():
 
 # ---------------------------------------------------------------- other API keys (urlscan, abuse.ch, AbuseIPDB)
 def open_api_settings():
-    win = tk.Toplevel(root)
-    win.title("Merchant Check — API açarları")
-    win.configure(bg=BG)
-    win.geometry("680x600")
-    win.resizable(False, False)
+    show_page("settings", "api")
+
+
+def build_api(win):
     tk.Label(win, text="Pulsuz API açarları", bg=BG, fg=INK, font=(FD, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
     tk.Label(win, text="Hər servisdə pulsuz hesab açın, açarı yaradın və aşağıya yapışdırın. Açarlar bu kompüterdə "
                        "Windows şifrələməsi (DPAPI) ilə saxlanır, Setup faylına və GitHub-a düşmür. Servislərə yalnız "
@@ -1300,8 +1655,8 @@ for _n in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
     tkfont.nametofont(_n).configure(family=F, size=9)
 root.title("Merchant Check — ABB Anti-Fraud")
 root.configure(bg=BG)
-root.geometry("1100x880")
-root.minsize(960, 700)
+root.geometry("1180x880")
+root.minsize(1040, 720)
 
 # header
 root.option_add("*Entry.Background", CARD2)
@@ -1341,7 +1696,15 @@ watch_bar_btn.pack(side="right", padx=24)
 
 foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
-body = tk.Frame(root, bg=BG)
+shell = tk.Frame(root, bg=BG)
+shell.pack(fill="both", expand=True)
+nav = tk.Frame(shell, bg=HEAD, width=76)
+nav.pack(side="left", fill="y")
+nav.pack_propagate(False)
+tk.Frame(shell, bg=LINE, width=1).pack(side="left", fill="y")
+content = tk.Frame(shell, bg=BG)
+content.pack(side="left", fill="both", expand=True)
+body = tk.Frame(content, bg=BG)
 body.pack(fill="both", expand=True)
 side = tk.Frame(body, bg=BG, width=320)
 side.pack(side="right", fill="y", padx=(0, 22), pady=(20, 0))
@@ -1368,6 +1731,8 @@ check_btn.pack(side="left", padx=(10, 0))
 clear_btn = RoundButton(row, icon="close", kind="secondary", size=10, padx=13, radius=10, command=new_search)
 clear_btn.pack(side="left", padx=(8, 0))
 search_box.bind("<Configure>", lambda e: (check_btn.set_height(e.height), clear_btn.set_height(e.height)), add="+")
+Tooltip(check_btn, "Yoxla  ·  Enter")
+Tooltip(clear_btn, "Təmizlə, yeni yoxlama  ·  Esc")
 
 PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak"
 ph = {"on": True}
@@ -1455,7 +1820,34 @@ root.bind_class("Entry", "<Control-a>", lambda e: (e.widget.select_range(0, "end
 VK_EVENTS = {67: "<<Copy>>", 86: "<<Paste>>", 88: "<<Cut>>", 65: "select"}
 
 
+def focus_search():
+    show_page("check")
+    ph_in(None)
+    entry.focus_set()
+    entry.select_range(0, "end")
+    entry.icursor("end")
+
+
+def pdf_shortcut():
+    if state["check"] and not state["busy"]:
+        show_page("check")
+        make_pdf()
+
+
+SHORTCUTS = {76: focus_search, 80: pdf_shortcut, 72: lambda: show_page("history"),
+             78: lambda: (show_page("check"), new_search()),
+             49: lambda: show_page("check"), 50: lambda: show_page("history"),
+             51: lambda: show_page("watch"), 52: lambda: show_page("settings")}
+
+
 def ctrl_any_layout(e):
+    if e.keycode == 67 and e.state & 0x1:               # Ctrl+Shift+C: whole result for a ticket
+        if state["check"]:
+            copy_text(result_text())
+        return "break"
+    if e.keycode in SHORTCUTS:
+        SHORTCUTS[e.keycode]()
+        return "break"
     action = VK_EVENTS.get(e.keycode)
     if not action or (e.keysym or "").lower() in ("c", "v", "x", "a"):
         return                                   # Latin layout: the normal bindings already did it
@@ -1478,6 +1870,8 @@ def ctrl_any_layout(e):
 
 
 root.bind_all("<Control-KeyPress>", ctrl_any_layout)
+root.bind_class("Entry", "<Control-h>", lambda e: (show_page("history"), "break")[1])   # not backspace
+root.bind_all("<F5>", lambda e: state["check"] and not state["busy"] and rerun(state["check"].domain))
 
 
 def clear_selections(e):
@@ -1511,8 +1905,12 @@ progress = ttk.Progressbar(main, mode="indeterminate", style="ABB.Horizontal.TPr
 # result card with colored left strip
 result = Card(main, radius=14)
 result.pack(fill="x", padx=24)
-res_body = tk.Frame(result.body, bg=CARD)
-res_body.pack(fill="x", padx=16, pady=(12, 14))
+res_row = tk.Frame(result.body, bg=CARD)
+res_row.pack(fill="x")
+gauge = Gauge(res_row, bg=CARD)
+gauge.pack(side="right", anchor="n", padx=(6, 12), pady=(10, 8))
+res_body = tk.Frame(res_row, bg=CARD)
+res_body.pack(side="left", fill="x", expand=True, anchor="n", padx=16, pady=(12, 14))
 res_head = tk.Frame(res_body, bg=CARD)
 res_head.pack(fill="x")
 res_dot = tk.Label(res_head, text="●", font=(F, 14), bg=CARD, fg=ABB)
@@ -1520,8 +1918,16 @@ res_dot.pack(side="left", padx=(0, 8))
 verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 18, "bold"), bg=CARD, fg=ABB, anchor="w")
 verdict_lbl.pack(side="left", anchor="w")
 sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
-                   anchor="w", justify="left", wraplength=560)
+                   anchor="w", justify="left", wraplength=470)
 sub_lbl.pack(anchor="w", pady=(4, 0))
+reasons_box = tk.Frame(res_body, bg=CARD)
+steps_wrap = tk.Frame(result.body, bg=CARD)
+steps_title = tk.Label(steps_wrap, text="ADDIMLAR", bg=CARD, fg=MUTED, font=(F, 7, "bold"), anchor="w")
+steps_title.pack(fill="x", pady=(0, 4))
+steps_box = tk.Frame(steps_wrap, bg=CARD)
+steps_box.pack(fill="x")
+for _i in range(3):
+    steps_box.columnconfigure(_i, weight=1, uniform="steps")
 prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=640)
 prev_lbl.pack(fill="x", padx=28, pady=(8, 0))
 apps_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
@@ -1543,6 +1949,7 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 14, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(2, 10))
     tiles.append((v, n))
+    hover_card(tcard)
 
 # details card: payment system / subscription (tabs)
 details = Card(main, radius=14)
@@ -1601,18 +2008,18 @@ bottom.pack(fill="x", padx=24, pady=(14, 0))
 pdf_btn = RoundButton(bottom, text="PDF report", icon="pdf", kind="primary", state="disabled", command=make_pdf)
 pdf_btn.pack(side="left")
 hist_btn = RoundButton(bottom, text="Tarixçə", icon="history", kind="secondary", command=open_history)
-hist_btn.pack(side="left", padx=(8, 0))
+Tooltip(pdf_btn, "PDF report yarat  ·  Ctrl+P")
 watch_btn = RoundButton(bottom, text="Nəzarətə al", icon="eye", kind="secondary", state="disabled", command=toggle_watch)
 watch_btn.pack(side="left", padx=(8, 0))
+Tooltip(watch_btn, "Merchant-ı hər 24 saatdan bir avtomatik yoxla")
 list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
                        padx=10, command=open_watchlist)
-list_btn.pack(side="right")
+tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  Ctrl+Shift+C nəticəni kopyala",
+         bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
 cf_btn = RoundButton(bottom, text="Cloudflare", icon="cloud", kind="ghost", size=9, bold=False, padx=10,
                      command=open_cf_settings)
-cf_btn.pack(side="right")
 api_btn = RoundButton(bottom, text="API açarları", icon="key", kind="ghost", size=9, bold=False, padx=10,
                       command=open_api_settings)
-api_btn.pack(side="right")
 status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
@@ -1646,6 +2053,7 @@ for i, (key, label, col, ic) in enumerate((("total", "Yoxlanıb", INK, "done"), 
     v = tk.Label(box.body, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(0, 8))
     stat_lbls[key] = v
+    hover_card(box)
 
 side_title("SON YOXLAMALAR", "history")
 feed = tk.Frame(side, bg=BG)
@@ -1714,6 +2122,179 @@ def refresh_side():
             w.bind("<Button-3>", lambda e, d=r.get("domain") or r.get("input"): feed_menu(e, d))
             w.bind("<Enter>", lambda e, f=row_: f.set_colors(border=ABB))
             w.bind("<Leave>", lambda e, f=row_: f.set_colors(border=LINE))
+
+
+# ---------------------------------------------------------------- left navigation rail and pages
+PAGES = {}
+page_state = {"current": "check"}
+
+
+def toggle_theme():
+    if state["busy"]:
+        status.config(text="Tema yoxlama bitəndən sonra dəyişəcək", fg=AMBER)
+        return
+    UI["theme"] = "dark" if LIGHT else "light"
+    save_ui()
+    try:                                                # reopen the app in the new colours
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=str(Path(__file__).resolve().parent))
+    except Exception:
+        return
+    root.destroy()
+
+
+def settings_card(parent, title, icon):
+    c = Card(parent, radius=12)
+    c.pack(fill="x", padx=18, pady=(0, 12))
+    section_title(c.body, title, bg=CARD, icon=icon).pack(anchor="w", padx=14, pady=(10, 6))
+    inner = tk.Frame(c.body, bg=CARD)
+    inner.pack(fill="x", padx=14, pady=(0, 12))
+    return inner
+
+
+def setting_row(parent, title, sub, widget_fn):
+    r = tk.Frame(parent, bg=CARD)
+    r.pack(fill="x", pady=5)
+    txt = tk.Frame(r, bg=CARD)
+    txt.pack(side="left", fill="x", expand=True)
+    tk.Label(txt, text=title, bg=CARD, fg=INK, font=(F, 10), anchor="w").pack(fill="x")
+    tk.Label(txt, text=sub, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w", justify="left", wraplength=520).pack(fill="x")
+    widget_fn(r).pack(side="right", padx=(12, 0))
+
+
+def build_general(win):
+    tk.Frame(win, bg=BG, height=4).pack()
+    look = settings_card(win, "GÖRÜNÜŞ", "sun" if LIGHT else "moon")
+
+    def theme_buttons(r):
+        f = tk.Frame(r, bg=CARD)
+        for key, text, ic in (("dark", "Tünd", "moon"), ("light", "İşıqlı", "sun")):
+            on = (key == "light") == LIGHT
+            RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=12,
+                        command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(6, 0))
+        return f
+    setting_row(look, "Tema", "Gecə növbəsi üçün tünd, gündüz üçün işıqlı. Dəyişəndə proqram özü yenidən açılır.",
+                theme_buttons)
+
+    def anim_switch(r):
+        return Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))
+    setting_row(look, "Animasiyalar", "Risk şkalası, nəticə kartı və yükləmə hərəkətləri.", anim_switch)
+
+    nt = settings_card(win, "BİLDİRİŞLƏR", "bell")
+
+    def notify_switch(r):
+        return Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))
+    setting_row(nt, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə çıxır (proqram arxa planda olsa da).",
+                notify_switch)
+
+    kb = settings_card(win, "KLAVİATURA QISAYOLLARI", "keyboard")
+    grid_ = tk.Frame(kb, bg=CARD)
+    grid_.pack(fill="x")
+    keys = (("Enter", "yoxla"), ("Esc  /  Ctrl+N", "təmizlə, yeni yoxlama"), ("Ctrl+L", "axtarış sahəsinə keç"),
+            ("Ctrl+P", "PDF report"), ("Ctrl+H", "tarixçə"), ("F5", "eyni saytı yenidən yoxla"),
+            ("Ctrl+Shift+C", "bütün nəticəni kopyala (ticket üçün)"), ("Ctrl+1 … 4", "Yoxlama · Tarixçə · Nəzarət · Ayarlar"))
+    for i, (k, d) in enumerate(keys):
+        pill = Card(grid_, fill=CARD2, border=LINE2, radius=6, fit_width=True)
+        pill.grid(row=i, column=0, sticky="w", pady=3)
+        tk.Label(pill.body, text=k, bg=CARD2, fg=INK, font=(MONO, 8), padx=4).pack()
+        tk.Label(grid_, text=d, bg=CARD, fg=TEXT2, font=(F, 9), anchor="w").grid(row=i, column=1, sticky="w", padx=12)
+    tk.Label(kb, text="Qısayollar rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=MUTED,
+             font=(F, 8)).pack(anchor="w", pady=(6, 0))
+
+    ab = settings_card(win, "HAQQINDA", "info")
+    ver = updater.installed_version() or "dev"
+    for k, v in (("Versiya", ver), ("Tarixçə faylı", str(history.history_file()))):
+        r = tk.Frame(ab, bg=CARD)
+        r.pack(fill="x", pady=2)
+        tk.Label(r, text=k, bg=CARD, fg=TEXT2, font=(F, 9), width=14, anchor="w").pack(side="left")
+        SelLabel(r, text=v, bg=CARD, fg=INK, font=(F, 9), anchor="w", wraplength=520).pack(side="left", fill="x")
+
+
+def build_settings(win, sub=None):
+    bar = tk.Frame(win, bg=BG)
+    bar.pack(fill="x", padx=18, pady=(0, 10))
+    holder = tk.Frame(win, bg=BG)
+    holder.pack(fill="both", expand=True)
+    items = (("general", "Ümumi", "settings"), ("cf", "Cloudflare", "cloud"), ("api", "API açarları", "key"))
+    btns = {}
+
+    def pick(k):
+        for kk, (lb, ln) in btns.items():
+            on = kk == k
+            lb.config(fg=INK if on else TEXT2)
+            ln.config(bg=ABB if on else BG)
+        for w in holder.winfo_children():
+            w.destroy()
+        sf = ScrollFrame(holder)
+        sf.pack(fill="both", expand=True)
+        {"general": build_general, "cf": build_cf, "api": build_api}[k](sf.inner)
+
+    for k, text, ic in items:
+        col = tk.Frame(bar, bg=BG, cursor="hand2")
+        col.pack(side="left", padx=(0, 18))
+        lb = tk.Label(col, text=f"{ICONS.get(ic, '')}", font=(ICON_FONT, 9), bg=BG, fg=TEXT2, cursor="hand2")
+        lb.pack(side="left", padx=(0, 6))
+        tx = tk.Label(col, text=text, font=(F, 10, "bold"), bg=BG, fg=TEXT2, cursor="hand2")
+        tx.pack(side="left")
+        ln = tk.Frame(col, bg=BG, height=2)
+        ln.place(relx=0, rely=1.0, relwidth=1, anchor="sw")
+        col.configure(pady=6)
+        btns[k] = (tx, ln)
+        for w in (col, lb, tx):
+            w.bind("<Button-1>", lambda e, k=k: pick(k))
+    tk.Frame(win, bg=LINE, height=1).place(in_=bar, relx=0, rely=1.0, relwidth=1, y=1)
+    pick(sub if sub in ("general", "cf", "api") else "general")
+
+
+PAGE_INFO = {
+    "history": ("Tarixçə", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
+    "watch": ("Nəzarət siyahısı", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
+    "settings": ("Ayarlar", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
+}
+
+
+def show_page(key, sub=None):
+    PopupMenu.close_open()
+    body.pack_forget()
+    for f in PAGES.values():
+        f.destroy()
+    PAGES.clear()
+    if key == "check":
+        body.pack(fill="both", expand=True)
+    else:
+        title, subt, builder = PAGE_INFO[key]
+        f = tk.Frame(content, bg=BG)
+        PAGES[key] = f
+        hdr = tk.Frame(f, bg=BG)
+        hdr.pack(fill="x", padx=30, pady=(20, 12))
+        tk.Label(hdr, text=title, font=(FD, 17, "bold"), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(hdr, text=subt, font=(F, 9), bg=BG, fg=TEXT2).pack(anchor="w")
+        inner = tk.Frame(f, bg=BG)
+        inner.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        if key == "settings":
+            builder(inner, sub)
+        else:
+            builder(inner)
+        f.pack(fill="both", expand=True)
+    page_state["current"] = key
+    for k, it in NAV.items():
+        it._set(active=(k == key))
+    if key == "check":
+        entry.focus_set()
+
+
+NAV = {}
+tk.Frame(nav, bg=HEAD, height=12).pack()
+for _k, _ic, _lb, _tip in (("check", "search", "Yoxlama", "Yoxlama  ·  Ctrl+1"),
+                           ("history", "history", "Tarixçə", "Tarixçə  ·  Ctrl+H"),
+                           ("watch", "eye", "Nəzarət", "Nəzarət siyahısı  ·  Ctrl+3"),
+                           ("settings", "settings", "Ayarlar", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
+    NAV[_k] = NavItem(nav, _ic, _lb, lambda k=_k: show_page(k))
+    NAV[_k].pack(pady=(0, 4))
+    Tooltip(NAV[_k], _tip)
+theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd", toggle_theme)
+theme_btn.pack(side="bottom", pady=(0, 12))
+Tooltip(theme_btn, "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç")
+NAV["check"]._set(active=True)
 
 
 def tick_clock():

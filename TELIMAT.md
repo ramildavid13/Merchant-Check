@@ -64,6 +64,10 @@ python --version
 11. **Kopyalamaq**: nəticədəki istənilən mətni mouse ilə seçib **Ctrl+C** basın (seçim özü itir). Axtarış sahəsində sağ klik → **Yapışdır** və ya **Yapışdır və yoxla**. Sağ paneldə yoxlamaya sağ klik → **Domeni kopyala**. Ctrl+C / Ctrl+V rus klaviaturasında da işləyir. Sağ klik → **Bütün nəticəni kopyala** ticket (JIRA / OTRS) üçün hazır mətn verir.
 12. **Bildiriş**: yoxlama bitəndə ekranın sağ aşağısında Windows bildirişi çıxır. Başqa pəncərədə olsanız, tapşırıq panelindəki ikon yanıb-sönür.
 13. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
+14. **Sol menyu**: Yoxlama · Tarixçə · Nəzarət · Ayarlar. Hamısı eyni pəncərədə açılır. Cloudflare və API açarları **Ayarlar**-dadır.
+15. **Nəticə kartı**: risk şkalası (yaşıl → sarı → qırmızı) və **əsas səbəblər** (məs. +40 kart + OTP forması). Yoxlama gedərkən addımlar canlı görünür.
+16. **Qısayollar**: Ctrl+L axtarış · Ctrl+P PDF · Ctrl+H tarixçə · F5 yenidən yoxla · Ctrl+Shift+C bütün nəticəni kopyala · Ctrl+1…4 səhifələr. Rus klaviaturasında da işləyir.
+17. **İşıqlı / tünd rejim**: sol menyunun aşağısındakı ☀ / 🌙 düyməsi və ya Ayarlar → Ümumi. Bildirişi və animasiyaları da orada söndürmək olar.
 
 ---
 

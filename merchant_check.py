@@ -2615,6 +2615,10 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
             step()
         except Exception as e:
             c.failed.append(f"{step.__name__}: {e}")
+        try:
+            step_cb(step.__name__ + ":done")
+        except Exception:
+            pass
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=10) as pool:
