@@ -94,6 +94,8 @@ THEME = {  # color, tint, label, word
 }
 PURPLE = "#7C3AED" if LIGHT else "#A78BFA"            # header badges (Live 24/7, ABB ANTI-FRAUD)
 PURPLE_TINT = "#F1EBFE" if LIGHT else "#1F1836"
+CYAN = "#0891B2" if LIGHT else "#22D3EE"                # header clock
+CYAN_TINT = "#E0F7FB" if LIGHT else "#0C2329"
 F = FD = "Segoe UI"     # text / headings; set to the Windows 11 fonts below when installed
 MONO = "Consolas"
 state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
@@ -1804,8 +1806,10 @@ _pill = Card(_bs, fill=PURPLE_TINT, border=blend(PURPLE, HEAD, 0.45), radius=6, 
 _pill.pack(side="left")
 tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=PURPLE_TINT, fg=PURPLE, font=(F, 8, "bold")).pack(padx=7)
 tk.Label(_bs, text="Merchant və sayt yoxlaması", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
-clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 10))
-clock_lbl.pack(side="right", padx=(12, 22))
+clock_box = Card(head, fill=CYAN_TINT, border=blend(CYAN, CYAN_TINT, 0.45), radius=10, fit_width=True)
+clock_box.pack(side="right", padx=(10, 22))
+clock_lbl = tk.Label(clock_box.body, text="", bg=CYAN_TINT, fg=CYAN, font=(MONO, 10, "bold"))
+clock_lbl.pack(padx=10, pady=1)
 live_box = Card(head, fill=PURPLE_TINT, border=blend(PURPLE, PURPLE_TINT, 0.45), radius=10, fit_width=True)
 live_box.pack(side="right")
 live = tk.Label(live_box.body, text="●", bg=PURPLE_TINT, fg=PURPLE, font=(F, 9))
