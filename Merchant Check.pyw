@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
 
@@ -49,7 +50,8 @@ THEME = {  # color, tint, label, word
     "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
     "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
 }
-F = "Segoe UI"
+F = FD = "Segoe UI"     # text / headings; set to the Windows 11 fonts below when installed
+MONO = "Consolas"
 state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
 
 
@@ -562,7 +564,7 @@ def open_cf_settings():
     win.configure(bg=BG)
     win.geometry("600x470")
     win.resizable(False, False)
-    tk.Label(win, text="Cloudflare Radar + URL Scanner", bg=BG, fg=INK, font=(F, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
+    tk.Label(win, text="Cloudflare Radar + URL Scanner", bg=BG, fg=INK, font=(FD, 13, "bold")).pack(anchor="w", padx=18, pady=(14, 4))
     steps = ("1. dash.cloudflare.com-da pulsuz hesab açın (və ya mövcud hesaba girin).\n"
              "2. Account ID: dashboard-un sağ tərəfində (Account Home → ⋯ → Copy account ID).\n"
              "3. My Profile → API Tokens → Create Token → Custom token. İcazələr:\n"
@@ -714,7 +716,14 @@ def done(path, err):
 
 # ---------------------------------------------------------------- layout
 root = tk.Tk()
-root.title("Merchant Check — SOC · ABB Anti-Fraud")
+_fams = set(tkfont.families(root))
+if "Segoe UI Variable Text" in _fams:                 # Windows 11: cleaner, more modern Segoe
+    F, FD = "Segoe UI Variable Text", "Segoe UI Variable Display"
+if "Cascadia Mono" in _fams:
+    MONO = "Cascadia Mono"
+for _n in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
+    tkfont.nametofont(_n).configure(family=F, size=9)
+root.title("Merchant Check — ABB Anti-Fraud")
 root.configure(bg=BG)
 root.geometry("1100x880")
 root.minsize(960, 700)
@@ -727,10 +736,9 @@ root.option_add("*Entry.selectBackground", ABB)
 head = tk.Frame(root, bg=HEAD, height=58)
 head.pack(fill="x")
 head.pack_propagate(False)
-tk.Label(head, text="◆", bg=HEAD, fg=ABB_LIGHT, font=(F, 14)).pack(side="left", padx=(22, 6))
-tk.Label(head, text="MERCHANT CHECK", bg=HEAD, fg=INK, font=(F, 14, "bold")).pack(side="left")
-tk.Label(head, text="  ·  SOC", bg=HEAD, fg=ABB_LIGHT, font=(F, 12, "bold")).pack(side="left")
-clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=("Consolas", 11))
+tk.Label(head, text="◆", bg=HEAD, fg=ABB_LIGHT, font=(FD, 14)).pack(side="left", padx=(22, 6))
+tk.Label(head, text="MERCHANT CHECK", bg=HEAD, fg=INK, font=(FD, 14, "bold")).pack(side="left")
+clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 11))
 clock_lbl.pack(side="right", padx=22)
 live = tk.Label(head, text="● CANLI", bg=HEAD, fg=GREEN, font=(F, 9, "bold"))
 live.pack(side="right")
@@ -810,7 +818,7 @@ root.bind("<Escape>", new_search)
 # progress
 style = ttk.Style()
 style.theme_use("clam")
-style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=LINE, rowheight=24)
+style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=LINE, rowheight=26, font=(F, 9))
 style.configure("Treeview.Heading", background=ABB_TINT, foreground=INK, bordercolor=LINE, relief="flat")
 style.map("Treeview", background=[("selected", ABB_DEEP)], foreground=[("selected", "white")])
 style.map("Treeview.Heading", background=[("active", LINE2)])
@@ -826,7 +834,7 @@ res_strip = tk.Frame(result, bg=LINE, width=6)
 res_strip.pack(side="left", fill="y")
 res_body = tk.Frame(result, bg=CARD)
 res_body.pack(side="left", fill="both", expand=True)
-verdict_lbl = tk.Label(res_body, text="Hazırdır", font=(F, 19, "bold"), bg=CARD, fg=ABB, anchor="w")
+verdict_lbl = tk.Label(res_body, text="Hazırdır", font=(FD, 19, "bold"), bg=CARD, fg=ABB, anchor="w")
 verdict_lbl.pack(anchor="w", padx=16, pady=(14, 0))
 sub_lbl = tk.Label(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
                    anchor="w", justify="left", wraplength=520)
@@ -846,7 +854,7 @@ for i, (name, val, col) in enumerate(tile_values_empty()):
     grid.columnconfigure(i, weight=1)
     n = tk.Label(t, text=name, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w")
     n.pack(anchor="w", padx=10, pady=(8, 0))
-    v = tk.Label(t, text=val, bg=CARD, fg=col, font=(F, 13, "bold"), anchor="w")
+    v = tk.Label(t, text=val, bg=CARD, fg=col, font=(FD, 13, "bold"), anchor="w")
     v.pack(anchor="w", padx=10, pady=(0, 8))
     tiles.append((v, n))
 
@@ -925,7 +933,7 @@ cf_btn.pack(side="right", padx=(0, 10))
 status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
-timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=("Consolas", 10, "bold"), anchor="w")
+timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=(MONO, 10, "bold"), anchor="w")
 timer_lbl.pack(side="bottom", fill="x", padx=24, pady=(0, 4))
 tk.Frame(foot, bg=LINE, height=1).pack(fill="x")
 tk.Label(foot, text="Daxili istifadə üçün · yalnız domen və ya ad yazın · PAN, MID, müştəri məlumatı yazmayın",
@@ -946,7 +954,7 @@ for i, (key, label, col) in enumerate((("total", "Yoxlanıb", INK), ("phish", "P
     box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
     stats.columnconfigure(i % 2, weight=1)
     tk.Label(box, text=label, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w").pack(anchor="w", padx=10, pady=(7, 0))
-    v = tk.Label(box, text="0", bg=CARD, fg=col, font=("Consolas", 20, "bold"), anchor="w")
+    v = tk.Label(box, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
     v.pack(anchor="w", padx=10, pady=(0, 6))
     stat_lbls[key] = v
 
@@ -991,12 +999,12 @@ def refresh_side():
         inner.pack(side="left", fill="x", expand=True, padx=8, pady=4)
         top = tk.Frame(inner, bg=CARD)
         top.pack(fill="x")
-        tk.Label(top, text=f"{label} {r.get('score', '')}", bg=CARD, fg=color, font=("Consolas", 9, "bold")).pack(side="left")
+        tk.Label(top, text=f"{label} {r.get('score', '')}", bg=CARD, fg=color, font=(F, 9, "bold")).pack(side="left")
         try:
             hhmm = dt.datetime.fromisoformat(r["ts"]).strftime("%H:%M" if r["ts"].startswith(today) else "%d.%m")
         except Exception:
             hhmm = ""
-        tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=("Consolas", 8)).pack(side="right")
+        tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=(MONO, 8)).pack(side="right")
         tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:36], bg=CARD, fg=INK, font=(F, 9),
                  anchor="w").pack(fill="x")
         for w in (row_, inner, top, *inner.winfo_children(), *top.winfo_children()):
