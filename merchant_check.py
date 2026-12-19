@@ -358,6 +358,22 @@ def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000):
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
 
+def _cached_json(name, url, timeout=10, max_age_h=24):
+    """JSON from url, kept in the cache for max_age_h hours (repeat checks of a domain are instant)."""
+    p = cache_dir() / name
+    if p.exists() and (dt.datetime.now().timestamp() - p.stat().st_mtime) < max_age_h * 3600:
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    data = get_json(url, timeout=timeout)
+    try:
+        p.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+    return data
+
+
 _FEED_SETS = {}
 
 
@@ -460,22 +476,94 @@ def edge_path():
     return next((p for p in EDGE_PATHS + [extra] if Path(p).exists()), None)
 
 
-def edge_run(url, mode, out_png=None, timeout=60):
-    """mode='dom' -> rendered HTML (after JavaScript), mode='shot' -> saves PNG. Isolated temp profile."""
+EDGE_FLAGS = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync",
+              "--mute-audio", "--hide-scrollbars", "--disable-notifications", "--window-size=1280,860",
+              "--virtual-time-budget=3000",
+              # faster, quieter start with a fresh profile
+              "--disable-background-networking", "--disable-component-update", "--no-default-browser-check",
+              "--disable-breakpad", "--disable-crash-reporter", "--disable-domain-reliability",
+              "--no-service-autorun", "--disable-default-apps", "--metrics-recording-only",
+              "--disable-features=msEdgeStartupBoost,Translate,OptimizationHints,MediaRouter"]
+
+
+def _kill_tree(proc):
+    """Stops Edge and all its child processes."""
     import os
     import subprocess
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                       creationflags=0x08000000)
+    else:
+        proc.kill()
+
+
+def edge_run(url, mode, out_png=None, timeout=20, cancel=None, hedge_after=7.0):
+    """mode='dom' -> rendered HTML (after JavaScript), mode='shot' -> saves PNG,
+    mode='both' -> (HTML, PNG path) from one Edge process. Isolated temp profile.
+    Edge sometimes hangs at start: if there is no answer after hedge_after seconds a second Edge is started
+    and the first one to finish wins. cancel (threading.Event) stops all Edge processes at once."""
+    import os
+    import shutil
+    import subprocess
     import tempfile
+    import time as _time
     edge = edge_path()
     if not edge:
         raise RuntimeError("Microsoft Edge tapılmadı")
-    with tempfile.TemporaryDirectory() as tmp:
-        args = [edge, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
-                "--disable-sync", "--mute-audio", "--hide-scrollbars", "--disable-notifications",
-                f"--user-data-dir={tmp}", "--window-size=1280,860", "--virtual-time-budget=12000"]
-        args += ["--dump-dom", url] if mode == "dom" else [f"--screenshot={out_png}", url]
-        p = subprocess.run(args, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace",
-                           creationflags=0x08000000 if os.name == "nt" else 0)
-        return p.stdout if mode == "dom" else (Path(out_png) if Path(out_png).exists() else None)
+    attempts = []                                     # (proc, tmpdir, stdout_path, png_path, stdout_file)
+
+    def launch():
+        tmp = tempfile.mkdtemp(prefix="mc_edge_")
+        out_path = os.path.join(tmp, "dom.html")
+        png = os.path.join(tmp, "shot.png")
+        args = [edge] + EDGE_FLAGS + [f"--user-data-dir={os.path.join(tmp, 'profile')}"]
+        if mode in ("dom", "both"):
+            args.append("--dump-dom")
+        if mode in ("shot", "both"):
+            args.append(f"--screenshot={png}")
+        f = open(out_path, "w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(args + [url], stdout=f, stderr=subprocess.DEVNULL,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+        attempts.append((proc, tmp, out_path, png, f))
+
+    def cleanup():
+        for proc, tmp, _, _, f in attempts:
+            _kill_tree(proc)
+            try:
+                f.close()
+            except Exception:
+                pass
+        for _, tmp, _, _, _ in attempts:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    t0 = _time.time()
+    launch()
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("axtarış ləğv olundu")
+            for proc, tmp, out_path, png, f in attempts:
+                if proc.poll() is not None:
+                    f.close()
+                    dom = Path(out_path).read_text(encoding="utf-8", errors="replace")
+                    shot = None
+                    if mode in ("shot", "both") and Path(png).exists():
+                        dest = Path(out_png) if out_png else Path(tempfile.gettempdir()) / f"mc_{int(t0)}.png"
+                        shutil.copyfile(png, dest)
+                        shot = dest
+                    if mode == "both":
+                        return dom, shot
+                    return dom if mode == "dom" else shot
+            elapsed = _time.time() - t0
+            if len(attempts) == 1 and elapsed > hedge_after:
+                launch()                              # backup attempt
+            if elapsed > timeout:
+                raise TimeoutError(f"Edge {timeout} saniyədə cavab vermədi")
+            _time.sleep(0.1)
+    finally:
+        cleanup()
 
 
 # ---------------------------------------------------------------- helpers
@@ -558,6 +646,8 @@ def extract_domain(text):
 # ---------------------------------------------------------------- checks
 
 class Check:
+    cancel = None   # threading.Event set by analyze(); stops Edge when the search is cancelled
+
     def __init__(self, raw):
         self.raw = raw
         self.domain = extract_domain(raw)
@@ -693,13 +783,12 @@ class Check:
     # --- 4b. crt.sh history
     def crtsh(self):
         d = registrable(self.domain)
-        certs = None
-        for _ in range(2):
-            try:
-                certs = get_json(f"https://crt.sh/?q={d}&output=json", timeout=60)
-                break
-            except Exception as e:
-                err = e
+        certs, err = None, None
+        try:
+            certs = _cached_json(f"crtsh_{re.sub(r'[^a-z0-9.-]', '_', d)}.json",
+                                 f"https://crt.sh/?q={d}&output=json", timeout=10)
+        except Exception as e:
+            err = "cavab 10 saniyədə gəlmədi" if "timed out" in str(e).lower() else e
         live = self.data.get("tls", {})
         live_txt = (f"hazırkı: {live.get('issuer')} ({live['not_before']:%Y-%m-%d}-dən)"
                     if live.get("not_before") else f"hazırkı: {live.get('error', '?')}")
@@ -902,18 +991,11 @@ class Check:
             except Exception:
                 pass
         png = tmpdir / f"mc_{re.sub(r'[^a-z0-9]', '_', self.domain)}_{dt.datetime.now():%H%M%S}.png"
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            f_dom = ex.submit(edge_run, url, "dom")
-            f_shot = ex.submit(edge_run, url, "shot", str(png))
-            try:
-                dom = f_dom.result()
-            except Exception as e:
-                dom = ""
-                self.failed.append(f"Tam səhifə render ({e})")
-            try:
-                self.data["screenshot"] = f_shot.result()
-            except Exception as e:
-                self.failed.append(f"Screenshot ({e})")
+        try:
+            dom, self.data["screenshot"] = edge_run(url, "both", str(png), cancel=self.cancel)   # one Edge for both
+        except Exception as e:
+            dom = ""
+            self.failed.append(f"Tam səhifə render ({e})")
         if not dom or len(dom) < 200:
             return
         self.data["dom"] = dom
@@ -1275,7 +1357,9 @@ class Check:
                     plans.append(p)
         iap = []
         app = d.get("app") or {}
-        if app.get("id") and app.get("official"):
+        if "iap" in app:
+            iap = app["iap"]
+        elif app.get("id") and app.get("official"):
             try:
                 iap = appstore_iap(app["id"])
             except Exception as e:
@@ -1359,22 +1443,31 @@ class Check:
                     if registrable(host) == registrable(self.domain) and full not in cand and full != base:
                         cand.append(full)
             pages.append((base, dom))
-        for link in cand[:5]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def fetch(link):
             try:
-                st, fin, b = http_get(link, timeout=20)
-                if st == 200:
-                    pages.append((fin, b))
+                st, fin, b = http_get(link, timeout=10)
+                return (fin, b) if st == 200 else None
             except Exception:
-                pass
-        # render the first funnel page (pricing / start / checkout) with JavaScript too
-        if dom and cand and edge_path():
+                return None
+
+        def render_funnel():
+            # the first funnel page (pricing / start / checkout) with JavaScript too
             try:
-                fdom = edge_run(cand[0], "dom")
-                if fdom and len(fdom) > 200:
-                    pages.append((cand[0], fdom))
-                    self._scan_dom(fdom, urllib.parse.urlparse(cand[0]).netloc + urllib.parse.urlparse(cand[0]).path)
+                return edge_run(cand[0], "dom", timeout=20, cancel=self.cancel)
             except Exception as e:
                 self.failed.append(f"Ödəniş səhifəsi render ({e})")
+                return None
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            f_render = ex.submit(render_funnel) if dom and cand and edge_path() else None
+            fetched = list(ex.map(fetch, cand[:5]))
+            fdom = f_render.result() if f_render else None
+        pages += [x for x in fetched if x]
+        if fdom and len(fdom) > 200:
+            pages.append((cand[0], fdom))
+            self._scan_dom(fdom, urllib.parse.urlparse(cand[0]).netloc + urllib.parse.urlparse(cand[0]).path)
         psps, ids, third = {}, set(), set()
         for url, b in pages:
             for src in re.findall(r"(?:src|href|action)=[\"']([^\"']+)[\"']", b, re.I):
@@ -1416,8 +1509,9 @@ class Check:
     def wayback(self):
         d = registrable(self.domain)
         try:
-            j = get_json(f"https://web.archive.org/cdx/search/cdx?url={d}&output=json&fl=timestamp,statuscode"
-                         f"&filter=statuscode:200&collapse=timestamp:4", timeout=45)
+            j = _cached_json(f"wayback_{re.sub(r'[^a-z0-9.-]', '_', d)}.json",
+                             f"https://web.archive.org/cdx/search/cdx?url={d}&output=json&fl=timestamp,statuscode"
+                             f"&filter=statuscode:200&collapse=timestamp:4", timeout=10)
         except Exception as e:
             self.failed.append(f"Wayback Machine ({e})")
             self.deep["Wayback tarixçəsi"] = ("yoxlanıla bilmədi", 0)
@@ -1498,6 +1592,11 @@ class Check:
         self.data["app"] = {"name": found.get("trackName"), "seller": found.get("sellerName"),
                             "rating": found.get("averageUserRating"), "count": found.get("userRatingCount", 0),
                             "official": seller_match, "id": found.get("trackId")}
+        if seller_match and found.get("trackId"):
+            try:
+                self.data["app"]["iap"] = appstore_iap(found["trackId"])
+            except Exception as e:
+                self.failed.append(f"App Store qiymətləri ({e})")
         rating = found.get("averageUserRating")
         txt = (f"\"{found['trackName']}\", satıcı: {found.get('sellerName')}, reytinq: "
                f"{rating:.1f} ({found.get('userRatingCount', 0)} rəy), buraxılış: {found.get('releaseDate', '')[:10]}"
@@ -1507,6 +1606,66 @@ class Check:
             if complaints / total >= 0.25:
                 self.dispute_signals.append(f"App Store rəylərinin {complaints}/{total}-i ödəniş, ləğv, refund şikayətidir")
         self.deep["App Store"] = (txt, pts)
+
+    # Google Play (Android) — public store pages, read only
+    def googleplay(self):
+        d = registrable(self.domain)
+        label = d.split(".")[0]
+        terms = [label]
+        title = self.data.get("title", "")
+        if title:
+            terms.append(re.split(r"[:|\-–]", title)[0].strip())
+        found = None
+        for term in dict.fromkeys(x for x in terms if x):
+            try:
+                st, _, page = http_get("https://play.google.com/store/search?" + urllib.parse.urlencode(
+                    {"q": term, "c": "apps", "hl": "en", "gl": "US"}), timeout=12)
+            except Exception as e:
+                self.failed.append(f"Google Play axtarışı ({e})")
+                break
+            ids = list(dict.fromkeys(re.findall(r"/store/apps/details\?id=([\w.]+)", page)))[:4]
+            for app_id in ids:
+                try:
+                    st, _, ap = http_get(f"https://play.google.com/store/apps/details?id={app_id}&hl=en&gl=US", timeout=12)
+                except Exception:
+                    continue
+                if st != 200:
+                    continue
+                site = re.search(r'aria-label="Website (https?://[^" ]+)', ap)
+                site_host = (urllib.parse.urlparse(site.group(1)).hostname or "") if site else ""
+                official = registrable(site_host) == d if site_host else False
+                if not official and label not in app_id.lower().split("."):
+                    continue
+                name = re.search(r"<title[^>]*>(.*?)( - Apps on Google Play)?</title>", ap, re.S)
+                dev = re.search(r'"author":\{[^}]*"name":"([^"]+)"', ap)
+                rating = re.search(r'"ratingValue":"([\d.]+)"', ap)
+                count = re.search(r'"ratingCount":"(\d+)"', ap)
+                installs = re.search(r"([\d,.]+[KMB]?\+)\s*</div>\s*<div[^>]*>\s*Downloads", ap)
+                found = {"id": app_id, "name": html.unescape(name.group(1)).strip() if name else app_id,
+                         "developer": html.unescape(dev.group(1)) if dev else "",
+                         "rating": float(rating.group(1)) if rating else None,
+                         "count": int(count.group(1)) if count else 0,
+                         "installs": installs.group(1) if installs else "", "website": site_host,
+                         "official": official}
+                break
+            if found:
+                break
+        if not found:
+            self.deep["Google Play"] = ("bu domenə aid Android tətbiqi tapılmadı", 0)
+            return
+        self.data["gplay"] = found
+        pts = 0
+        if found["official"]:
+            if (self.data.get("app") or {}).get("official"):
+                pts = -5
+                self.add(-5, f"Google Play-də də rəsmi tətbiq var: \"{found['name']}\" ({found['installs']} yükləmə)")
+            else:
+                pts = -15
+                self.add(-15, f"Google Play-də rəsmi tətbiq var: \"{found['name']}\" (tərtibatçı: {found['developer']})")
+        r = f"{found['rating']:.1f}★ ({found['count']:,} rəy)" if found.get("rating") else ""
+        self.deep["Google Play"] = (f"\"{found['name']}\", tərtibatçı: {found['developer']} {r}, "
+                                    f"{found['installs']} yükləmə" + ("" if found["official"] else
+                                    " — sayt linki bu domenə uyğun deyil"), pts)
 
     # D3 company (links for manual registry check)
     def company(self):
@@ -1582,6 +1741,10 @@ class Check:
         if app:
             r = f"{app['rating']:.1f}★ ({app['count']:,} rəy)" if app.get("rating") else ""
             facts.append(("App Store", f"{app['name']} — {app['seller']} {r}".strip()))
+        gp = d.get("gplay")
+        if gp:
+            r = f"{gp['rating']:.1f}★ ({gp['count']:,} rəy)" if gp.get("rating") else ""
+            facts.append(("Google Play", f"{gp['name']} — {gp['developer']} {r} · {gp['installs']} yükləmə".strip()))
         if d.get("payment") and d["payment"]["psps"]:
             facts.append(("Ödəniş sistemi (PSP)", ", ".join(f"{n} ({k})" for n, k, _ in d["payment"]["psps"])))
         elif "psp" in d:
@@ -1805,14 +1968,16 @@ STEP_NAMES = {
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "Wayback tarixçəsi",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
     "subscription": "abunəlik və aylıq qiymətlər",
+    "googleplay": "Google Play yoxlaması",
     "payment_flow": "ödəniş sistemi və əməliyyat axını",
 }
 
 
-def analyze(raw, deep=True, render=None, on_step=None):
+def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     """Runs all checks and returns the Check object (no file is written). None if no domain.
     If the input has no domain, the site is first found by the merchant name.
-    render=True opens the page in headless Edge (JavaScript + screenshot); default from config.json."""
+    render=True opens the page in headless Edge (JavaScript + screenshot); default from config.json.
+    cancel: threading.Event — when set, the remaining checks are skipped and None is returned."""
     if render is None:
         render = load_config().get("render", True)
     step_cb = on_step or (lambda name: None)
@@ -1820,6 +1985,8 @@ def analyze(raw, deep=True, render=None, on_step=None):
     if not c.domain:
         step_cb("find_domain")
         found, note = find_domain(raw)
+        if cancel is not None and cancel.is_set():
+            return None
         if not found:
             return None
         c.domain = found
@@ -1827,17 +1994,22 @@ def analyze(raw, deep=True, render=None, on_step=None):
         c.notes.append(f"Sayt ada görə tapıldı: \"{raw}\" → {found}. Düzgün sayt olduğunu yoxlayın.")
     if not c.domain:
         return None
+    c.cancel = cancel
     # Checks run in waves; the checks inside one wave do not depend on each other and run in parallel.
+    # crt.sh and Wayback are slow outside services: they run in the background and never hold up the rest.
+    background = [c.crtsh] + ([c.wayback] if deep else [])
     waves = [
         [c.normalize],
         [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds],
-        [c.crtsh, c.hosting] + ([c.render] if render else []) + ([c.wayback, c.appstore] if deep else []),
-        [c.brand_content, c.fakeshop] + ([c.payment_and_tracking, c.company] if deep else []),
+        [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
+        [c.brand_content, c.fakeshop] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription],
         [c.payment_flow],
     ]
 
     def run_step(step):
+        if cancel is not None and cancel.is_set():
+            return
         try:
             step_cb(step.__name__)
         except Exception:
@@ -1848,9 +2020,16 @@ def analyze(raw, deep=True, render=None, on_step=None):
             c.failed.append(f"{step.__name__}: {e}")
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for wave in waves:
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        bg = []
+        for i, wave in enumerate(waves):
             list(pool.map(run_step, wave))
+            if i == 1:                              # tls is known now: start the slow lookups
+                bg = [pool.submit(run_step, s) for s in background]
+        for f in bg:
+            f.result()
+    if cancel is not None and cancel.is_set():
+        return None
     c.score()
     return c
 

@@ -27,12 +27,37 @@ Hər yoxlama avtomatik yadda saxlanır.
 - **⟲ Tarixçə** düyməsi: bütün yoxlamaların siyahısı (tarix, merchant, nəticə, score, PSP, yoxlayan), axtarış, **Excel-ə çıxar** (CSV, `Downloads\Merchant Reports`). İki dəfə klik: yenidən yoxla.
 - Yalnız merchant / domen və nəticə saxlanır, müştəri məlumatı saxlanmır.
 
-**Ortaq tarixçə (bütün komanda üçün):** `config.json`-da ortaq qovluğu yazın:
+**Ortaq qovluq (bütün komanda üçün):** `config.json`-da ortaq qovluğu yazın:
 ```json
-{ "render": true, "history_dir": "\\\\server\\share\\MerchantCheck" }
+{ "render": true, "history_dir": "\\\\server\\share\\MerchantCheck", "update_dir": "\\\\server\\share\\MerchantCheck" }
 ```
-və ya quraşdırıcını bu ayarla düzəldin: `python build_setup.py --history-dir "\\server\share\MerchantCheck"`.
-Ortaq qovluq əlçatan olmasa, proqram tarixçəni öz kompüterdə saxlayır.
+və ya quraşdırıcını bu ayarla düzəldin: `python build_setup.py --shared "\\server\share\MerchantCheck"`.
+Ortaq qovluqda tarixçə, nəzarət siyahısı və yeniləmələr saxlanır. Qovluq əlçatan olmasa, proqram tarixçəni öz kompüterdə saxlayır.
+
+## Nəzarət siyahısı (watchlist)
+
+Şübhəli merchant-ı yoxladıqdan sonra **👁 Nəzarətə al** basın.
+- Proqram açıq olanda nəzarətdəki merchant-lar **hər 24 saatdan bir avtomatik yenidən yoxlanır** (arxa planda, işinizə mane olmur).
+- Dəyişiklik olsa, yuxarıda sarı zolaq çıxır: **"👁 Nəzarət: 1 merchant-da dəyişiklik var"**. İzlənən dəyişikliklər:
+  - nəticə dəyişib (məs. ⚠️ → ❌)
+  - score 15+ bal dəyişib
+  - domen phishing bazasına düşüb
+  - sayt bağlanıb və ya yenidən açılıb
+  - PSP dəyişib
+- **Nəzarət siyahısı** linki: bütün siyahı, son nəticə, dəyişikliklər, kim əlavə edib. Düymələr: *İndi hamısını yoxla*, *Dəyişiklikləri gördüm*, *Siyahıdan çıxar*. İki dəfə klik: əsas pəncərədə yoxla.
+- Ortaq qovluq təyin olunubsa, siyahı bütün komanda üçün ortaqdır (`watchlist.json`).
+
+## Avtomatik yenilənmə
+
+Ortaq qovluq təyin olunubsa, proqram açılanda (və saatda bir) orada yeni versiya olub-olmadığını yoxlayır.
+Yeni versiya varsa, yuxarıda yaşıl zolaq çıxır: **"⬆ Yeni versiya var — Yenilə"**. Basanda proqram bağlanır, yenilənir və yenidən açılır. Ayarlar (`config.json`) və tarixçə qorunur.
+
+**Yeni versiyanı hamıya göndərmək** (proqramı yeniləyən şəxs):
+```powershell
+python build_setup.py --publish "\\server\share\MerchantCheck"
+```
+Bu əmr yeni `Merchant Check Setup.cmd` düzəldir və onu `version.txt` ilə birlikdə ortaq qovluğa qoyur.
+⚠️ Həmin qovluğa **yazmaq** hüququ yalnız proqramı yeniləyən şəxsdə olmalıdır: oraya qoyulan fayl hamının kompüterində işə düşür.
 
 ## Yeni quraşdırıcı düzəltmək
 
@@ -41,6 +66,7 @@ Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Chec
 ## Tam səhifə yoxlaması (Edge)
 
 Proqram saytı görünməz Edge pəncərəsində (müvəqqəti, təmiz profil) tam yükləyir: JavaScript ilə açılan kart, OTP və login formalarını, ödəniş səhifəsini görür və screenshot çəkir. Söndürmək üçün `config.json`-da `"render": false` yazın.
+Edge 7 saniyədə cavab verməsə, ikinci cəhd paralel başlayır (hansı tez bitsə, o götürülür); ən çox 20 saniyə gözlənilir. Yeni axtarış və ya ✕ basanda Edge dərhal bağlanır.
 
 ⚠️ Bu zaman şübhəli saytın kodu kompüterdə işləyir (izolə olunmuş profildə). Ən təhlükəsizi aləti ayrıca kompüterdə və ya VM-də işlətməkdir. IT security ilə razılaşdırın.
 
@@ -101,6 +127,7 @@ Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir 
 | 7 | Ödəniş axını: PSP (Stripe, Solidgate, Paddle və s.), tracking ID-lər (Google Ads / Analytics, FB Pixel) | sayt və onun ödəniş səhifələri |
 | 8 | Wayback tarixçəsi: domen əvvəl başqa məqsədlə işlənibmi | web.archive.org |
 | 9 | App Store: rəsmi tətbiq, satıcı şirkət, reytinq, ödəniş şikayətləri | itunes.apple.com |
+| 9a | Google Play: Android tətbiqi, tərtibatçı, reytinq, yükləmə sayı; tətbiqin saytı bu domendirsə rəsmi sayılır | play.google.com |
 | 10 | Şirkət: reyestr və sanksiya üçün hazır linklər | OpenCorporates, OpenSanctions, ölkə reyestri |
 
 ## Ödəniş sistemi və əməliyyat axını

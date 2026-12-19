@@ -56,6 +56,9 @@ python --version
 3. Nəticə ekranda: domen yaşı, phishing bazaları, brend təqlidi, kart/OTP forması, ödəniş sistemi, abunəlik qiymətləri.
 4. **⭳ PDF report yüklə**: `Downloads\Merchant Reports` qovluğuna saxlanır.
 5. **⟲ Tarixçə**: əvvəlki yoxlamalar, axtarış, Excel-ə çıxarış.
+6. **👁 Nəzarətə al**: şübhəli merchant hər 24 saatdan bir avtomatik yenidən yoxlanır (proqram açıq olanda). Dəyişiklik olsa, yuxarıda sarı zolaq çıxır. Siyahıya baxmaq: **Nəzarət siyahısı** linki.
+7. Yuxarıda yaşıl **"⬆ Yeni versiya var — Yenilə"** zolağı çıxsa, **Yenilə** basın: proqram özü yenilənib yenidən açılır.
+8. Səhv merchant yazmısınızsa: yenisini yazıb Enter basın və ya **✕** (Esc). Köhnə axtarış dərhal dayanır.
 
 ---
 

@@ -17,7 +17,7 @@ if (-not $pyw) {
 
 # 2. Faylları köçür
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-foreach ($f in "merchant_check.py", "pdf_report.py", "history.py", "Merchant Check.pyw", "README.md", "config.json") {
+foreach ($f in "merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "Merchant Check.pyw", "README.md", "config.json") {
     Copy-Item -LiteralPath (Join-Path $src $f) -Destination $dst -Force
 }
 # köhnə versiyadan qalan fayllar

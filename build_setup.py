@@ -5,8 +5,12 @@ Bütün proqram faylları bu .cmd faylının içinə (zip + base64) yerləşdiri
 
 İstifadə:
     python build_setup.py
-    python build_setup.py --history-dir "\\\\server\\share\\MerchantCheck"   (ortaq tarixçə ilə)
+    python build_setup.py --shared "\\\\server\\share\\MerchantCheck"
+        ortaq qovluq: komanda eyni tarixçəni və nəzarət siyahısını görür, yeniləmələr oradan gəlir
+    python build_setup.py --publish "\\\\server\\share\\MerchantCheck"
+        yeni versiyanı ortaq qovluğa qoyur: hamının proqramı "Yenilə" təklif edəcək
 """
+import shutil
 import argparse
 import base64
 import datetime as dt
@@ -16,7 +20,8 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["merchant_check.py", "pdf_report.py", "history.py", "Merchant Check.pyw", "README.md"]
+FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "Merchant Check.pyw",
+         "README.md", "TELIMAT.md"]
 
 PS = r'''
 $ErrorActionPreference = "Stop"
@@ -45,7 +50,20 @@ $zip = Join-Path $tmp "mc.zip"
 Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp "x") -Force
 Get-ChildItem (Join-Path $tmp "x") | ForEach-Object {
     $target = Join-Path $dst $_.Name
-    if ($_.Name -eq "config.json" -and (Test-Path $target)) { return }   # öz ayarlarını saxla
+    if ($_.Name -eq "config.json" -and (Test-Path $target)) {
+        # öz ayarlarını saxla, yalnız yeni ayarları əlavə et
+        try {
+            $old = Get-Content -LiteralPath $target -Raw -Encoding UTF8 | ConvertFrom-Json
+            $new = Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($prop in $new.PSObject.Properties) {
+                $cur = $old.PSObject.Properties[$prop.Name]
+                if (-not $cur) { $old | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value }
+                elseif ([string]::IsNullOrWhiteSpace([string]$cur.Value) -and $prop.Value) { $cur.Value = $prop.Value }
+            }
+            [IO.File]::WriteAllText($target, ($old | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        } catch { }
+        return
+    }
     Copy-Item -LiteralPath $_.FullName -Destination $target -Force
 }
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -85,12 +103,14 @@ CMD_HEAD = (
 )
 
 
-def build(history_dir="", out=None):
+def build(shared="", out=None):
     cfg_path = HERE / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {"render": True}
-    if history_dir:
-        cfg["history_dir"] = history_dir
+    if shared:
+        cfg["history_dir"] = shared
+        cfg["update_dir"] = shared
     cfg.setdefault("history_dir", "")
+    cfg.setdefault("update_dir", "")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in FILES:
@@ -107,10 +127,23 @@ def build(history_dir="", out=None):
     return out, version
 
 
+def publish(setup_path, version, folder):
+    """Puts the Setup + version.txt into the shared folder (version.txt last, so nobody sees a half copy)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(setup_path, folder / setup_path.name)
+    (folder / "version.txt").write_text(version, encoding="utf-8")
+    return folder
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Tək faylda Merchant Check quraşdırıcısı düzəldir")
-    ap.add_argument("--history-dir", default="", help="ortaq tarixçə qovluğu (məs. \\\\server\\share\\MerchantCheck)")
+    ap.add_argument("--shared", "--history-dir", dest="shared", default="",
+                    help="ortaq qovluq: tarixçə, nəzarət siyahısı və yeniləmələr (məs. \\\\server\\share\\MerchantCheck)")
+    ap.add_argument("--publish", default="", help="yeni versiyanı bu ortaq qovluğa qoy")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    path, ver = build(a.history_dir, a.out)
+    path, ver = build(a.shared or a.publish, a.out)
     print(f"Hazırdır: {path}  (versiya {ver}, {path.stat().st_size // 1024} KB)")
+    if a.publish:
+        print(f"Ortaq qovluğa qoyuldu: {publish(path, ver, a.publish)}")

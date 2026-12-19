@@ -8,6 +8,7 @@ import ctypes
 import os
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
@@ -16,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merchant_check import analyze, STEP_NAMES  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
+import updater  # noqa: E402
+import watch  # noqa: E402
 
 try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -41,7 +44,7 @@ THEME = {  # color, tint, label, word
     "❌": (RED, "#FDECEE", "PHISHING", "yüksək risk"),
 }
 F = "Segoe UI"
-state = {"check": None, "busy": False, "raw": "", "prev": []}
+state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
 
 
 def hover(btn, normal, over):
@@ -81,8 +84,10 @@ def tile_values(c):
 # ---------------------------------------------------------------- actions
 def start(event=None):
     raw = entry.get().strip()
-    if not raw or ph["on"] or state["busy"]:
+    if not raw or ph["on"]:
         return
+    if state["busy"] and raw == state["raw"]:
+        return                                   # same search is already running
     if history.looks_like_pan(raw):
         set_result(RED, THEME["❌"][1], "Kart nömrəsi yazmayın",
                    "Yazılan mətndə 13–19 rəqəmli nömrə var. Yalnız sayt və ya merchant adı yazın.")
@@ -92,17 +97,54 @@ def start(event=None):
         prev = history.find(raw)
     except Exception:
         prev = []
-    state.update(check=None, busy=True, raw=raw, prev=prev)
+    if state["cancel"] is not None:
+        state["cancel"].set()                    # stop the previous search (wrong merchant typed)
+    cancel = threading.Event()
+    state.update(check=None, busy=True, raw=raw, prev=prev, scan=state["scan"] + 1, cancel=cancel,
+                 t0=time.perf_counter())
     show_prev(prev, None)
-    check_btn.config(state="disabled", bg=ABB_LIGHT)
+    apps_lbl.config(text="")
     pdf_btn.config(state="disabled")
+    update_watch_btn(None)
     status.config(text="")
-    set_result(ABB, ABB_TINT, "Yoxlanır…", "Analiz təxminən 1 dəqiqə çəkir")
+    set_result(ABB, ABB_TINT, "Yoxlanır…", "Analiz təxminən 10 saniyə çəkir")
     set_tiles([(n, "…", MUTED) for n, _, _ in tile_values_empty()])
     details.pack_forget()
     progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
     progress.start(12)
-    threading.Thread(target=work, args=(raw,), daemon=True).start()
+    tick(state["scan"])
+    threading.Thread(target=work, args=(raw, state["scan"], cancel), daemon=True).start()
+
+
+def tick(scan):
+    """Live timer at the bottom while a search runs."""
+    if not state["busy"] or scan != state["scan"]:
+        return
+    timer_lbl.config(text=f"⏱  Yoxlanır… {time.perf_counter() - state['t0']:.1f} san", fg=ABB)
+    root.after(100, tick, scan)
+
+
+def new_search(event=None):
+    """Clear everything and start fresh (Esc or the ✕ button)."""
+    if state["cancel"] is not None:
+        state["cancel"].set()
+    state.update(check=None, busy=False, raw="", prev=[], scan=state["scan"] + 1, cancel=None, t0=None)
+    progress.stop()
+    progress.pack_forget()
+    entry.delete(0, "end")
+    entry.config(fg=INK)
+    ph["on"] = False
+    entry.focus_set()
+    set_result(LINE, CARD, "Hazırdır", "Saytı və ya adı yazıb Enter basın")
+    verdict_lbl.config(fg=ABB)
+    set_tiles(tile_values_empty())
+    details.pack_forget()
+    prev_lbl.config(text="")
+    apps_lbl.config(text="")
+    pdf_btn.config(state="disabled")
+    update_watch_btn(None)
+    status.config(text="")
+    timer_lbl.config(text="")
 
 
 def tile_values_empty():
@@ -110,24 +152,28 @@ def tile_values_empty():
             ("Brend təqlidi", "—", MUTED), ("Kart / OTP forması", "—", MUTED)]
 
 
-def on_step(name):
-    root.after(0, lambda: sub_lbl.config(text=f"Yoxlanır: {STEP_NAMES.get(name, name)}"))
-
-
-def work(raw):
+def work(raw, scan, cancel):
+    def on_step(name):
+        if scan == state["scan"]:
+            root.after(0, lambda: scan == state["scan"] and state["busy"] and
+                       sub_lbl.config(text=f"Yoxlanır: {STEP_NAMES.get(name, name)}"))
     try:
-        c = analyze(raw, deep=True, on_step=on_step)
+        c = analyze(raw, deep=True, on_step=on_step, cancel=cancel)
         err = None
     except Exception as e:
         c, err = None, str(e)
-    root.after(0, show, c, err)
+    if not cancel.is_set():
+        root.after(0, show, c, err, scan)
 
 
-def show(c, err):
+def show(c, err, scan=None):
+    if scan is not None and scan != state["scan"]:
+        return                                   # result of an old, cancelled search
     state["busy"] = False
     progress.stop()
     progress.pack_forget()
-    check_btn.config(state="normal", bg=ABB)
+    secs = time.perf_counter() - state["t0"] if state["t0"] else 0
+    timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
     if c is None:
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
                    err[:90] if err else "Ada uyğun sayt tapılmadı — domeni özünüz yazın")
@@ -147,9 +193,32 @@ def show(c, err):
     except Exception as e:
         status.config(text=f"Tarixçəyə yazılmadı: {str(e)[:60]}", fg=AMBER)
     show_prev(prev, c)
+    show_apps(c)
     pdf_btn.config(state="normal")
+    try:
+        if watch.is_watched(c.domain):
+            changes = watch.record(c.domain, c)
+            if changes:
+                refresh_watch_notice()
+    except Exception:
+        pass
+    update_watch_btn(c)
     entry.select_range(0, "end")
     entry.focus_set()
+
+
+def show_apps(c):
+    """One line about the merchant's mobile apps (App Store + Google Play)."""
+    parts = []
+    for key, store, who in (("app", "App Store", "seller"), ("gplay", "Google Play", "developer")):
+        a = c.data.get(key)
+        if not a:
+            continue
+        r = f" {a['rating']:.1f}★" if a.get("rating") else ""
+        extra = f" · {a['installs']}" if a.get("installs") else ""
+        mark = "✓ rəsmi" if a.get("official") else "rəsmi olduğu təsdiqlənmədi"
+        parts.append(f"{store}: {a.get('name')} ({a.get(who)}){r}{extra} — {mark}")
+    apps_lbl.config(text=("📱 " + "   |   ".join(parts)) if parts else "", fg=TEXT2)
 
 
 def show_prev(prev, c):
@@ -236,6 +305,208 @@ def open_history():
     q.focus_set()
 
 
+# ---------------------------------------------------------------- watchlist + updates
+watch_state = {"running": False}
+
+
+def update_watch_btn(c):
+    if c is None:
+        watch_btn.config(state="disabled", text="👁  Nəzarətə al")
+        return
+    on = watch.is_watched(c.domain)
+    watch_btn.config(state="normal", text="✓  Nəzarətdədir — çıxar" if on else "👁  Nəzarətə al")
+    update_watch_count()
+
+
+def toggle_watch():
+    c = state["check"]
+    if not c:
+        return
+    try:
+        if watch.is_watched(c.domain):
+            watch.remove(c.domain)
+            status.config(text=f"{c.domain} nəzarətdən çıxarıldı", fg=TEXT2)
+        else:
+            watch.add(c, state["raw"])
+            status.config(text=f"👁 {c.domain} nəzarətə alındı: hər 24 saatdan bir avtomatik yoxlanacaq", fg=ABB)
+    except Exception as e:
+        status.config(text=f"Nəzarət siyahısına yazılmadı: {str(e)[:60]}", fg=RED)
+    update_watch_btn(c)
+
+
+def update_watch_count():
+    try:
+        n = len(watch.load())
+    except Exception:
+        n = 0
+    list_btn.config(text=f"Nəzarət siyahısı ({n})")
+
+
+def show_bar(bar, label, btn, text, btn_text, cmd, color):
+    label.config(text=text, bg=color)
+    bar.config(bg=color)
+    btn.config(text=btn_text, command=cmd)
+    if not bar.winfo_ismapped():
+        bar.pack(fill="x", after=accent)
+
+
+def refresh_watch_notice():
+    try:
+        ch = watch.unseen()
+    except Exception:
+        ch = []
+    if ch:
+        names = ", ".join(i["domain"] for i in ch[:3]) + ("…" if len(ch) > 3 else "")
+        show_bar(watch_bar, watch_lbl, watch_bar_btn, f"👁  Nəzarət: {len(ch)} merchant-da dəyişiklik var ({names})",
+                 "Bax", open_watchlist, "#FEF4E2")
+    else:
+        watch_bar.pack_forget()
+    update_watch_count()
+
+
+def recheck_due(force=False):
+    """Re-check watched merchants in the background, one by one."""
+    if watch_state["running"]:
+        return
+    try:
+        items = watch.load() if force else watch.due()
+    except Exception:
+        items = []
+    if not items:
+        return
+    watch_state["running"] = True
+
+    def job():
+        for i in items:
+            try:
+                c = analyze(i["domain"], deep=True)
+                if c is not None:
+                    watch.record(i["domain"], c)
+                    history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
+            except Exception:
+                pass
+        watch_state["running"] = False
+        root.after(0, refresh_watch_notice)
+        root.after(0, lambda: watch_win["refresh"] and watch_win["refresh"]())
+    threading.Thread(target=job, daemon=True).start()
+
+
+def check_update():
+    def job():
+        ver = updater.available()
+        if ver:
+            root.after(0, lambda: show_bar(update_bar, update_lbl, update_bar_btn,
+                                           f"⬆  Yeni versiya var: {ver} (sizdə: {updater.installed_version() or '—'})",
+                                           "Yenilə", do_update, "#E7F6EC"))
+    threading.Thread(target=job, daemon=True).start()
+
+
+def do_update():
+    try:
+        updater.run_update()
+        update_lbl.config(text="⬆  Yenilənir… proqram bağlanıb yenidən açılacaq")
+    except Exception as e:
+        update_lbl.config(text=f"Yeniləmə alınmadı: {str(e)[:70]}")
+
+
+def periodic():
+    check_update()
+    recheck_due()
+    root.after(3600 * 1000, periodic)                      # every hour while the program is open
+
+
+watch_win = {"refresh": None}
+
+
+def open_watchlist():
+    win = tk.Toplevel(root)
+    win.title("Merchant Check — nəzarət siyahısı")
+    win.configure(bg=BG)
+    win.geometry("960x520")
+    top = tk.Frame(win, bg=BG)
+    top.pack(fill="x", padx=12, pady=10)
+    tk.Label(top, text="Nəzarətdəki merchant-lar hər 24 saatdan bir avtomatik yoxlanır (proqram açıq olanda).",
+             bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
+    cols = ("Merchant", "Nəticə", "Score", "Son yoxlama", "Dəyişiklik", "Əlavə edən")
+    tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
+    for col, w in zip(cols, (180, 170, 55, 115, 300, 90)):
+        tree.heading(col, text=col)
+        tree.column(col, width=w, anchor="w")
+    tree.tag_configure("changed", background="#FEF4E2")
+    for key, (color, _, _, _) in THEME.items():
+        tree.tag_configure(key, foreground=color)
+    tree.pack(fill="both", expand=True, padx=12)
+    detail = tk.Label(win, text="", bg=BG, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=920)
+    detail.pack(fill="x", padx=12, pady=(6, 0))
+    btns = tk.Frame(win, bg=BG)
+    btns.pack(fill="x", padx=12, pady=8)
+    data = {"items": []}
+
+    def fill():
+        tree.delete(*tree.get_children())
+        data["items"] = watch.load()
+        for n, i in enumerate(data["items"]):
+            last = i.get("last") or {}
+            v = last.get("verdict") or ""
+            tags = [v.split()[0]] if v else []
+            if i.get("changes"):
+                tags.append("changed")
+            when = history.when({"ts": last.get("ts")}) if last.get("ts") else "—"
+            tree.insert("", "end", iid=str(n), tags=tags,
+                        values=(i["domain"], v, last.get("score"), when,
+                                (i["changes"][-1] if i.get("changes") else "—"), i.get("by", "")))
+        running = " · yoxlanır…" if watch_state["running"] else ""
+        detail.config(text=f"{len(data['items'])} merchant · fayl: {watch.watch_file()}{running}")
+
+    def selected():
+        sel = tree.selection()
+        return data["items"][int(sel[0])] if sel else None
+
+    def on_select(_=None):
+        i = selected()
+        if i:
+            detail.config(text=("Dəyişikliklər:\n" + "\n".join(i["changes"])) if i.get("changes")
+                          else f"{i['domain']}: dəyişiklik yoxdur · əlavə edilib {history.when({'ts': i.get('added')})}")
+
+    def remove_sel():
+        i = selected()
+        if i:
+            watch.remove(i["domain"])
+            fill()
+            refresh_watch_notice()
+
+    def ack():
+        watch.acknowledge()
+        fill()
+        refresh_watch_notice()
+
+    def check_now():
+        recheck_due(force=True)
+        fill()
+
+    def open_in_main(_=None):
+        i = selected()
+        if not i:
+            return
+        ph_in(None)
+        entry.delete(0, "end")
+        entry.insert(0, i["domain"])
+        win.destroy()
+        start()
+
+    for text, cmd, primary in (("İndi hamısını yoxla", check_now, True), ("Dəyişiklikləri gördüm", ack, False),
+                               ("Siyahıdan çıxar", remove_sel, False)):
+        tk.Button(btns, text=text, font=(F, 9, "bold"), bg=ABB if primary else CARD, fg="white" if primary else ABB,
+                  relief="flat", bd=0, highlightthickness=0 if primary else 1, highlightbackground=ABB,
+                  padx=12, pady=5, cursor="hand2", command=cmd).pack(side="left", padx=(0, 8))
+    tk.Label(btns, text="İki dəfə klikləyin: əsas pəncərədə yoxla", bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
+    tree.bind("<<TreeviewSelect>>", on_select)
+    tree.bind("<Double-1>", open_in_main)
+    watch_win["refresh"] = lambda: win.winfo_exists() and fill()
+    win.bind("<Destroy>", lambda e: e.widget is win and watch_win.update(refresh=None))
+    fill()
+
+
 def select_tab(name):
     for key, (btn, frame) in tabs.items():
         on = key == name
@@ -317,7 +588,7 @@ def done(path, err):
 root = tk.Tk()
 root.title("Merchant Check — ABB Anti-Fraud")
 root.configure(bg=BG)
-root.geometry("680x820")
+root.geometry("720x890")
 root.minsize(640, 640)
 
 # header
@@ -326,7 +597,20 @@ head.pack(fill="x")
 head.pack_propagate(False)
 tk.Label(head, text="Merchant Check", bg=ABB, fg="white", font=(F, 16, "bold")).pack(side="left", padx=(24, 0))
 tk.Label(head, text="ABB  ·  Anti-Fraud", bg=ABB, fg="#CFE3FA", font=(F, 10)).pack(side="right", padx=24)
-tk.Frame(root, bg=ABB_LIGHT, height=3).pack(fill="x")
+accent = tk.Frame(root, bg=ABB_LIGHT, height=3)
+accent.pack(fill="x")
+update_bar = tk.Frame(root, bg="#E7F6EC")
+update_lbl = tk.Label(update_bar, text="", bg="#E7F6EC", fg=INK, font=(F, 9, "bold"), anchor="w")
+update_lbl.pack(side="left", padx=(24, 8), pady=6)
+update_bar_btn = tk.Button(update_bar, text="Yenilə", font=(F, 9, "bold"), bg=GREEN, fg="white", relief="flat",
+                           bd=0, padx=12, pady=3, cursor="hand2")
+update_bar_btn.pack(side="right", padx=24)
+watch_bar = tk.Frame(root, bg="#FEF4E2")
+watch_lbl = tk.Label(watch_bar, text="", bg="#FEF4E2", fg=INK, font=(F, 9, "bold"), anchor="w")
+watch_lbl.pack(side="left", padx=(24, 8), pady=6)
+watch_bar_btn = tk.Button(watch_bar, text="Bax", font=(F, 9, "bold"), bg=AMBER, fg="white", relief="flat",
+                          bd=0, padx=12, pady=3, cursor="hand2")
+watch_bar_btn.pack(side="right", padx=24)
 
 # input
 card = tk.Frame(root, bg=CARD, highlightthickness=1, highlightbackground=LINE)
@@ -344,6 +628,11 @@ check_btn = tk.Button(row, text="Yoxla", font=(F, 11, "bold"), bg=ABB, fg="white
                       cursor="hand2", padx=24, pady=6, command=start)
 check_btn.pack(side="left", padx=(10, 0))
 hover(check_btn, ABB, ABB_DARK)
+clear_btn = tk.Button(row, text="✕", font=(F, 11, "bold"), bg=CARD, fg=TEXT2, relief="flat", bd=0,
+                      highlightthickness=1, highlightbackground=LINE, activebackground=ABB_TINT,
+                      cursor="hand2", padx=12, pady=6, command=new_search)
+clear_btn.pack(side="left", padx=(6, 0))
+hover(clear_btn, CARD, ABB_TINT)
 
 PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak"
 ph = {"on": True}
@@ -368,6 +657,7 @@ def ph_out(_):
 entry.bind("<FocusIn>", ph_in)
 entry.bind("<FocusOut>", ph_out)
 entry.bind("<Return>", start)
+root.bind("<Escape>", new_search)
 
 # progress
 style = ttk.Style()
@@ -390,6 +680,8 @@ sub_lbl = tk.Label(res_body, text="Saytı və ya adı yazıb Enter basın", font
 sub_lbl.pack(anchor="w", padx=16, pady=(2, 14))
 prev_lbl = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=620)
 prev_lbl.pack(fill="x", padx=26, pady=(4, 0))
+apps_lbl = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
+apps_lbl.pack(fill="x", padx=26, pady=(2, 0))
 
 # fact tiles
 grid = tk.Frame(root, bg=BG)
@@ -452,17 +744,29 @@ hist_btn = tk.Button(bottom, text="⟲  Tarixçə", font=(F, 10, "bold"), bg=CAR
                      command=open_history)
 hist_btn.pack(side="left", padx=(8, 0))
 hover(hist_btn, CARD, ABB_TINT)
-for color, tint, label, _ in THEME.values():
-    tk.Label(bottom, text=f" {label} ", bg=tint, fg=color, font=(F, 8, "bold"),
-             padx=6, pady=2).pack(side="right", padx=(6, 0))
+watch_btn = tk.Button(bottom, text="👁  Nəzarətə al", font=(F, 10, "bold"), bg=CARD, fg=ABB,
+                      relief="flat", bd=0, highlightthickness=1, highlightbackground=ABB,
+                      activebackground=ABB_TINT, activeforeground=ABB, disabledforeground=MUTED,
+                      cursor="hand2", padx=14, pady=7, state="disabled", command=toggle_watch)
+watch_btn.pack(side="left", padx=(8, 0))
+hover(watch_btn, CARD, ABB_TINT)
+list_btn = tk.Button(bottom, text="Nəzarət siyahısı (0)", font=(F, 9, "underline"), bg=BG, fg=ABB,
+                     relief="flat", bd=0, activebackground=BG, activeforeground=ABB_DARK, cursor="hand2",
+                     command=open_watchlist)
+list_btn.pack(side="right")
 status = tk.Label(root, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
 foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
+timer_lbl = tk.Label(root, text="", bg=BG, fg=ABB, font=(F, 10, "bold"), anchor="w")
+timer_lbl.pack(side="bottom", fill="x", padx=24, pady=(0, 4))
 tk.Frame(foot, bg=LINE, height=1).pack(fill="x")
 tk.Label(foot, text="Daxili istifadə üçün · yalnız domen və ya ad yazın · PAN, MID, müştəri məlumatı yazmayın",
          bg=BG, fg=MUTED, font=(F, 8)).pack(pady=8)
 
 entry.focus_set()
+update_watch_count()
+refresh_watch_notice()
+root.after(2000, periodic)              # updates + due watchlist checks, then every hour
 root.mainloop()
