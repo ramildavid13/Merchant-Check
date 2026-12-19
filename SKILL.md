@@ -5,15 +5,15 @@ description: Anti-fraud merchant / website investigation. Use when the user give
 
 # Merchant / Website Check (Anti-Fraud)
 
-The user is a Digital Fraud Analyst in a bank's 24/7 anti-fraud monitoring team.
-Card schemes (Mastercard, Visa) send merchants; the team must decide: **real merchant or phishing / fraud site**.
+The user is a Digital Fraud Analyst on a bank's 24/7 anti-fraud monitoring team.
+Mastercard and Visa send them merchants, and the team decides whether each one is a real merchant or a phishing or fraud site.
 Input: `$ARGUMENTS` = a URL, domain, or merchant name. If empty, ask for it.
 
-Answer in **Azerbaijani**, simple language, technical terms in English.
+Answer in **Azerbaijani**, in simple language. Keep technical terms in English.
 
 ## Safety rules (always)
 
-- Work only with the domain / URL / merchant name. If the input contains a PAN, MID, customer name, account number or transaction details, do NOT send them anywhere: tell the user and continue with the domain or merchant name only.
+- Work only with the domain, URL or merchant name. If the input contains a PAN, MID, customer name, account number or transaction details, do NOT send them anywhere: tell the user and continue with the domain or merchant name only.
 - Only the domain or merchant name may go to outside services (rdap.org, crt.sh, urlscan.io, web search).
 - Never open the site in the user's own Chrome. Use the built-in browser pane (`mcp__Claude_Browser__*`) only.
 - On the suspicious site: never type into fields, never submit forms, never click "pay / verify / login", never download files. Read only.
@@ -36,7 +36,7 @@ $r.status
 ```
 
 Record: creation date → **age in days**, expiry date (1-year registration = more suspicious), registrar, status, privacy/redacted contacts.
-Some ccTLDs (for example `.az`) have no RDAP: then use web search / `whois` sites and note "WHOIS məlumatı əlçatan deyil".
+Some ccTLDs (for example `.az`) have no RDAP: use web search or `whois` sites instead and note "WHOIS məlumatı əlçatan deyil".
 
 ## Step 3. DNS
 
@@ -46,7 +46,7 @@ Resolve-DnsName $d -Type NS -ErrorAction SilentlyContinue | Select-Object NameHo
 Resolve-DnsName $d -Type MX -ErrorAction SilentlyContinue | Select-Object NameExchange
 ```
 
-Note: does it resolve, hosting / CDN (Cloudflare hides real host), no MX for a "shop" (weak signal).
+Note whether it resolves and which hosting or CDN it uses (Cloudflare hides the real host). A "shop" with no MX record is a weak signal.
 
 ## Step 4. SSL certificate history (crt.sh)
 
@@ -79,7 +79,7 @@ Cheap / abused TLDs: `.xyz .top .shop .online .click .site .icu .buzz .live .vip
    - No company name, address, registration number, phone; copied Terms / Privacy; fake reviews; prices far too low.
    - Redirects to another domain, APK download, Telegram / WhatsApp-only contact.
    - Does the content match what a real business of this kind would show?
-4. If the page does not open: record the error (DNS, timeout, blocked). A phishing site that is already down is common.
+4. If the page does not open: record the error (DNS, timeout, blocked). Phishing sites are often already down by the time we check.
 
 ## Step 7. Reputation and merchant identity
 
@@ -87,12 +87,12 @@ Cheap / abused TLDs: `.xyz .top .shop .online .click .site .icu .buzz .live .vip
   `Invoke-RestMethod "https://urlscan.io/api/v1/search/?q=domain:$d"` → past scans, verdicts, first seen.
   Never submit a new public scan.
 - Web search: `"<domain>"`, `"<domain>" scam OR phishing OR fraud`, `"<merchant name>" fırıldaq OR şikayət`, Trustpilot / ScamAdviser pages.
-- Merchant name: is it a real registered company? Official website? Does the domain belong to it? Country match with the claimed merchant?
-- Mention for the analyst to check manually in internal tools (not done by Claude): VirusTotal, Safer Payments / Way4 history for this merchant (MCC vs content, test transactions, decline / 3DS-fail rate, fraud reports / chargebacks).
+- Merchant name: is it a real registered company? Official website? Does the domain belong to it? Does its country match the claimed merchant?
+- List what the analyst should check by hand in internal tools (Claude doesn't do this): VirusTotal, Safer Payments / Way4 history for this merchant (MCC vs content, test transactions, decline / 3DS-fail rate, fraud reports / chargebacks).
 
 ## DEEP MODE (only when the input starts with `deep`, e.g. `/merchant-check deep site.com`)
 
-Run Steps 1–7 first, then D1–D4. Same safety rules: read only, never type card data, email or anything else, never pay.
+Run Steps 1–7 first, then D1–D4. The same safety rules apply: read only, never type card data, an email or anything else, and never pay.
 
 ### D1. Payment flow (PSP / acquirer)
 1. In the built-in browser, follow the site's own buttons toward pricing / checkout ("Try now", "Get started", "Pricing", "Buy"). Clicking plain navigation and quiz answer buttons is allowed; **stop** at any page that needs typed input (email, name, card) and analyse that page as it is.
@@ -153,7 +153,7 @@ Dispute riski: Aşağı / Orta / Yüksək — səbəb
 
 ## Step 8. Risk score
 
-Add points for each finding (evidence only, no guessing):
+Add points only for findings you have evidence for:
 
 | Finding | Points |
 |---|---|

@@ -25,6 +25,50 @@ def reports_dir():
     return d
 
 
+def _font_css():
+    """Embeds the app font (Plus Jakarta Sans, OFL) so the PDF looks the same on every computer."""
+    import base64
+    css = ""
+    for weight, name in ((400, "PlusJakartaSans-Regular.ttf"), (700, "PlusJakartaSans-Bold.ttf")):
+        f = Path(__file__).resolve().parent / name
+        if f.exists():
+            b64 = base64.b64encode(f.read_bytes()).decode()
+            css += (f"@font-face {{ font-family: 'MCJakarta'; font-weight: {weight}; "
+                    f"src: url(data:font/ttf;base64,{b64}) format('truetype'); }}\n")
+    return css
+
+
+LOGO = ('<svg width="38" height="38" viewBox="0 0 64 64"><rect x="1.5" y="1.5" width="61" height="61" rx="15" '
+        'fill="#141A22" stroke="#3A4656" stroke-width="2"/><text x="32" y="36" text-anchor="middle" '
+        'font-family="MCJakarta, Verdana" font-weight="700" font-size="22" fill="#E8EDF3">MC</text>'
+        '<rect x="13" y="45" width="10" height="4" fill="#3FB97A"/><rect x="27" y="45" width="10" height="4" '
+        'fill="#E3A93A"/><rect x="41" y="45" width="10" height="4" fill="#F0605A"/></svg>')
+
+
+def _gauge(score, color):
+    """Half-circle risk gauge (0–100; negative scores sit at 0), like the one in the app."""
+    import math
+    cx, cy, r = 70, 66, 54
+
+    def pt(v):
+        a = math.pi * max(0, min(100, v)) / 100
+        return f"{cx - r * math.cos(a):.1f} {cy - r * math.sin(a):.1f}"
+
+    def arc(a, b, col, op, w=11):
+        return (f'<path d="M {pt(a)} A {r} {r} 0 0 1 {pt(b)}" stroke="{col}" stroke-opacity="{op}" '
+                f'stroke-width="{w}" fill="none"/>')
+    try:
+        v = float(score)
+    except Exception:
+        v = 0
+    segs = arc(0, 29.5, "#16a34a", .22) + arc(30.5, 59.5, "#d97706", .22) + arc(60.5, 100, "#dc2626", .22)
+    live = arc(0, max(v, 1.5), color, 1) if v > 0 else ""
+    return (f'<svg width="140" height="84" viewBox="0 0 140 84">{segs}{live}'
+            f'<text x="{cx}" y="{cy - 6}" text-anchor="middle" font-family="MCJakarta, Verdana" font-weight="700" '
+            f'font-size="24" fill="{color}">{score}</text><text x="{cx}" y="{cy + 12}" text-anchor="middle" '
+            f'font-family="MCJakarta, Verdana" font-size="8" fill="#64748b" letter-spacing=".6">RISK SCORE</text></svg>')
+
+
 def build_html(s):
     e = html.escape
     key = s["verdict"].split()[0]
@@ -36,7 +80,7 @@ def build_html(s):
     found = (f'<div class="found">Sayt ada görə tapıldı: «{e(s["input"])}» → <b>{e(s["domain"])}</b>'
              f' — düzgün sayt olduğunu yoxlayın</div>') if s.get("found_by_name") else ""
     reasons = "".join(f"<li>{e(r)}</li>" for r in s["reasons"])
-    facts = "".join(f"<tr><td>{e(k)}</td><td>{e(str(v))}</td></tr>" for k, v in s["facts"])
+    facts = "".join(f"<div class='fact'><span>{e(k)}</span><b>{e(str(v))}</b></div>" for k, v in s["facts"])
     dispute_cls = {"Aşağı": "low", "Orta": "mid", "Yüksək": "high"}[s["dispute"]]
     failed = (f'<div class="muted">Qeyd: {s["failed"]} yoxlama alınmadı (şəbəkə və ya servis cavab vermədi).</div>'
               if s.get("failed") else "")
@@ -49,7 +93,8 @@ def build_html(s):
             ptable = f"<table class='subt'><tr><th>PSP</th><th>Növ</th><th>Necə işləyir</th></tr>{trs}</table>"
         else:
             ptable = "<div class='muted'>Saytda tanınmış PSP tapılmadı.</div>"
-        steps = "".join(f"<li>{e(x)}</li>" for x in pm["steps"])
+        steps = "".join((f"<li><b class='k'>{e(x.split(': ', 1)[0])}:</b> {e(x.split(': ', 1)[1])}</li>"
+                         if 0 < x.find(": ") < 60 else f"<li>{e(x)}</li>") for x in pm["steps"])
         weak = (f"<div class='muted'>Kodda adı keçir (zəif əlamət): {e(', '.join(pm['weak']))}</div>"
                 if pm.get("weak") else "")
         pay = (f"<h2>Ödəniş sistemi və əməliyyat axını</h2>{ptable}{weak}"
@@ -107,70 +152,81 @@ def build_html(s):
                 f'<div class="muted">Screenshot avtomatik, izolə olunmuş brauzerdə çəkilib · {now}</div></div>')
     return f"""<!DOCTYPE html><html lang="az"><head><meta charset="utf-8">
 <style>
-@page {{ size: A4; margin: 16mm 16mm 14mm; }}
-* {{ box-sizing: border-box; }}
-body {{ font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 10pt; margin: 0; }}
-.head {{ display: flex; justify-content: space-between; align-items: flex-end;
-        border-bottom: 3px solid #0056C1; padding-bottom: 8px; }}
-.brand {{ font-size: 17pt; font-weight: 700; letter-spacing: -.3px; }}
-.brand span {{ color: #0056C1; }}
-.sub {{ color: #64748b; font-size: 9pt; }}
-.meta {{ text-align: right; color: #475569; font-size: 9pt; line-height: 1.5; }}
-.target {{ margin: 16px 0 4px; font-size: 9pt; color: #64748b; text-transform: uppercase; letter-spacing: .6px; }}
-.domain {{ font-size: 19pt; font-weight: 700; }}
-.input {{ color: #64748b; font-size: 9.5pt; }}
+{_font_css()}
+@page {{ size: A4; margin: 0 0 12mm; }}
+* {{ box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+body {{ font-family: MCJakarta, "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 9.6pt; margin: 0; line-height: 1.45; }}
+.band {{ background: #0F141B; color: #E8EDF3; padding: 14mm 16mm 9mm; display: flex; align-items: center; gap: 12px; }}
+.band .t {{ font-size: 16pt; font-weight: 700; letter-spacing: -.2px; }}
+.band .s {{ color: #9BA7B6; font-size: 8.5pt; }}
+.band .meta {{ margin-left: auto; text-align: right; color: #9BA7B6; font-size: 8.5pt; line-height: 1.6; }}
+.band .meta b {{ color: #E8EDF3; }}
+.risk {{ height: 4px; display: flex; }} .risk i {{ flex: 1; }}
+.wrap {{ padding: 7mm 16mm 0; }}
+.target {{ font-size: 8pt; color: #64748b; text-transform: uppercase; letter-spacing: .8px; font-weight: 700; }}
+.domain {{ font-size: 20pt; font-weight: 700; letter-spacing: -.3px; line-height: 1.2; }}
+.input {{ color: #64748b; font-size: 9pt; }}
 .found {{ margin-top: 6px; font-size: 9pt; color: #92400e; background: #fffbeb; border: 1px solid #fde68a;
-          border-radius: 6px; padding: 5px 8px; }}
-.verdict {{ margin: 14px 0; display: flex; align-items: center; gap: 16px; background: {tint};
-            border: 1.5px solid {color}; border-radius: 12px; padding: 14px 18px; }}
-.badge {{ width: 46px; height: 46px; border-radius: 50%; background: {color}; color: #fff;
-          font-size: 24pt; font-weight: 700; display: flex; align-items: center; justify-content: center; }}
-.vt {{ font-size: 20pt; font-weight: 800; color: {color}; line-height: 1.1; }}
-.vs {{ color: #475569; font-size: 9.5pt; }}
-.score {{ margin-left: auto; text-align: center; }}
-.score b {{ display: block; font-size: 22pt; color: {color}; line-height: 1; }}
-.score span {{ font-size: 8pt; color: #64748b; text-transform: uppercase; letter-spacing: .5px; }}
-h2 {{ font-size: 10pt; text-transform: uppercase; letter-spacing: .7px; color: #334155;
-      margin: 16px 0 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }}
-ul {{ margin: 0; padding-left: 18px; }} li {{ margin: 3px 0; }}
-table {{ width: 100%; border-collapse: collapse; }}
-td {{ padding: 3px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }}
+          border-radius: 8px; padding: 6px 10px; }}
+.verdict {{ margin: 12px 0 4px; display: flex; align-items: center; gap: 16px; background: {tint};
+            border: 1px solid {color}55; border-left: 6px solid {color}; border-radius: 12px; padding: 12px 16px; }}
+.badge {{ width: 40px; height: 40px; border-radius: 12px; background: {color}; color: #fff;
+          font-size: 20pt; font-weight: 700; display: flex; align-items: center; justify-content: center; }}
+.vt {{ font-size: 19pt; font-weight: 700; color: {color}; line-height: 1.1; }}
+.vs {{ color: #475569; font-size: 9.5pt; margin-top: 2px; }}
+.gauge {{ margin-left: auto; }}
+h2 {{ font-size: 8.5pt; text-transform: uppercase; letter-spacing: .9px; color: #1E4F94; font-weight: 700;
+      margin: 16px 0 7px; display: flex; align-items: center; gap: 8px; }}
+h2:after {{ content: ""; flex: 1; height: 1px; background: #e2e8f0; }}
+ul {{ margin: 0; padding-left: 0; list-style: none; }}
+ul li {{ margin: 0 0 5px; padding: 6px 10px 6px 26px; background: #f8fafc; border-radius: 8px; position: relative; }}
+ul li:before {{ content: ""; position: absolute; left: 11px; top: 11px; width: 7px; height: 7px; border-radius: 50%; background: {color}; }}
+.facts {{ display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }}
+.fact {{ border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 11px; }}
+.fact span {{ display: block; font-size: 7.6pt; color: #64748b; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }}
+.fact b {{ font-size: 9.6pt; }}
+table {{ width: 100%; border-collapse: separate; border-spacing: 0; }}
+td {{ padding: 5px 9px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }}
 td:first-child {{ width: 34%; color: #64748b; }}
-tr:nth-child(even) td {{ background: #f8fafc; }}
-.pill {{ display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 9pt; }}
+.pill {{ display: inline-block; padding: 2px 11px; border-radius: 999px; font-weight: 700; font-size: 8.5pt; }}
 .low {{ background: #dcfce7; color: #166534; }} .mid {{ background: #fef3c7; color: #92400e; }}
 .high {{ background: #fee2e2; color: #991b1b; }}
-.rec {{ background: #E8F1FC; border-left: 4px solid #0056C1; padding: 8px 12px; border-radius: 4px; }}
-.sign {{ margin-top: 22px; display: flex; gap: 40px; font-size: 9pt; color: #475569; }}
+.rec {{ background: #EEF4FD; border-left: 4px solid #2F80ED; padding: 9px 13px; border-radius: 8px; }}
+.sign {{ margin-top: 22px; display: flex; gap: 40px; font-size: 8.5pt; color: #475569; }}
 .sign div {{ flex: 1; border-top: 1px solid #94a3b8; padding-top: 4px; }}
 .muted {{ color: #94a3b8; font-size: 8.5pt; margin-top: 6px; }}
-.analyst {{ margin-top: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 10px; }}
-.subt th {{ text-align: left; font-weight: 600; font-size: 9pt; color: #fff; background: #0056C1; padding: 5px 8px; }}
+.analyst {{ margin-top: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 10px; }}
+.subt {{ border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }}
+.subt th {{ text-align: left; font-weight: 700; font-size: 8pt; color: #fff; background: #1E4F94; padding: 6px 9px;
+            text-transform: uppercase; letter-spacing: .4px; }}
 .subt td:first-child {{ width: auto; color: #0f172a; }}
+.subt tr:last-child td {{ border-bottom: 0; }}
 .subt .src {{ color: #64748b; font-size: 9pt; }}
-.kv {{ margin-top: 6px; }} .kv ul {{ margin: 2px 0 0; }}
-.flow {{ margin: 6px 0 0; padding-left: 20px; }} .flow li {{ margin: 2px 0; }}
-.hint {{ margin-top: 4px; font-size: 9pt; color: #0056C1; }}
-.page2 {{ page-break-before: always; }}
-.page2 img {{ width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 6px; }}
-.foot {{ margin-top: 14px; color: #94a3b8; font-size: 8pt; border-top: 1px solid #e2e8f0; padding-top: 6px; }}
+.kv {{ margin-top: 6px; }} .kv ul li {{ background: none; padding: 1px 0 1px 16px; }} .kv ul li:before {{ left: 3px; top: 7px; width: 5px; height: 5px; }}
+.flow {{ margin: 8px 0 0; padding-left: 20px; }} .flow li {{ margin: 3px 0; }}
+.flow .k {{ color: #1E4F94; }}
+.hint {{ margin-top: 6px; font-size: 9pt; color: #1E4F94; font-weight: 700; }}
+.page2 {{ page-break-before: always; padding: 12mm 16mm 0; }}
+.page2 img {{ width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; margin-top: 6px; }}
+.foot {{ margin-top: 14px; color: #94a3b8; font-size: 7.8pt; border-top: 1px solid #e2e8f0; padding-top: 6px; }}
 </style></head><body>
-<div class="head">
-  <div><div class="brand">Merchant <span>Check</span></div><div class="sub">ABB Anti-Fraud · Sayt / merchant yoxlama reportu</div></div>
-  <div class="meta">Tarix: {now}<br>Report №: MC-{dt.datetime.now():%Y%m%d-%H%M%S}</div>
+<div class="band">{LOGO}
+  <div><div class="t">Merchant Check</div><div class="s">ABB Anti-Fraud · sayt / merchant yoxlama reportu</div></div>
+  <div class="meta">Tarix: <b>{now}</b><br>Report №: <b>MC-{dt.datetime.now():%Y%m%d-%H%M%S}</b></div>
 </div>
+<div class="risk"><i style="background:#3FB97A"></i><i style="background:#E3A93A"></i><i style="background:#F0605A"></i></div>
+<div class="wrap">
 <div class="target">Yoxlanan merchant</div>
 <div class="domain">{e(s["domain"])}</div>
 <div class="input">Daxil edilən: {e(s["input"])}</div>
 {found}
 <div class="verdict">
   <div class="badge">{icon}</div>
-  <div><div class="vt">{label}</div><div class="vs">{e(risk_word)}</div></div>
-  <div class="score"><b>{s["score"]}</b><span>risk score</span></div>
+  <div><div class="vt">{label}</div><div class="vs">{e(risk_word)} · dispute riski: <span class="pill {dispute_cls}">{e(s["dispute"])}</span></div></div>
+  <div class="gauge">{_gauge(s["score"], color)}</div>
 </div>
-<div>Dispute riski: <span class="pill {dispute_cls}">{e(s["dispute"])}</span></div>
 <h2>Əsas səbəblər</h2><ul>{reasons}</ul>
-<h2>Əsas faktlar</h2><table>{facts}</table>
+<h2>Əsas faktlar</h2><div class="facts">{facts}</div>
 {pay}
 {sub}
 {net}
@@ -180,6 +236,7 @@ tr:nth-child(even) td {{ background: #f8fafc; }}
 <div class="sign"><div>Yoxlayan analitik</div><div>Tarix / imza</div></div>
 <div class="foot">Avtomatik analiz (Merchant Check). Son qərarı analitik verir. Daxili sistemlər (Safer Payments, Way4) ayrıca yoxlanmalıdır.
 Score: 0–29 REAL · 30–59 ŞÜBHƏLİ · 60+ PHISHING.</div>
+</div>
 {shot}
 </body></html>"""
 

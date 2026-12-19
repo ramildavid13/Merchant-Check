@@ -17,7 +17,7 @@ if (-not $pyw) {
 
 # 2. Faylları köçür
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-foreach ($f in "merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw", "README.md", "config.json") {
+foreach ($f in "merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw", "README.md", "config.json", "merchant_check.ico", "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Bold.ttf", "PlusJakartaSans-OFL.txt") {
     Copy-Item -LiteralPath (Join-Path $src $f) -Destination $dst -Force
 }
 # köhnə versiyadan qalan fayllar
@@ -36,7 +36,7 @@ foreach ($p in $places) {
     $lnk.TargetPath = $pyw
     $lnk.Arguments = "`"$dst\Merchant Check.pyw`""
     $lnk.WorkingDirectory = $dst
-    $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,22"
+    $lnk.IconLocation = "$dst\merchant_check.ico,0"
     $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
     $lnk.Save()
 }

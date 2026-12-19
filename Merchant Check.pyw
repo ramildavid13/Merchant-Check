@@ -36,6 +36,15 @@ try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
+for _ttf in ("PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Bold.ttf"):
+    try:                                # private to this process (FR_PRIVATE): no install, no admin rights
+        ctypes.windll.gdi32.AddFontResourceExW(str(Path(__file__).resolve().parent / _ttf), 0x10, 0)
+    except Exception:
+        pass
+try:                                    # own taskbar button and icon (not the Python one)
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ABB.AntiFraud.MerchantCheck")
+except Exception:
+    pass
 
 # Modern dark palette (neutral surfaces, ABB blue as the only accent) — easy on the eyes for 24/7 monitoring
 ABB = "#2F80ED"          # accent (ABB blue)
@@ -57,7 +66,7 @@ TINT_G, TINT_A, TINT_R = "#0F2219", "#261F10", "#2A1416"
 
 # user interface preferences (theme, notifications, animations): ui.json next to the app
 UI_FILE = Path(__file__).resolve().parent / "ui.json"
-UI = {"theme": "dark", "notify": True, "anim": True}
+UI = {"theme": "dark", "notify": True, "anim": True, "compact": False}
 try:
     UI.update(json.loads(UI_FILE.read_text(encoding="utf-8")))
 except Exception:
@@ -317,7 +326,7 @@ class PopupMenu:
         card_.pack()
         box = tk.Frame(card_.body, bg=CARD2)
         box.pack(padx=4, pady=4)
-        fnt = (F, 9)
+        fnt = (F, 10)
         for it in self.items:
             if it is None:
                 tk.Frame(box, bg=LINE2, height=1).pack(fill="x", padx=8, pady=4)
@@ -458,7 +467,7 @@ class Tooltip:
             pass
         fr = tk.Frame(tw, bg=LINE2)
         fr.pack()
-        tk.Label(fr, text=self.text, bg=CARD2, fg=INK, font=(F, 8), padx=9, pady=4).pack(padx=1, pady=1)
+        tk.Label(fr, text=self.text, bg=CARD2, fg=INK, font=(F, 9), padx=9, pady=4).pack(padx=1, pady=1)
         tw.update_idletasks()
         x = self.w.winfo_rootx() + self.w.winfo_width() // 2 - tw.winfo_reqwidth() // 2
         y = self.w.winfo_rooty() + self.w.winfo_height() + 6
@@ -489,14 +498,30 @@ class ScrollFrame(tk.Frame):
         self.canvas.configure(yscrollcommand=self.sb.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.sb.pack(side="right", fill="y")
+        self.canvas.configure(yscrollincrement=20)
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
-        self.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._wheel))
-        self.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"))
+        ScrollFrame.ensure_wheel(self)
 
-    def _wheel(self, e):
-        if self.canvas.winfo_exists() and self.inner.winfo_reqheight() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(int(-e.delta / 120) * 3, "units")
+    @staticmethod
+    def ensure_wheel(w):
+        if not getattr(ScrollFrame, "_wheel_on", False):
+            w.bind_all("<MouseWheel>", ScrollFrame._global_wheel, add="+")
+            ScrollFrame._wheel_on = True
+
+    @staticmethod
+    def _global_wheel(e):
+        try:
+            w = e.widget.winfo_containing(e.x_root, e.y_root)
+        except (tk.TclError, AttributeError, KeyError):
+            return
+        while w is not None and not isinstance(w, ScrollFrame):
+            w = w.master
+        if w is not None and w.winfo_exists() and w.inner.winfo_reqheight() > w.canvas.winfo_height():
+            w.canvas.yview_scroll(int(-e.delta / 120) * 3, "units")
+
+    def to_top(self):
+        self.canvas.yview_moveto(0)
 
 
 class Switch(tk.Canvas):
@@ -557,9 +582,9 @@ class Gauge(tk.Canvas):
                              fill=self.color)
         else:
             self.create_text(cx, cy - 20, text="—", font=(FD, 20, "bold"), fill=MUTED)
-        self.create_text(cx, cy + 5, text="risk score", font=(F, 7), fill=MUTED)
-        self.create_text(cx - r, cy + 12, text="0", font=(F, 7), fill=MUTED)
-        self.create_text(cx + r, cy + 12, text="100+", font=(F, 7), fill=MUTED)
+        self.create_text(cx, cy + 5, text="risk score", font=(F, 8), fill=MUTED)
+        self.create_text(cx - r, cy + 12, text="0", font=(F, 8), fill=MUTED)
+        self.create_text(cx + r, cy + 12, text="100+", font=(F, 8), fill=MUTED)
 
     def show(self, score, color):
         self.stop_spin()
@@ -600,7 +625,7 @@ class NavItem(tk.Canvas):
         self.shape = self.create_polygon(round_pts(3, 2, 59, 56, 12), smooth=True, splinesteps=24, fill=HEAD,
                                          outline=HEAD)
         self.ic = self.create_text(31, 22, text=ICONS.get(icon, ""), font=(ICON_FONT, 15), fill=TEXT2)
-        self.lb = self.create_text(31, 44, text=label, font=(F, 7), fill=TEXT2)
+        self.lb = self.create_text(31, 44, text=label, font=(F, 8), fill=TEXT2)
         self.bind("<Enter>", lambda e: self._set(hover=True))
         self.bind("<Leave>", lambda e: self._set(hover=False))
         self.bind("<ButtonRelease-1>", lambda e: self.command())
@@ -627,7 +652,7 @@ class NavItem(tk.Canvas):
             w = 8 + 6 * len(s)
             self.create_polygon(round_pts(58 - w, 3, 58, 17, 7), smooth=True, splinesteps=16, fill=ABB, outline=ABB,
                                 tags="badge")
-            self.create_text(58 - w / 2, 10, text=s, font=(F, 7, "bold"), fill="white", tags="badge")
+            self.create_text(58 - w / 2, 10, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
 
 
 def paint_bg(w, bg):
@@ -649,7 +674,7 @@ def section_title(parent, text, bg=BG, icon=None):
     row_ = tk.Frame(parent, bg=bg)
     if icon:
         tk.Label(row_, text=ICONS[icon], font=(ICON_FONT, 9), bg=bg, fg=MUTED).pack(side="left", padx=(0, 6))
-    tk.Label(row_, text=text, bg=bg, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(side="left")
+    tk.Label(row_, text=text, bg=bg, fg=MUTED, font=(F, 9, "bold"), anchor="w").pack(side="left")
     return row_
 
 
@@ -679,7 +704,7 @@ class SelLabel(tk.Text):
     instances = []
 
     def __init__(self, master, text="", wraplength=0, anchor=None, justify="left", font=None, width=None, **kw):
-        self._font = tkfont.Font(root=master, font=font or (F, 9))
+        self._font = tkfont.Font(root=master, font=font or (F, 10))
         self._wrap_px, self._text = wraplength, ""
         kw.setdefault("bg", CARD)
         kw.setdefault("fg", INK)
@@ -705,6 +730,13 @@ class SelLabel(tk.Text):
         super().configure(state="normal")
         self.delete("1.0", "end")
         self.insert("1.0", self._text, "j")
+        if getattr(self, "blue_keys", False):              # "1. Müştəri ödəyir: Google Pay" → the part up to ":" in blue
+            self.tag_configure("k", foreground=ABB_LIGHT)
+            self.tag_raise("k")
+            for n, line in enumerate(self._text.split("\n"), 1):
+                pos = line.find(": ")
+                if 0 < pos < 60:
+                    self.tag_add("k", f"{n}.0", f"{n}.{pos + 1}")
         super().configure(state="disabled")
         self._fit()
 
@@ -843,10 +875,25 @@ def set_result(color, tint, title, sub):
     sub_lbl.config(text=sub)
 
 
+def az_cap(s):
+    """First letter capital, Azerbaijani rules (i → İ)."""
+    s = str(s)
+    return (s[0].replace("i", "İ").upper() + s[1:]) if s else s
+
+
 def set_tiles(values):
-    for (lbl_val, lbl_name), (name, val, col) in zip(tiles, values):
-        lbl_name.config(text=name)
-        lbl_val.config(text=val, fg=col)
+    """Fact cards: the whole card takes the colour of its result (green clean, amber, red), a short note below."""
+    for tl, item in zip(tiles, values):
+        name, val, col = item[:3]
+        sub = item[3] if len(item) > 3 else ""
+        on = col not in (MUTED, TEXT2)
+        fill = blend(col, CARD, 0.12) if on else CARD
+        tl["card"].set_colors(fill=fill, border=blend(col, CARD, 0.5) if on else LINE)
+        paint_bg(tl["card"].body, fill)
+        tl["icon"].config(fg=col if on else MUTED)
+        tl["name"].config(text=name, fg=col if on else TEXT2)
+        tl["val"].config(text=az_cap(val), fg=col)
+        tl["sub"].config(text=sub, fg=blend(col, INK, 0.45) if on else MUTED)
 
 
 def tile_values(c):
@@ -854,14 +901,26 @@ def tile_values(c):
     age = d.get("age_days")
     age_txt = (f"{age / 365:.1f} il" if age >= 365 else f"{age} gün") if age is not None else "—"
     age_col = RED if age is not None and age < 30 else AMBER if age is not None and age < 180 else ABB
+    created = d.get("created")
+    try:
+        age_sub = (f"yaradılıb {created:%d.%m.%Y}" if age is not None and age < 365 else f"yaradılıb {created:%Y}")
+    except Exception:
+        age_sub = "WHOIS məlumatı yoxdur"
     hits = d.get("feed_hits")
     feed_txt, feed_col = ("var", RED) if hits else ("təmiz", GREEN) if hits is not None else ("—", MUTED)
+    n_bases = 2 + (1 if "Təhdid bazaları (abuse.ch)" in c.rows else 0)
+    feed_sub = (", ".join(hits)[:26] if hits else f"{n_bases} bazada yoxdur" if hits is not None else "yüklənmədi")
     brand_bad = any(k in t for _, t in c.findings for k in ("Brend təqlidi", "bank / scheme", "favicon", "3-D Secure"))
     brand_txt, brand_col = ("var", RED) if brand_bad else ("yoxdur", GREEN)
-    form_txt, form_col = (("kart + OTP", RED) if "card_otp" in d.get("counted", set())
-                          else ("yoxdur", GREEN) if d.get("dom") or d.get("html") else ("—", MUTED))
-    return [("Domen yaşı", age_txt, age_col), ("Phishing bazaları", feed_txt, feed_col),
-            ("Brend təqlidi", brand_txt, brand_col), ("Kart / OTP forması", form_txt, form_col)]
+    brand_sub = "brend təqlidi əlaməti" if brand_bad else "oxşar brend tapılmadı"
+    if "card_otp" in d.get("counted", set()):
+        form_txt, form_col, form_sub = "kart + OTP", RED, "kart və OTP sahəsi var"
+    elif d.get("dom") or d.get("html"):
+        form_txt, form_col, form_sub = "yoxdur", GREEN, "kart sahəsi tapılmadı"
+    else:
+        form_txt, form_col, form_sub = "—", MUTED, "səhifə oxunmadı"
+    return [("Domen yaşı", age_txt, age_col, age_sub), ("Phishing bazaları", feed_txt, feed_col, feed_sub),
+            ("Brend təqlidi", brand_txt, brand_col, brand_sub), ("Kart/OTP forması", form_txt, form_col, form_sub)]
 
 
 # ---------------------------------------------------------------- actions
@@ -893,6 +952,9 @@ def start(event=None):
     status.config(text="")
     set_result(ABB, ABB_TINT, "Yoxlanır…", "Analiz təxminən 10 saniyə çəkir")
     reasons_box.pack_forget()
+    shot_box.pack_forget()
+    welcome.pack_forget()
+    grid.pack(fill="x", padx=24, pady=(12, 0), after=apps_lbl)
     steps_reset()
     gauge.start_spin()
     set_tiles([(n, "…", MUTED) for n, _, _ in tile_values_empty()])
@@ -911,6 +973,48 @@ def tick(scan):
     root.after(100, tick, scan)
 
 
+def show_shot(c):
+    """Small picture of the page (taken by headless Edge): the analyst never has to open the site."""
+    path = c.data.get("screenshot") if c is not None else None
+    shot_state.update(path=None, img=None)
+    if not path or not Path(path).exists():
+        shot_box.pack_forget()
+        return
+    try:
+        img = tk.PhotoImage(file=str(path))
+        k = max(1, -(-img.width() // 170))
+        small = img.subsample(k, k)
+    except Exception:
+        shot_box.pack_forget()
+        return
+    shot_state.update(path=path, img=small)
+    shot_lbl.config(image=small)
+    shot_box.pack(side="right", anchor="n", padx=(6, 0), pady=(14, 8), before=res_body)
+
+
+def open_shot(e=None):
+    path = shot_state.get("path")
+    if not path:
+        return
+    w = tk.Toplevel(root)
+    w.title("Saytın görünüşü — " + (state["check"].domain if state.get("check") else ""))
+    w.configure(bg=BG)
+    try:
+        img = tk.PhotoImage(file=str(path))
+        k = max(1, -(-img.width() // int(root.winfo_screenwidth() * 0.8)), -(-img.height() // int(root.winfo_screenheight() * 0.8)))
+        img = img.subsample(k, k)
+    except Exception:
+        w.destroy()
+        return
+    lbl = tk.Label(w, image=img, bg=BG, bd=0)
+    lbl.image = img
+    lbl.pack(padx=12, pady=(12, 6))
+    tk.Label(w, text="İzolə olunmuş brauzerdə avtomatik çəkilib  ·  Esc bağlayır", bg=BG, fg=MUTED,
+             font=(F, 9)).pack(pady=(0, 10))
+    w.bind("<Escape>", lambda e: w.destroy())
+    w.focus_set()
+
+
 def new_search(event=None):
     """Clear everything and start fresh (Esc or the ✕ button)."""
     if state["cancel"] is not None:
@@ -927,8 +1031,11 @@ def new_search(event=None):
     reasons_box.pack_forget()
     steps_wrap.pack_forget()
     gauge.reset()
+    shot_box.pack_forget()
     set_tiles(tile_values_empty())
     details.pack_forget()
+    grid.pack_forget()
+    welcome.pack(fill="x", padx=24, pady=(12, 0), before=bottom)
     prev_lbl.config(text="")
     apps_lbl.config(text="")
     pdf_btn.config(state="disabled")
@@ -946,7 +1053,7 @@ def show_reasons(c, tint):
     if not items:
         reasons_box.pack_forget()
         return
-    tk.Label(reasons_box, text="ƏSAS SƏBƏBLƏR", bg=tint, fg=MUTED, font=(F, 7, "bold")).pack(anchor="w", pady=(10, 4))
+    tk.Label(reasons_box, text="ƏSAS SƏBƏBLƏR", bg=tint, fg=MUTED, font=(F, 8, "bold")).pack(anchor="w", pady=(10, 4))
     for pts, txt in items:
         col = RED if pts >= 30 else AMBER if pts >= 10 else GREEN if pts < 0 else TEXT2
         r = tk.Frame(reasons_box, bg=tint)
@@ -955,7 +1062,7 @@ def show_reasons(c, tint):
         b.pack(side="left", anchor="n")
         tk.Label(b.body, text=f"{int(pts):+d}".replace("-", "−"), bg=blend(col, tint, 0.16), fg=col,
                  font=(MONO, 8, "bold"), width=4).pack()
-        SelLabel(r, text=str(txt), bg=tint, fg=INK, font=(F, 9), anchor="w", justify="left",
+        SelLabel(r, text=str(txt), bg=tint, fg=INK, font=(F, 10), anchor="w", justify="left",
                  wraplength=410).pack(side="left", fill="x", padx=(8, 0))
     reasons_box.pack(fill="x")
 
@@ -980,12 +1087,12 @@ def step_event(name):
         rows["find_domain"].config(text="✓  " + rows["find_domain"].cget("text")[3:], fg=GREEN)
     if key not in rows:
         n = len(rows)
-        lb = tk.Label(steps_box, text="", bg=steps_box.cget("bg"), font=(F, 8), anchor="w")
+        lb = tk.Label(steps_box, text="", bg=steps_box.cget("bg"), font=(F, 9), anchor="w")
         lb.grid(row=n // 3, column=n % 3, sticky="w", padx=(0, 10), pady=1)
         rows[key] = lb
     txt = STEP_NAMES.get(key, key)
-    if len(txt) > 30:
-        txt = txt[:29].rstrip() + "…"
+    if len(txt) > 27:
+        txt = txt[:26].rstrip() + "…"
     rows[key].config(text=("✓  " if done else "●  ") + txt, fg=GREEN if done else ABB_LIGHT)
     fin = sum(1 for w in rows.values() if w.cget("text").startswith("✓"))
     steps_title.config(text=f"ADDIMLAR  ·  {fin} / {len(rows)} hazırdır")
@@ -993,7 +1100,7 @@ def step_event(name):
 
 def tile_values_empty():
     return [("Domen yaşı", "—", MUTED), ("Phishing bazaları", "—", MUTED),
-            ("Brend təqlidi", "—", MUTED), ("Kart / OTP forması", "—", MUTED)]
+            ("Brend təqlidi", "—", MUTED), ("Kart/OTP forması", "—", MUTED)]
 
 
 def work(raw, scan, cancel):
@@ -1036,6 +1143,7 @@ def show(c, err, scan=None):
     set_tiles(tile_values(c))
     gauge.show(c.total, color)
     show_reasons(c, tint)
+    show_shot(c)
     show_details(c)
     notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
     prev = state["prev"] or history.find(c.domain)
@@ -1097,14 +1205,14 @@ def open_history():
 def build_history(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
-    tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
+    tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 10)).pack(side="left")
     q_box, q = field(top, icon="search")
     q_box.pack(side="left", fill="x", expand=True, padx=(6, 8))
     foot_bar = tk.Frame(win, bg=BG)
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
-    info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(F, 8), anchor="w")
+    info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(F, 9), anchor="w")
     info.pack(side="left")
-    tk.Label(foot_bar, text="İki dəfə klikləyin: yenidən yoxla", bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
+    tk.Label(foot_bar, text="İki dəfə klikləyin: yenidən yoxla", bg=BG, fg=MUTED, font=(F, 9)).pack(side="right")
     cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
     for col, w in zip(cols, (120, 230, 170, 60, 180, 100)):
@@ -1285,7 +1393,7 @@ def build_watchlist(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
     tk.Label(top, text="Nəzarətdəki merchant-lar hər 24 saatdan bir avtomatik yoxlanır (proqram açıq olanda).",
-             bg=BG, fg=TEXT2, font=(F, 9)).pack(side="left")
+             bg=BG, fg=TEXT2, font=(F, 10)).pack(side="left")
     cols = ("Merchant", "Nəticə", "Score", "Son yoxlama", "Dəyişiklik", "Əlavə edən")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
     for col, w in zip(cols, (180, 170, 55, 115, 300, 90)):
@@ -1295,7 +1403,7 @@ def build_watchlist(win):
     for key, (color, _, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.pack(fill="both", expand=True, padx=12)
-    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=920)
+    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(F, 10), anchor="w", justify="left", wraplength=920)
     detail.pack(fill="x", padx=12, pady=(6, 0))
     btns = tk.Frame(win, bg=BG)
     btns.pack(fill="x", padx=12, pady=8)
@@ -1357,7 +1465,7 @@ def build_watchlist(win):
                                ("Siyahıdan çıxar", remove_sel, False)):
         RoundButton(btns, text=text, icon={"İndi hamısını yoxla": "refresh", "Dəyişiklikləri gördüm": "check"}.get(text, "remove"),
                     kind="primary" if primary else "secondary", size=9, command=cmd).pack(side="left", padx=(0, 8))
-    tk.Label(btns, text="İki dəfə klikləyin: əsas pəncərədə yoxla", bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
+    tk.Label(btns, text="İki dəfə klikləyin: əsas pəncərədə yoxla", bg=BG, fg=MUTED, font=(F, 9)).pack(side="right")
     tree.bind("<<TreeviewSelect>>", on_select)
     tree.bind("<Double-1>", open_in_main)
     watch_win["refresh"] = lambda: win.winfo_exists() and fill()
@@ -1428,7 +1536,7 @@ def build_cf(win):
              "4. Tokeni aşağıya yapışdırın və \"Yoxla və saxla\" basın.\n\n"
              "Token bu kompüterdə Windows-un şifrələməsi (DPAPI) ilə saxlanır: yalnız sizin Windows istifadəçiniz "
              "aça bilir, Setup faylına və GitHub-a düşmür. Cloudflare-ə yalnız domen göndərilir, skanlar \"Unlisted\"-dir.")
-    tk.Label(win, text=steps, bg=BG, fg=TEXT2, font=(F, 9), justify="left", wraplength=560).pack(anchor="w", padx=18)
+    tk.Label(win, text=steps, bg=BG, fg=TEXT2, font=(F, 10), justify="left", wraplength=560).pack(anchor="w", padx=18)
     form_card = Card(win, radius=12)
     form_card.pack(fill="x", padx=18, pady=12)
     form = tk.Frame(form_card.body, bg=CARD)
@@ -1439,12 +1547,12 @@ def build_cf(win):
     if acc:
         acc_var.set(acc)
     for row, (label, var, secret) in enumerate((("Account ID", acc_var, False), ("API token", tok_var, True))):
-        tk.Label(form, text=label, bg=CARD, fg=INK, font=(F, 9, "bold")).grid(row=row, column=0, sticky="w", padx=12, pady=8)
+        tk.Label(form, text=label, bg=CARD, fg=INK, font=(F, 10, "bold")).grid(row=row, column=0, sticky="w", padx=12, pady=8)
         fbox, e = field(form, textvariable=var, show="•" if secret else "")
         fbox.grid(row=row, column=1, sticky="we", padx=(0, 12), pady=6)
     state_lbl = tk.Label(win, text=(f"✓ Qoşulub ({src}). Yeni token yazsanız, köhnəsi əvəzlənəcək." if src
                                     else "Hələ qoşulmayıb."),
-                         bg=BG, fg=GREEN if src else TEXT2, font=(F, 9, "bold"), anchor="w", justify="left", wraplength=560)
+                         bg=BG, fg=GREEN if src else TEXT2, font=(F, 10, "bold"), anchor="w", justify="left", wraplength=560)
     state_lbl.pack(fill="x", padx=18)
     btns = tk.Frame(win, bg=BG)
     btns.pack(fill="x", padx=18, pady=12)
@@ -1501,19 +1609,19 @@ def build_api(win):
     tk.Label(win, text="Hər servisdə pulsuz hesab açın, açarı yaradın və aşağıya yapışdırın. Açarlar bu kompüterdə "
                        "Windows şifrələməsi (DPAPI) ilə saxlanır, Setup faylına və GitHub-a düşmür. Servislərə yalnız "
                        "domen və ya saytın IP-si göndərilir. Shodan InternetDB açarsızdır (bank şəbəkəsində bloklanıb, evdən işləyir).",
-             bg=BG, fg=TEXT2, font=(F, 9), justify="left", wraplength=620).pack(anchor="w", padx=18)
+             bg=BG, fg=TEXT2, font=(F, 10), justify="left", wraplength=620).pack(anchor="w", padx=18)
     for name, info in apikeys.SERVICES.items():
         box_card = Card(win, radius=12)
         box_card.pack(fill="x", padx=18, pady=(10, 0))
         box = box_card.body
         top = tk.Frame(box, bg=CARD)
         top.pack(fill="x", padx=12, pady=(8, 0))
-        tk.Label(top, text=info["title"], bg=CARD, fg=INK, font=(F, 10, "bold")).pack(side="left")
+        tk.Label(top, text=info["title"], bg=CARD, fg=INK, font=(F, 11, "bold")).pack(side="left")
         src = apikeys.source(name)
         st = tk.Label(top, text=f"✓ qoşulub ({src})" if src else "qoşulmayıb", bg=CARD,
-                      fg=GREEN if src else MUTED, font=(F, 9, "bold"))
+                      fg=GREEN if src else MUTED, font=(F, 10, "bold"))
         st.pack(side="right")
-        tk.Label(box, text=f"Verir: {info['gives']}\nAçar: {info['site']}", bg=CARD, fg=TEXT2, font=(F, 8),
+        tk.Label(box, text=f"Verir: {info['gives']}\nAçar: {info['site']}", bg=CARD, fg=TEXT2, font=(F, 9),
                  justify="left", anchor="w").pack(fill="x", padx=12)
         row = tk.Frame(box, bg=CARD)
         row.pack(fill="x", padx=12, pady=8)
@@ -1559,7 +1667,7 @@ def build_api(win):
 def select_tab(name):
     for key, (btn, frame) in tabs.items():
         on = key == name
-        btn.config(fg=INK if on else TEXT2, font=(F, 9, "bold") if on else (F, 9))
+        btn.config(fg=INK if on else TEXT2, font=(F, 10, "bold") if on else (F, 10))
         tab_lines[key].config(bg=ABB if on else CARD)
         frame.pack_forget()
     tabs[name][1].pack(fill="x", padx=16, pady=(10, 12))
@@ -1644,6 +1752,12 @@ if "Segoe UI Variable Text Semibold" in _fams:        # Windows 11
     FD = "Segoe UI Variable Display Semib" if "Segoe UI Variable Display Semib" in _fams else F
 elif "Segoe UI Semibold" in _fams:                    # Windows 10
     F = FD = "Segoe UI Semibold"
+if "Verdana" in _fams:                                # wide, very readable letters (ə, ş, ç, ğ, ı)
+    F = FD = "Verdana"
+if "Plus Jakarta Sans" in _fams:                      # modern app font shipped with the program
+    F = FD = "Plus Jakarta Sans"
+    if not UI.get("compact"):                         # Jakarta looks ~1 pt smaller than Verdana: scale all fonts 10 %
+        root.tk.call("tk", "scaling", float(root.tk.call("tk", "scaling")) * 1.1)
 if "Cascadia Mono" in _fams:
     MONO = "Cascadia Mono"
 if "Segoe Fluent Icons" in _fams:
@@ -1652,11 +1766,16 @@ elif "Segoe MDL2 Assets" not in _fams:                 # very old Windows: plain
     ICON_FONT = F
     ICONS.update({k: "" for k in ICONS})
 for _n in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
-    tkfont.nametofont(_n).configure(family=F, size=9)
+    tkfont.nametofont(_n).configure(family=F, size=10)
 root.title("Merchant Check — ABB Anti-Fraud")
+try:
+    root.iconbitmap(default=str(Path(__file__).resolve().parent / "merchant_check.ico"))   # all windows
+except Exception:
+    pass
 root.configure(bg=BG)
-root.geometry("1180x880")
-root.minsize(1040, 720)
+COMPACT = bool(UI.get("compact"))
+root.geometry("1120x780" if COMPACT else "1260x900")
+root.minsize(*((960, 640) if COMPACT else (1100, 740)))
 
 # header
 root.option_add("*Entry.Background", CARD2)
@@ -1667,29 +1786,31 @@ head = tk.Frame(root, bg=HEAD, height=62)
 head.pack(fill="x")
 head.pack_propagate(False)
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-logo.create_polygon(round_pts(1, 1, 35, 35, 10), smooth=True, splinesteps=24, fill=ABB, outline=ABB)
-logo.create_text(18, 19, text=ICONS["shield"] or "◆", font=(ICON_FONT, 15), fill="white")
+logo.create_polygon(round_pts(1, 1, 35, 35, 9), smooth=True, splinesteps=24, fill="#141A22", outline="#3A4656")
+logo.create_text(18, 15, text="MC", font=("Verdana", 10, "bold"), fill="#E8EDF3")
+for _i, _c in enumerate(("#3FB97A", "#E3A93A", "#F0605A")):       # green / amber / red risk line
+    logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
 logo.pack(side="left", padx=(22, 12))
 brand = tk.Frame(head, bg=HEAD)
 brand.pack(side="left")
 tk.Label(brand, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 13, "bold")).pack(anchor="w")
-tk.Label(brand, text="ABB Anti-Fraud  ·  merchant və sayt yoxlaması", bg=HEAD, fg=MUTED, font=(F, 8)).pack(anchor="w")
+tk.Label(brand, text="ABB Anti-Fraud  ·  merchant və sayt yoxlaması", bg=HEAD, fg=MUTED, font=(F, 9)).pack(anchor="w")
 clock_lbl = tk.Label(head, text="", bg=HEAD, fg=TEXT2, font=(MONO, 10))
 clock_lbl.pack(side="right", padx=(12, 22))
 live_box = Card(head, fill=TINT_G, border=blend(GREEN, TINT_G, 0.35), radius=10, fit_width=True)
 live_box.pack(side="right")
-live = tk.Label(live_box.body, text="●", bg=TINT_G, fg=GREEN, font=(F, 8))
+live = tk.Label(live_box.body, text="●", bg=TINT_G, fg=GREEN, font=(F, 9))
 live.pack(side="left", padx=(8, 4))
-tk.Label(live_box.body, text="Canlı  ·  24/7", bg=TINT_G, fg=GREEN, font=(F, 8, "bold")).pack(side="left", padx=(0, 10), pady=1)
+tk.Label(live_box.body, text="Canlı  ·  24/7", bg=TINT_G, fg=GREEN, font=(F, 9, "bold")).pack(side="left", padx=(0, 10), pady=1)
 accent = tk.Frame(root, bg=LINE, height=1)
 accent.pack(fill="x")
 update_bar = tk.Frame(root, bg=TINT_G)
-update_lbl = tk.Label(update_bar, text="", bg=TINT_G, fg=INK, font=(F, 9, "bold"), anchor="w")
+update_lbl = tk.Label(update_bar, text="", bg=TINT_G, fg=INK, font=(F, 10, "bold"), anchor="w")
 update_lbl.pack(side="left", padx=(24, 8), pady=8)
 update_bar_btn = RoundButton(update_bar, text="Yenilə", icon="refresh", kind="success", size=9, padx=12, pady=4)
 update_bar_btn.pack(side="right", padx=24)
 watch_bar = tk.Frame(root, bg=TINT_A)
-watch_lbl = tk.Label(watch_bar, text="", bg=TINT_A, fg=INK, font=(F, 9, "bold"), anchor="w")
+watch_lbl = tk.Label(watch_bar, text="", bg=TINT_A, fg=INK, font=(F, 10, "bold"), anchor="w")
 watch_lbl.pack(side="left", padx=(24, 8), pady=8)
 watch_bar_btn = RoundButton(watch_bar, text="Bax", icon="eye", kind="warning", size=9, padx=12, pady=4)
 watch_bar_btn.pack(side="right", padx=24)
@@ -1706,7 +1827,7 @@ content = tk.Frame(shell, bg=BG)
 content.pack(side="left", fill="both", expand=True)
 body = tk.Frame(content, bg=BG)
 body.pack(fill="both", expand=True)
-side = tk.Frame(body, bg=BG, width=320)
+side = tk.Frame(body, bg=BG, width=300 if COMPACT else 340)
 side.pack(side="right", fill="y", padx=(0, 22), pady=(20, 0))
 side.pack_propagate(False)
 main = tk.Frame(body, bg=BG)
@@ -1717,13 +1838,13 @@ card = Card(main, radius=14)
 card.pack(fill="x", padx=24, pady=(20, 14))
 section_title(card.body, "YENİ YOXLAMA", bg=CARD, icon="search").pack(anchor="w", padx=14, pady=(10, 2))
 tk.Label(card.body, text="Sayt ünvanı, kart çıxarışındakı descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
-         font=(F, 9)).pack(anchor="w", padx=14, pady=(0, 8))
+         font=(F, 10)).pack(anchor="w", padx=14, pady=(0, 8))
 row = tk.Frame(card.body, bg=CARD)
 row.pack(fill="x", padx=14, pady=(0, 12))
 search_box = Card(row, fill=CARD2, border=LINE2, radius=10)
 search_box.pack(side="left", fill="x", expand=True)
 tk.Label(search_box.body, text=ICONS["globe"], font=(ICON_FONT, 12), bg=CARD2, fg=MUTED).pack(side="left", padx=(10, 2))
-entry = tk.Entry(search_box.body, font=(F, 12), relief="flat", bd=0, bg=CARD2, fg=INK, insertbackground=INK,
+entry = tk.Entry(search_box.body, font=(F, 13), relief="flat", bd=0, bg=CARD2, fg=INK, insertbackground=INK,
                  highlightthickness=0, selectbackground=ABB)
 entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(6, 10))
 check_btn = RoundButton(row, text="Yoxla", icon="search", kind="primary", size=11, padx=22, radius=10, command=start)
@@ -1889,9 +2010,9 @@ root.bind_all("<Button-1>", clear_selections, add="+")
 style = ttk.Style()
 style.theme_use("clam")
 style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=CARD,
-                lightcolor=CARD, darkcolor=CARD, borderwidth=0, rowheight=32, font=(F, 9))
+                lightcolor=CARD, darkcolor=CARD, borderwidth=0, rowheight=32, font=(F, 10))
 style.configure("Treeview.Heading", background=CARD2, foreground=TEXT2, bordercolor=LINE, lightcolor=CARD2,
-                darkcolor=CARD2, relief="flat", font=(F, 9, "bold"), padding=(8, 7))
+                darkcolor=CARD2, relief="flat", font=(F, 10, "bold"), padding=(8, 7))
 style.map("Treeview", background=[("selected", ABB_TINT)], foreground=[("selected", INK)])
 style.map("Treeview.Heading", background=[("active", LINE2)])
 style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])     # no outer border
@@ -1909,28 +2030,35 @@ res_row = tk.Frame(result.body, bg=CARD)
 res_row.pack(fill="x")
 gauge = Gauge(res_row, bg=CARD)
 gauge.pack(side="right", anchor="n", padx=(6, 12), pady=(10, 8))
+shot_box = tk.Frame(res_row, bg=CARD)
+shot_lbl = tk.Label(shot_box, bg=CARD2, bd=0, highlightthickness=1, highlightbackground=LINE2, cursor="hand2")
+shot_lbl.pack()
+tk.Label(shot_box, text="saytın görünüşü  ·  böyüt", bg=CARD, fg=MUTED, font=(F, 8), cursor="hand2").pack(pady=(3, 0))
+shot_state = {"path": None, "img": None}
+for _w in (shot_box, *shot_box.winfo_children()):
+    _w.bind("<Button-1>", lambda e: open_shot())
 res_body = tk.Frame(res_row, bg=CARD)
 res_body.pack(side="left", fill="x", expand=True, anchor="n", padx=16, pady=(12, 14))
 res_head = tk.Frame(res_body, bg=CARD)
 res_head.pack(fill="x")
-res_dot = tk.Label(res_head, text="●", font=(F, 14), bg=CARD, fg=ABB)
+res_dot = tk.Label(res_head, text="●", font=(F, 15), bg=CARD, fg=ABB)
 res_dot.pack(side="left", padx=(0, 8))
 verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 18, "bold"), bg=CARD, fg=ABB, anchor="w")
 verdict_lbl.pack(side="left", anchor="w")
-sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 9), bg=CARD, fg=TEXT2,
+sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 10), bg=CARD, fg=TEXT2,
                    anchor="w", justify="left", wraplength=470)
 sub_lbl.pack(anchor="w", pady=(4, 0))
 reasons_box = tk.Frame(res_body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
-steps_title = tk.Label(steps_wrap, text="ADDIMLAR", bg=CARD, fg=MUTED, font=(F, 7, "bold"), anchor="w")
+steps_title = tk.Label(steps_wrap, text="ADDIMLAR", bg=CARD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
 steps_title.pack(fill="x", pady=(0, 4))
 steps_box = tk.Frame(steps_wrap, bg=CARD)
 steps_box.pack(fill="x")
 for _i in range(3):
     steps_box.columnconfigure(_i, weight=1, uniform="steps")
-prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=640)
+prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 10), anchor="w", justify="left", wraplength=640)
 prev_lbl.pack(fill="x", padx=28, pady=(8, 0))
-apps_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=660)
+apps_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(F, 10), anchor="w", justify="left", wraplength=660)
 apps_lbl.pack(fill="x", padx=28, pady=(2, 0))
 
 # fact tiles
@@ -1943,13 +2071,15 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     grid.columnconfigure(i, weight=1, uniform="tiles")
     top_ = tk.Frame(tcard.body, bg=CARD)
     top_.pack(fill="x", padx=12, pady=(10, 0))
-    tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 9), bg=CARD, fg=MUTED).pack(side="left", padx=(0, 6))
-    n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w")
+    ic_l = tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 9), bg=CARD, fg=MUTED)
+    ic_l.pack(side="left", padx=(0, 6))
+    n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 9, "bold"), anchor="w")
     n.pack(side="left")
     v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 14, "bold"), anchor="w")
-    v.pack(anchor="w", padx=12, pady=(2, 10))
-    tiles.append((v, n))
-    hover_card(tcard)
+    v.pack(anchor="w", padx=12, pady=(2, 0))
+    sb_ = SelLabel(tcard.body, text="", bg=CARD, fg=MUTED, font=(F, 8), anchor="w")
+    sb_.pack(anchor="w", padx=12, pady=(0, 10))
+    tiles.append({"card": tcard, "icon": ic_l, "name": n, "val": v, "sub": sb_})
 
 # details card: payment system / subscription (tabs)
 details = Card(main, radius=14)
@@ -1964,7 +2094,7 @@ for key, label, frame in (("pay", "Ödəniş sistemi və axın", pay_frame), ("s
                           ("net", "Şəbəkə və kit", net_frame)):
     holder = tk.Frame(tabbar, bg=CARD, cursor="hand2")
     holder.pack(side="left", padx=(0, 4))
-    b = tk.Label(holder, text=label, bg=CARD, fg=TEXT2, font=(F, 9), padx=8, pady=6, cursor="hand2")
+    b = tk.Label(holder, text=label, bg=CARD, fg=TEXT2, font=(F, 10), padx=8, pady=6, cursor="hand2")
     b.pack()
     line_ = tk.Frame(holder, bg=CARD, height=2)
     line_.pack(fill="x", padx=6)
@@ -1973,22 +2103,24 @@ for key, label, frame in (("pay", "Ödəniş sistemi və axın", pay_frame), ("s
     tabs[key] = (b, frame)
     tab_lines[key] = line_
 
-pay_head = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w",
+pay_head = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 11, "bold"), anchor="w",
                     justify="left", wraplength=570)
 pay_head.pack(anchor="w")
-pay_steps = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left",
+pay_steps = SelLabel(pay_frame, text="", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w", justify="left",
                      wraplength=570)
+pay_steps.blue_keys = True
 pay_steps.pack(anchor="w", pady=(4, 0))
-pay_hint = SelLabel(pay_frame, text="", bg=CARD, fg=ABB, font=(F, 8), anchor="w", justify="left",
+pay_hint = SelLabel(pay_frame, text="", bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w", justify="left",
                     wraplength=570)
 pay_hint.pack(anchor="w", pady=(4, 0))
 
-sub_price = SelLabel(sub_frame, text="", bg=CARD, fg=INK, font=(F, 11, "bold"), anchor="w",
+sub_price = SelLabel(sub_frame, text="", bg=CARD, fg=INK, font=(F, 12, "bold"), anchor="w",
                      justify="left", wraplength=570)
 sub_price.pack(anchor="w")
-sub_info = SelLabel(sub_frame, text="", bg=CARD, fg=TEXT2, font=(F, 9), anchor="w")
+sub_info = SelLabel(sub_frame, text="", bg=CARD, fg=TEXT2, font=(F, 10, "bold"), anchor="w")
+sub_info.blue_keys = True
 sub_info.pack(anchor="w")
-sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 9), anchor="w", justify="left",
+sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 10, "bold"), anchor="w", justify="left",
                     wraplength=570)
 sub_warn.pack(anchor="w")
 
@@ -1997,12 +2129,40 @@ for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"
                    ("intel", "Təhdid bazaları / IP"), ("reg", "Şirkət reyestri (UK)"), ("rev", "Rəylərdə şikayətlər")):
     row = tk.Frame(net_frame, bg=CARD)
     row.pack(fill="x", anchor="w", pady=(0, 6))
-    tk.Label(row, text=title, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), width=20, anchor="nw").pack(side="left", anchor="n", pady=(1, 0))
-    v = SelLabel(row, text="—", bg=CARD, fg=INK, font=(F, 9), anchor="w", justify="left", wraplength=440)
+    tk.Label(row, text=title, bg=CARD, fg=ABB_LIGHT, font=(F, 10, "bold"), width=20, anchor="nw").pack(side="left", anchor="n", pady=(1, 0))
+    v = SelLabel(row, text="—", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w", justify="left", wraplength=420)
     v.pack(side="left", anchor="w")
     net_rows[key] = v
 
 # bottom
+welcome = Card(main, radius=14)
+welcome.pack(fill="x", padx=24, pady=(12, 0))
+grid.pack_forget()                       # fact tiles appear with the first check; until then the guide is shown
+_wb = tk.Frame(welcome.body, bg=CARD)
+_wb.pack(fill="x", padx=18, pady=(14, 16))
+section_title(_wb, "NECƏ İSTİFADƏ ETMƏLİ", bg=CARD, icon="info").pack(anchor="w")
+_steps = tk.Frame(_wb, bg=CARD)
+_steps.pack(fill="x", pady=(10, 4))
+for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "sayt ünvanı, descriptor\nvə ya merchant adı"),
+                                       ("play", "2. Enter basın", "analiz təxminən\n10 saniyə çəkir"),
+                                       ("done", "3. Nəticəni oxuyun", "REAL / ŞÜBHƏLİ / PHISHING,\nsəbəblər və PDF"))):
+    _s = Card(_steps, fill=CARD2, border=LINE2, radius=12)
+    _s.grid(row=0, column=_i, sticky="nsew", padx=(0 if _i == 0 else 10, 0))
+    _steps.columnconfigure(_i, weight=1, uniform="wsteps")
+    tk.Label(_s.body, text=ICONS[_ic], bg=CARD2, fg=ABB_LIGHT, font=(ICON_FONT, 15)).pack(anchor="w", padx=12, pady=(10, 2))
+    tk.Label(_s.body, text=_t1, bg=CARD2, fg=INK, font=(F, 10, "bold")).pack(anchor="w", padx=12)
+    tk.Label(_s.body, text=_t2, bg=CARD2, fg=TEXT2, font=(F, 9), justify="left").pack(anchor="w", padx=12, pady=(0, 10))
+_ex = tk.Frame(_wb, bg=CARD)
+_ex.pack(fill="x", pady=(10, 0))
+tk.Label(_ex, text="Nümunə:", bg=CARD, fg=MUTED, font=(F, 9, "bold")).pack(side="left", padx=(0, 6))
+for _d in ("lolaspeak.com", "bolt.eu", "Wolt"):
+    _chip = Card(_ex, fill=ABB_TINT, border=blend(ABB, CARD, 0.5), radius=9, fit_width=True, cursor="hand2")
+    _chip.pack(side="left", padx=(0, 6))
+    _cl = tk.Label(_chip.body, text=_d, bg=ABB_TINT, fg=ABB_LIGHT, font=(F, 9, "bold"), cursor="hand2")
+    _cl.pack(padx=9, pady=2)
+    for _w in (_chip, _chip.body, _cl):
+        _w.bind("<Button-1>", lambda e, d=_d: rerun(d))
+
 bottom = tk.Frame(main, bg=BG)
 bottom.pack(fill="x", padx=24, pady=(14, 0))
 pdf_btn = RoundButton(bottom, text="PDF report", icon="pdf", kind="primary", state="disabled", command=make_pdf)
@@ -2015,12 +2175,12 @@ Tooltip(watch_btn, "Merchant-ı hər 24 saatdan bir avtomatik yoxla")
 list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
                        padx=10, command=open_watchlist)
 tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  Ctrl+Shift+C nəticəni kopyala",
-         bg=BG, fg=MUTED, font=(F, 8)).pack(side="right")
+         bg=BG, fg=MUTED, font=(F, 9)).pack(side="right")
 cf_btn = RoundButton(bottom, text="Cloudflare", icon="cloud", kind="ghost", size=9, bold=False, padx=10,
                      command=open_cf_settings)
 api_btn = RoundButton(bottom, text="API açarları", icon="key", kind="ghost", size=9, bold=False, padx=10,
                       command=open_api_settings)
-status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 9), anchor="w")
+status = tk.Label(main, text="", bg=BG, fg=TEXT2, font=(F, 10), anchor="w")
 status.pack(fill="x", padx=24, pady=(8, 0))
 
 timer_lbl = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=(MONO, 9), anchor="w")
@@ -2030,14 +2190,16 @@ foot_row = tk.Frame(foot, bg=BG)
 foot_row.pack(pady=8)
 tk.Label(foot_row, text=ICONS["shield"], font=(ICON_FONT, 8), bg=BG, fg=MUTED).pack(side="left", padx=(0, 6))
 tk.Label(foot_row, text="Daxili istifadə üçün  ·  yalnız domen və ya ad yazın  ·  PAN, MID, müştəri məlumatı yazmayın",
-         bg=BG, fg=MUTED, font=(F, 8)).pack(side="left")
+         bg=BG, fg=MUTED, font=(F, 9)).pack(side="left")
 
 # ---------------------------------------------------------------- SOC side panel
 def side_title(text, icon):
-    section_title(side, text, icon=icon).pack(fill="x", pady=(0, 8))
+    w = section_title(side, text, icon=icon)
+    w.pack(fill="x", pady=(0, 8))
+    return w
 
 
-side_title("NÖVBƏ  ·  BU GÜN", "chart")
+stats_title = side_title("NÖVBƏ  ·  BU GÜN", "chart")
 stats = tk.Frame(side, bg=BG)
 stats.pack(fill="x", pady=(0, 10))
 stat_lbls = {}
@@ -2048,16 +2210,101 @@ for i, (key, label, col, ic) in enumerate((("total", "Yoxlanıb", INK, "done"), 
     stats.columnconfigure(i % 2, weight=1, uniform="stats")
     top_ = tk.Frame(box.body, bg=CARD)
     top_.pack(fill="x", padx=12, pady=(10, 0))
-    tk.Label(top_, text=label, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w").pack(side="left")
+    tk.Label(top_, text=label, bg=CARD, fg=TEXT2, font=(F, 10, "bold"), anchor="w").pack(side="left")
     tk.Label(top_, text=ICONS[ic], bg=CARD, fg=col, font=(ICON_FONT, 10)).pack(side="right")
     v = tk.Label(box.body, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(0, 8))
     stat_lbls[key] = v
     hover_card(box)
+week_card = Card(stats, radius=12)
+week_card.grid(row=2, column=0, columnspan=2, sticky="nsew")
+_wh = tk.Frame(week_card.body, bg=CARD)
+_wh.pack(fill="x", padx=12, pady=(10, 0))
+tk.Label(_wh, text="Son 7 gün", bg=CARD, fg=TEXT2, font=(F, 10, "bold")).pack(side="left")
+week_legend = tk.Label(_wh, text="", bg=CARD, fg=MUTED, font=(F, 8))
+week_legend.pack(side="right")
+week_cv = tk.Canvas(week_card.body, height=92, bg=CARD, highlightthickness=0, bd=0)
+week_cv.pack(fill="x", padx=10, pady=(4, 8))
+week_data = {"days": []}
+AZ_DAYS = ("B.e", "Ç.a", "Çər", "C.a", "Cüm", "Şən", "Baz")
 
-side_title("SON YOXLAMALAR", "history")
-feed = tk.Frame(side, bg=BG)
-feed.pack(fill="both", expand=True)
+
+def draw_week(e=None):
+    cv = week_cv
+    cv.delete("all")
+    days = week_data["days"]
+    w = cv.winfo_width()
+    if not days or w < 50:
+        return
+    h, top, base = 92, 14, 72
+    n = len(days)
+    slot = w / n
+    bw = min(22, slot * 0.5)
+    peak = max([d["total"] for d in days] + [1])
+    for i, d in enumerate(days):
+        x = slot * i + slot / 2
+        full = (base - top) * d["total"] / peak
+        cv.create_rectangle(x - bw / 2, base - max(full, 2), x + bw / 2, base, fill=LINE2 if d["total"] else LINE, outline="")
+        y = base
+        for part, col in ((d["phish"], RED), (d["susp"], AMBER)):
+            if part:
+                hh = (base - top) * part / peak
+                cv.create_rectangle(x - bw / 2, y - hh, x + bw / 2, y, fill=col, outline="")
+                y -= hh
+        if d["total"]:
+            cv.create_text(x, base - full - 7, text=str(d["total"]), fill=INK if d["today"] else TEXT2, font=(F, 8, "bold"))
+        cv.create_text(x, base + 11, text="Bu gün" if d["today"] else d["name"], fill=ABB_LIGHT if d["today"] else MUTED,
+                       font=(F, 8, "bold" if d["today"] else "normal"))
+
+
+week_cv.bind("<Configure>", draw_week)
+
+feed_head = tk.Frame(side, bg=BG)
+feed_head.pack(fill="x", pady=(0, 8))
+section_title(feed_head, "SON YOXLAMALAR", icon="history").pack(side="left")
+feed_state = {"open": False}
+
+
+def toggle_feed(e=None):
+    """One click: the list takes the whole side panel (statistics hide); again: back to normal."""
+    feed_state["open"] = not feed_state["open"]
+    if feed_state["open"]:
+        stats_title.pack_forget()
+        stats.pack_forget()
+        feed_toggle.config(text="Yığ  ⌃")
+    else:
+        stats_title.pack(fill="x", pady=(0, 8), before=feed_head)
+        stats.pack(fill="x", pady=(0, 10), before=feed_head)
+        feed_toggle.config(text="Hamısı  ⌄")
+    feed_box.to_top()
+
+
+feed_toggle = tk.Label(feed_head, text="Hamısı  ⌄", bg=BG, fg=ABB_LIGHT, font=(F, 9, "bold"), cursor="hand2")
+feed_toggle.pack(side="right")
+feed_toggle.bind("<Button-1>", toggle_feed)
+Tooltip(feed_toggle, "Siyahını bütün panelə aç  ·  mouse təkəri ilə yuxarı / aşağı")
+feed_filter = {"k": "all"}
+filter_row = tk.Frame(side, bg=BG)
+filter_row.pack(fill="x", pady=(0, 8))
+filter_chips = {}
+
+
+def set_filter(k):
+    feed_filter["k"] = k
+    refresh_side()
+
+
+for _k, _name in (("all", "Hamısı"), ("❌", "Phishing"), ("⚠", "Şübhəli"), ("✅", "Real")):
+    _c = Card(filter_row, fill=CARD2, border=LINE2, radius=9, fit_width=True, cursor="hand2")
+    _c.pack(side="left", padx=(0, 4))
+    _l = tk.Label(_c.body, text=_name, bg=CARD2, fg=TEXT2, font=(F, 8 if COMPACT else 9, "bold"), cursor="hand2")
+    _l.pack(padx=6, pady=2)
+    for _w in (_c, _c.body, _l):
+        _w.bind("<Button-1>", lambda e, k=_k: set_filter(k))
+    filter_chips[_k] = (_c, _l, _name)
+feed_box = ScrollFrame(side)
+feed_box.pack(fill="both", expand=True)
+feed = feed_box.inner
 
 
 def rerun(domain):
@@ -2091,29 +2338,50 @@ def refresh_side():
         stat_lbls["watch"].config(text=str(len(watch.load())))
     except Exception:
         pass
+    days = []
+    for back in range(6, -1, -1):
+        day = dt.date.today() - dt.timedelta(days=back)
+        rs = [r for r in recs if (r.get("ts") or "").startswith(day.isoformat())]
+        days.append({"name": AZ_DAYS[day.weekday()], "today": back == 0, "total": len(rs),
+                     "phish": sum(1 for r in rs if (r.get("verdict") or "").startswith("❌")),
+                     "susp": sum(1 for r in rs if (r.get("verdict") or "").startswith("⚠"))})
+    week_data["days"] = days
+    week_legend.config(text=f"{sum(d['total'] for d in days)} yoxlama  ·  {sum(d['phish'] for d in days)} phishing")
+    draw_week()
+    counts = {"all": len(recs)}
+    for k in ("❌", "⚠", "✅"):
+        counts[k] = sum(1 for r in recs if (r.get("verdict") or "").startswith(k))
+    for k, (chip, lbl, name) in filter_chips.items():
+        on = feed_filter["k"] == k
+        chip.set_colors(fill=ABB if on else CARD2, border=ABB if on else LINE2)
+        lbl.config(text=f"{name} {counts[k]}", bg=ABB if on else CARD2, fg="white" if on else TEXT2)
+    if feed_filter["k"] != "all":
+        recs = [r for r in recs if (r.get("verdict") or "").startswith(feed_filter["k"])]
     for w in feed.winfo_children():
         w.destroy()
     if not recs:
-        tk.Label(feed, text="Hələ yoxlama yoxdur", bg=BG, fg=MUTED, font=(F, 9)).pack(anchor="w")
+        tk.Label(feed, text="Hələ yoxlama yoxdur" if feed_filter["k"] == "all" else "Bu filtrdə yoxlama yoxdur",
+                 bg=BG, fg=MUTED, font=(F, 10)).pack(anchor="w")
         return
-    for r in recs[:8]:
+    feed_box.to_top()
+    for r in recs[:50]:
         v = (r.get("verdict") or "").split()
         color, tint, label, _ = THEME.get(v[0] if v else "", (TEXT2, CARD, "?", ""))
         row_ = Card(feed, radius=10, cursor="hand2")
-        row_.pack(fill="x", pady=(0, 6))
+        row_.pack(fill="x", pady=(0, 6), padx=(0, 6))
         inner = tk.Frame(row_.body, bg=CARD, cursor="hand2")
         inner.pack(fill="x", padx=10, pady=6)
         top = tk.Frame(inner, bg=CARD, cursor="hand2")
         top.pack(fill="x")
         badge = Card(top, fill=tint, border=tint, radius=7, fit_width=True)
         badge.pack(side="left")
-        tk.Label(badge.body, text=f"{label}  {r.get('score', '')}", bg=tint, fg=color, font=(F, 8, "bold")).pack(padx=5)
+        tk.Label(badge.body, text=f"{label}  {r.get('score', '')}", bg=tint, fg=color, font=(F, 9, "bold")).pack(padx=5)
         try:
             hhmm = dt.datetime.fromisoformat(r["ts"]).strftime("%H:%M" if r["ts"].startswith(today) else "%d.%m")
         except Exception:
             hhmm = ""
         tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=(MONO, 8)).pack(side="right")
-        tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:38], bg=CARD, fg=INK, font=(F, 9),
+        tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:30], bg=CARD, fg=INK, font=(F, 10, "bold"),
                  anchor="w").pack(fill="x", pady=(4, 0))
         ws = [row_, row_.body, inner, top, badge, badge.body, *inner.winfo_children(), *top.winfo_children(),
               *badge.body.winfo_children()]
@@ -2142,6 +2410,42 @@ def toggle_theme():
     root.destroy()
 
 
+def _shrink_pad(v, k=0.6):
+    if isinstance(v, (tuple, list)):
+        return tuple(int(int(x) * k) for x in v)
+    try:
+        return int(int(v) * k)
+    except Exception:
+        return v
+
+
+def compactify(w):
+    """Compact mode: paddings ~40 % tighter (fonts are 1 pt smaller through the Tk scaling set at start)."""
+    if not COMPACT:
+        return
+    for ch in w.winfo_children():
+        try:
+            mgr = ch.winfo_manager()
+            if mgr == "pack":
+                i = ch.pack_info()
+                ch.pack_configure(padx=_shrink_pad(i.get("padx", 0), 0.75), pady=_shrink_pad(i.get("pady", 0)))
+            elif mgr == "grid":
+                i = ch.grid_info()
+                ch.grid_configure(padx=_shrink_pad(i.get("padx", 0), 0.75), pady=_shrink_pad(i.get("pady", 0)))
+        except Exception:
+            pass
+        compactify(ch)
+
+
+def toggle_compact(v):
+    if state["busy"]:
+        return
+    UI["compact"] = bool(v)
+    save_ui()
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve())])
+    root.destroy()
+
+
 def settings_card(parent, title, icon):
     c = Card(parent, radius=12)
     c.pack(fill="x", padx=18, pady=(0, 12))
@@ -2156,8 +2460,8 @@ def setting_row(parent, title, sub, widget_fn):
     r.pack(fill="x", pady=5)
     txt = tk.Frame(r, bg=CARD)
     txt.pack(side="left", fill="x", expand=True)
-    tk.Label(txt, text=title, bg=CARD, fg=INK, font=(F, 10), anchor="w").pack(fill="x")
-    tk.Label(txt, text=sub, bg=CARD, fg=TEXT2, font=(F, 8), anchor="w", justify="left", wraplength=520).pack(fill="x")
+    tk.Label(txt, text=title, bg=CARD, fg=INK, font=(F, 11), anchor="w").pack(fill="x")
+    tk.Label(txt, text=sub, bg=CARD, fg=TEXT2, font=(F, 9), anchor="w", justify="left", wraplength=520).pack(fill="x")
     widget_fn(r).pack(side="right", padx=(12, 0))
 
 
@@ -2179,6 +2483,11 @@ def build_general(win):
         return Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))
     setting_row(look, "Animasiyalar", "Risk şkalası, nəticə kartı və yükləmə hərəkətləri.", anim_switch)
 
+    def compact_switch(r):
+        return Switch(r, COMPACT, toggle_compact)
+    setting_row(look, "Yığcam görünüş", "Noutbuk və kiçik ekranlar üçün: şrift və boşluqlar kiçilir. Dəyişəndə proqram yenidən açılır.",
+                compact_switch)
+
     nt = settings_card(win, "BİLDİRİŞLƏR", "bell")
 
     def notify_switch(r):
@@ -2196,17 +2505,17 @@ def build_general(win):
         pill = Card(grid_, fill=CARD2, border=LINE2, radius=6, fit_width=True)
         pill.grid(row=i, column=0, sticky="w", pady=3)
         tk.Label(pill.body, text=k, bg=CARD2, fg=INK, font=(MONO, 8), padx=4).pack()
-        tk.Label(grid_, text=d, bg=CARD, fg=TEXT2, font=(F, 9), anchor="w").grid(row=i, column=1, sticky="w", padx=12)
+        tk.Label(grid_, text=d, bg=CARD, fg=TEXT2, font=(F, 10), anchor="w").grid(row=i, column=1, sticky="w", padx=12)
     tk.Label(kb, text="Qısayollar rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=MUTED,
-             font=(F, 8)).pack(anchor="w", pady=(6, 0))
+             font=(F, 9)).pack(anchor="w", pady=(6, 0))
 
     ab = settings_card(win, "HAQQINDA", "info")
     ver = updater.installed_version() or "dev"
     for k, v in (("Versiya", ver), ("Tarixçə faylı", str(history.history_file()))):
         r = tk.Frame(ab, bg=CARD)
         r.pack(fill="x", pady=2)
-        tk.Label(r, text=k, bg=CARD, fg=TEXT2, font=(F, 9), width=14, anchor="w").pack(side="left")
-        SelLabel(r, text=v, bg=CARD, fg=INK, font=(F, 9), anchor="w", wraplength=520).pack(side="left", fill="x")
+        tk.Label(r, text=k, bg=CARD, fg=TEXT2, font=(F, 10), width=14, anchor="w").pack(side="left")
+        SelLabel(r, text=v, bg=CARD, fg=INK, font=(F, 10), anchor="w", wraplength=520).pack(side="left", fill="x")
 
 
 def build_settings(win, sub=None):
@@ -2233,7 +2542,7 @@ def build_settings(win, sub=None):
         col.pack(side="left", padx=(0, 18))
         lb = tk.Label(col, text=f"{ICONS.get(ic, '')}", font=(ICON_FONT, 9), bg=BG, fg=TEXT2, cursor="hand2")
         lb.pack(side="left", padx=(0, 6))
-        tx = tk.Label(col, text=text, font=(F, 10, "bold"), bg=BG, fg=TEXT2, cursor="hand2")
+        tx = tk.Label(col, text=text, font=(F, 11, "bold"), bg=BG, fg=TEXT2, cursor="hand2")
         tx.pack(side="left")
         ln = tk.Frame(col, bg=BG, height=2)
         ln.place(relx=0, rely=1.0, relwidth=1, anchor="sw")
@@ -2267,13 +2576,14 @@ def show_page(key, sub=None):
         hdr = tk.Frame(f, bg=BG)
         hdr.pack(fill="x", padx=30, pady=(20, 12))
         tk.Label(hdr, text=title, font=(FD, 17, "bold"), bg=BG, fg=INK).pack(anchor="w")
-        tk.Label(hdr, text=subt, font=(F, 9), bg=BG, fg=TEXT2).pack(anchor="w")
+        tk.Label(hdr, text=subt, font=(F, 10), bg=BG, fg=TEXT2).pack(anchor="w")
         inner = tk.Frame(f, bg=BG)
         inner.pack(fill="both", expand=True, padx=12, pady=(0, 10))
         if key == "settings":
             builder(inner, sub)
         else:
             builder(inner)
+        compactify(f)
         f.pack(fill="both", expand=True)
     page_state["current"] = key
     for k, it in NAV.items():
@@ -2303,6 +2613,7 @@ def tick_clock():
     root.after(1000, tick_clock)
 
 
+compactify(root)
 refresh_side()
 tick_clock()
 

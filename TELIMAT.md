@@ -138,3 +138,13 @@ Proqram köməkçidir: **son qərarı analitik verir.** Safer Payments / Way4 ta
 | "Sayt tapılmadı" | Domeni özünüz yazın (məs. `lolaspeak.com`) |
 | Bəzi yoxlamalar alınmadı | Şəbəkə / servis müvəqqəti cavab vermədi, bir az sonra təkrar edin |
 | Başqa sual | Komanda rəhbərinə müraciət edin |
+
+18. **Yeni görünüş (2026-12-19):**
+    - Şrift: Plus Jakarta Sans (pulsuz, OFL lisenziyası). Proqramla birlikdə gəlir, kompüterə quraşdırılmır.
+    - Proqram ilk açılanda qısa təlimat və nümunələr göstərilir. Nümunəyə klikləsəniz, yoxlama başlayır.
+    - Nəticə kartında saytın kiçik ekran şəkli görünür. Klikləyin: böyük açılır. Saytı brauzerdə açmağa ehtiyac yoxdur.
+    - Sağ paneldə "Son 7 gün" qrafiki: hər gün neçə yoxlama, neçəsi phishing (qırmızı) və şübhəli (sarı).
+    - Son yoxlamaların üstündə filtrlər: Hamısı · Phishing · Şübhəli · Real.
+    - Ayarlar → Görünüş → **Yığcam görünüş**: noutbuk və kiçik ekranlar üçün.
+    - PDF report proqramla eyni üslubdadır: MC loqosu, risk şkalası, faktlar kartlarda.
+

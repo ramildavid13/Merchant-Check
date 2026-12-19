@@ -25,7 +25,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TEAM_SETUP = "Merchant Check Setup (komanda).cmd"     # contains keys: never commit (see .gitignore)
 FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw",
-         "README.md", "TELIMAT.md"]
+         "README.md", "TELIMAT.md", "merchant_check.ico",
+         "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Bold.ttf", "PlusJakartaSans-OFL.txt"]
 
 PS = r'''
 $ErrorActionPreference = "Stop"
@@ -84,7 +85,7 @@ foreach ($p in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFold
     $lnk.TargetPath = $pyw
     $lnk.Arguments = "`"$dst\Merchant Check.pyw`""
     $lnk.WorkingDirectory = $dst
-    $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,22"
+    $lnk.IconLocation = "$dst\merchant_check.ico,0"
     $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
     $lnk.Save()
 }
