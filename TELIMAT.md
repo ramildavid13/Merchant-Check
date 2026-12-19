@@ -1,0 +1,128 @@
+# Merchant Check: əməkdaşlar üçün təlimat
+
+Mastercard / Visa-dan gələn merchant-ın **real**, yoxsa **phishing** olduğunu ~15 saniyəyə yoxlayan proqram.
+Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING, PDF və ya Markdown (`.md`) report.
+
+---
+
+## Addım 1. Python var?
+
+PowerShell açın (Start → `PowerShell` yazın) və bunu yazın:
+
+```powershell
+python --version
+```
+
+| Nəticə | Nə etməli |
+|---|---|
+| `Python 3.9` və ya daha yeni | **Addım 3**-ə keçin |
+| Xəta və ya Microsoft Store açılır | **Addım 2** |
+
+---
+
+## Addım 2. Python quraşdırmaq (yoxdursa)
+
+**Yol A (tövsiyə):** IT / Software Center-dən **Python 3** quraşdırılmasını istəyin.
+
+**Yol B (IT icazə verirsə, admin lazım deyil):**
+1. Rəsmi saytdan Windows installer-i yükləyin: https://www.python.org/downloads/windows/
+2. Installer-in ilk ekranında:
+   - ☑ **Add python.exe to PATH**: mütləq işarələyin
+   - ☐ "Use admin privileges" işarəsini **götürün** (öz istifadəçiniz üçün quraşdırılır)
+3. **Customize installation** seçsəniz **tcl/tk and IDLE** işarəli qalsın (pəncərə üçün lazımdır).
+4. Quraşdırmadan sonra PowerShell-i bağlayıb yenidən açın və `python --version` yoxlayın.
+
+> VS Code olması kifayət deyil: Python-un özü quraşdırılmalıdır.
+
+---
+
+## Addım 3. Proqramı quraşdırmaq
+
+**`Merchant Check Setup.cmd`** faylına iki dəfə klikləyin (faylı komanda rəhbərindən alın: ortaq qovluq / Teams).
+
+- Windows "Windows protected your PC" desə: **More info → Run anyway**
+- Masaüstündə **Merchant Check** ikonu yaranır və proqram açılır.
+- Yeni versiya gələndə eyni faylı yenidən açın: tarixçə silinmir.
+
+---
+
+## Addım 4. İstifadə: pəncərə
+
+1. Masaüstündə **Merchant Check** ikonuna klikləyin.
+2. Sayt, descriptor və ya merchant adını yazın, Enter basın:
+   - `lolaspeak.com`
+   - `ENGLISH LOLASPEAK.COM`
+   - `Lola Speak` (yalnız ad: proqram saytı özü tapır, **tapılan saytı yoxlayın**)
+3. Nəticə ekranda: domen yaşı, phishing bazaları, brend təqlidi, kart/OTP forması, ödəniş sistemi, abunəlik qiymətləri.
+4. **⭳ PDF report yüklə**: `Downloads\Merchant Reports` qovluğuna saxlanır.
+5. **⟲ Tarixçə**: əvvəlki yoxlamalar, axtarış, Excel-ə çıxarış.
+
+---
+
+## Addım 5. İstifadə: Markdown (.md) report
+
+Pəncərə əvəzinə md report lazımdırsa, PowerShell-də proqram qovluğuna keçin:
+
+```powershell
+cd "$env:LOCALAPPDATA\MerchantCheck"
+```
+
+Bir merchant:
+
+```powershell
+python merchant_check.py lolaspeak.com
+```
+
+Bir neçə merchant birdən:
+
+```powershell
+python merchant_check.py lolaspeak.com example-shop.xyz "Lola Speak"
+```
+
+Siyahı faylından (hər sətirdə bir merchant):
+
+```powershell
+python merchant_check.py --file merchants.txt
+```
+
+Sürətli yoxlama (ödəniş, Wayback, App Store olmadan):
+
+```powershell
+python merchant_check.py --quick lolaspeak.com
+```
+
+Reportlar `reports\` qovluğuna yazılır, məs. `reports\lolaspeak.com_20261219_1256.md`.
+Bir neçə merchant yoxlananda əlavə olaraq ümumi cədvəl yaranır: `reports\summary_<tarix>.md` (merchant | nəticə | score).
+Başqa qovluq üçün: `--out "C:\Users\<ad>\Documents\Reports"`.
+
+---
+
+## Nəticəni necə oxumalı
+
+| Score | Nəticə | Nə etməli |
+|---|---|---|
+| 0–29 | ✅ REAL | Qeyd et və bağla |
+| 30–59 | ⚠️ ŞÜBHƏLİ | Monitorinqə al, Safer Payments-də rule / watchlist |
+| 60+ | ❌ PHISHING | Blok, scheme-ə fraud kimi cavab, kartları yoxla (CPP) |
+
+Proqram köməkçidir: **son qərarı analitik verir.** Safer Payments / Way4 tarixçəsini (MCC, ECI, decline, chargeback) ayrıca yoxlayın.
+
+---
+
+## Təhlükəsizlik qaydaları
+
+- Yalnız **sayt və ya merchant adı** yazın. **PAN, MID, müştəri adı, hesab nömrəsi yazmayın.** Proqram 13–19 rəqəmli nömrəni qəbul etmir.
+- Şübhəli saytı öz brauzerinizdə açmayın: proqram onu izolə olunmuş, görünməz Edge pəncərəsində yoxlayır.
+- Saytdakı formalara heç nə yazmayın, heç nə yükləməyin.
+
+---
+
+## Problem olsa
+
+| Problem | Həll |
+|---|---|
+| "Python tapılmadı" | Addım 2 |
+| İkon yoxdur | `Merchant Check Setup.cmd`-i yenidən açın |
+| "Sayt tapılmadı" | Domeni özünüz yazın (məs. `lolaspeak.com`) |
+| Bəzi yoxlamalar alınmadı | Şəbəkə / servis müvəqqəti cavab vermədi, bir az sonra təkrar edin |
+| Başqa sual | Komanda rəhbərinə müraciət edin |

@@ -1,0 +1,116 @@
+"""
+Tək faylda quraşdırıcı düzəldir: "Merchant Check Setup.cmd".
+Bütün proqram faylları bu .cmd faylının içinə (zip + base64) yerləşdirilir.
+Əməkdaş faylı iki dəfə klikləyir: proqram quraşdırılır, ikon yaranır və proqram açılır.
+
+İstifadə:
+    python build_setup.py
+    python build_setup.py --history-dir "\\\\server\\share\\MerchantCheck"   (ortaq tarixçə ilə)
+"""
+import argparse
+import base64
+import datetime as dt
+import io
+import json
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FILES = ["merchant_check.py", "pdf_report.py", "history.py", "Merchant Check.pyw", "README.md"]
+
+PS = r'''
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms
+$ver = "__VERSION__"
+$dst = Join-Path $env:LOCALAPPDATA "MerchantCheck"
+
+# 1. Python var?
+$pyw = (Get-Command pythonw.exe -ErrorAction SilentlyContinue).Source
+if (-not $pyw) {
+    [System.Windows.Forms.MessageBox]::Show(
+        "Bu kompüterdə Python tapılmadı.`n`nIT-dən (və ya Software Center-dən) Python 3 quraşdırılmasını istəyin, sonra bu faylı yenidən açın.",
+        "Merchant Check", "OK", "Error") | Out-Null
+    exit 1
+}
+
+# 2. Açıq Merchant Check pəncərəsini bağla (yenilənmə üçün)
+Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "Merchant Check*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+
+# 3. Faylları çıxar
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+$tmp = Join-Path $env:TEMP ("mc_setup_" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$zip = Join-Path $tmp "mc.zip"
+[IO.File]::WriteAllBytes($zip, [Convert]::FromBase64String($payload))
+Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp "x") -Force
+Get-ChildItem (Join-Path $tmp "x") | ForEach-Object {
+    $target = Join-Path $dst $_.Name
+    if ($_.Name -eq "config.json" -and (Test-Path $target)) { return }   # öz ayarlarını saxla
+    Copy-Item -LiteralPath $_.FullName -Destination $target -Force
+}
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $dst "__pycache__") -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($f in "feedback.py", "calibrate.py", "feedback.csv") {
+    Remove-Item -LiteralPath (Join-Path $dst $f) -Force -ErrorAction SilentlyContinue
+}
+Set-Content -LiteralPath (Join-Path $dst "version.txt") -Value $ver -Encoding UTF8
+
+# 4. İkonlar (Masaüstü + Start menyusu)
+$shell = New-Object -ComObject WScript.Shell
+foreach ($p in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs"))) {
+    $lnk = $shell.CreateShortcut((Join-Path $p "Merchant Check.lnk"))
+    $lnk.TargetPath = $pyw
+    $lnk.Arguments = "`"$dst\Merchant Check.pyw`""
+    $lnk.WorkingDirectory = $dst
+    $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,22"
+    $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
+    $lnk.Save()
+}
+
+# 5. Proqramı aç
+if ($env:MC_SILENT) { "installed $ver"; return }
+Start-Process -FilePath $pyw -ArgumentList "`"$dst\Merchant Check.pyw`"" -WorkingDirectory $dst
+[System.Windows.Forms.MessageBox]::Show(
+    "Hazırdır! (versiya $ver)`n`nMerchant Check açıldı. Növbəti dəfə Masaüstündəki 'Merchant Check' ikonuna klikləyin.",
+    "Merchant Check", "OK", "Information") | Out-Null
+'''
+
+CMD_HEAD = (
+    "@echo off\r\n"
+    "title Merchant Check - qurasdirma\r\n"
+    "echo Merchant Check qurasdirilir, bir nece saniye gozleyin...\r\n"
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$t=[IO.File]::ReadAllText('%~f0',[Text.Encoding]::UTF8);"
+    " $s=$t.Substring($t.LastIndexOf('#'+'#PS-START')); iex $s\"\r\n"
+    "exit /b\r\n"
+)
+
+
+def build(history_dir="", out=None):
+    cfg_path = HERE / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {"render": True}
+    if history_dir:
+        cfg["history_dir"] = history_dir
+    cfg.setdefault("history_dir", "")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in FILES:
+            z.write(HERE / f, f)
+        z.writestr("config.json", json.dumps(cfg, ensure_ascii=False, indent=2))
+    payload = base64.b64encode(buf.getvalue()).decode()
+    version = dt.datetime.now().strftime("%Y.%m.%d-%H%M")
+    lines = "\r\n".join(payload[i:i + 76] for i in range(0, len(payload), 76))
+    script = (PS.replace("__VERSION__", version)
+              .replace("$ErrorActionPreference", "$payload = @'\r\n" + lines + "\r\n'@ -replace '\\s',''\r\n"
+                       "$ErrorActionPreference", 1))
+    out = Path(out) if out else HERE / "Merchant Check Setup.cmd"
+    out.write_bytes((CMD_HEAD + "##PS-START\r\n" + script.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8"))
+    return out, version
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Tək faylda Merchant Check quraşdırıcısı düzəldir")
+    ap.add_argument("--history-dir", default="", help="ortaq tarixçə qovluğu (məs. \\\\server\\share\\MerchantCheck)")
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    path, ver = build(a.history_dir, a.out)
+    print(f"Hazırdır: {path}  (versiya {ver}, {path.stat().st_size // 1024} KB)")

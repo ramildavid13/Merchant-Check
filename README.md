@@ -1,0 +1,170 @@
+# Merchant Check — Anti-Fraud sayt yoxlama aləti
+
+Mastercard / Visa-dan gələn merchant və ya saytın **real**, yoxsa **phishing / fraud** olduğunu avtomatik yoxlayır və hər sayt üçün Markdown (`.md`) report yazır.
+
+## Ən sadə yol
+
+**Bir dəfə:** **`Merchant Check Setup.cmd`** faylına iki dəfə klikləyin. Bu tək fayldır, qovluq lazım deyil. Proqram quraşdırılır, Masaüstündə və Start menyusunda **"Merchant Check"** ikonu yaranır və proqram dərhal açılır (admin hüququ lazım deyil).
+
+- Faylı əməkdaşlara ortaq şəbəkə qovluğu və ya Teams vasitəsilə göndərin (e-poçt `.cmd` fayllarını çox vaxt bloklayır).
+- Windows "Windows protected your PC" desə: **More info → Run anyway**.
+- Yeni versiya çıxanda eyni faylı yenidən açmaq kifayətdir: tarixçə və `config.json` silinmir.
+- Köhnə yol (`Install.bat` + qovluq) da işləyir.
+
+**Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING.
+
+Kart nömrəsinə oxşayan rəqəm (13–19 rəqəm) yazılsa, proqram yoxlamanı başlatmır.
+
+Yalnız ad yazılanda proqram uyğun saytı özü tapır (internet axtarışı, App Store, ehtimal olunan domenlər) və tapdığı saytı nəticənin altında göstərir. **Tapılan saytın düzgün olduğuna baxın.**
+
+Nəticədən sonra:
+- **⭳ PDF report yüklə**: qısa report (1-ci səhifə) + saytın screenshot-u (2-ci səhifə) `Downloads\Merchant Reports` qovluğuna saxlanılır.
+
+## Tarixçə
+
+Hər yoxlama avtomatik yadda saxlanır.
+- Eyni merchant yenidən yoxlananda nəticənin altında görünür: **"⟲ Əvvəl 2 dəfə yoxlanıb · son: 12.12.2026 14:20 · ✅ REAL · analitik"**. Nəticə dəyişibsə: **"⚠ Nəticə dəyişib: əvvəl ⚠️ → indi ❌"**.
+- **⟲ Tarixçə** düyməsi: bütün yoxlamaların siyahısı (tarix, merchant, nəticə, score, PSP, yoxlayan), axtarış, **Excel-ə çıxar** (CSV, `Downloads\Merchant Reports`). İki dəfə klik: yenidən yoxla.
+- Yalnız merchant / domen və nəticə saxlanır, müştəri məlumatı saxlanmır.
+
+**Ortaq tarixçə (bütün komanda üçün):** `config.json`-da ortaq qovluğu yazın:
+```json
+{ "render": true, "history_dir": "\\\\server\\share\\MerchantCheck" }
+```
+və ya quraşdırıcını bu ayarla düzəldin: `python build_setup.py --history-dir "\\server\share\MerchantCheck"`.
+Ortaq qovluq əlçatan olmasa, proqram tarixçəni öz kompüterdə saxlayır.
+
+## Yeni quraşdırıcı düzəltmək
+
+Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Check Setup.cmd` yaranır.
+
+## Tam səhifə yoxlaması (Edge)
+
+Proqram saytı görünməz Edge pəncərəsində (müvəqqəti, təmiz profil) tam yükləyir: JavaScript ilə açılan kart, OTP və login formalarını, ödəniş səhifəsini görür və screenshot çəkir. Söndürmək üçün `config.json`-da `"render": false` yazın.
+
+⚠️ Bu zaman şübhəli saytın kodu kompüterdə işləyir (izolə olunmuş profildə). Ən təhlükəsizi aləti ayrıca kompüterdə və ya VM-də işlətməkdir. IT security ilə razılaşdırın.
+
+## Nə lazımdır
+
+- **Python 3.9+** (əlavə kitabxana lazım deyil)
+- Yoxlamaq üçün: PowerShell-də `python --version`
+
+## İstifadə
+
+Skriptin olduğu qovluqda PowerShell açın:
+
+```powershell
+python merchant_check.py lolaspeak.com
+```
+
+Descriptor-u olduğu kimi yazmaq olar, skript domeni özü tapır:
+
+```powershell
+python merchant_check.py "ENGLISH LOLASPEAK.COM"
+```
+
+Bir neçə sayt birlikdə:
+
+```powershell
+python merchant_check.py site1.com site2.xyz "SHOP EXAMPLE.NET"
+```
+
+Fayldan (hər sətirdə bir domen):
+
+```powershell
+python merchant_check.py --file domains.txt
+```
+
+Sürətli rejim (deep yoxlamalar olmadan):
+
+```powershell
+python merchant_check.py --quick site.com
+```
+
+Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir neçə sayt yoxlananda əlavə olaraq `summary_*.md` xülasə cədvəli yaranır.
+
+## Nə yoxlanır
+
+| # | Yoxlama | Mənbə |
+|---|---|---|
+| 1 | Domen yaşı, registrar, qeydiyyat müddəti | rdap.org |
+| 2 | DNS, hosting, MX | Windows DNS / nslookup |
+| 3 | SSL sertifikatı və tarixçəsi, şübhəli subdomainlər | sayt, crt.sh |
+| 4 | Brend təqlidi (bank, scheme, dövlət, məşhur brendlər), typosquatting, punycode, riskli TLD | daxili siyahı |
+| 5 | Saytın məzmunu: kart + OTP / PIN formaları, tələ mətnləri, APK linkləri, şirkət adı, e-poçt, ölkə | saytın HTML-i |
+| 6 | Reputasiya: köhnə skanlar və "malicious" işarələri | urlscan.io (yalnız axtarış) |
+| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | OpenPhish, Phishing.Database |
+| 6b | **Bank brendi məzmunda**: başlıqda / mətndə AZ bank, e-gov, Visa / Mastercard adı + forma; 3-D Secure səhifəsinin təqlidi; saytın ikonunun (favicon) rəsmi bank ikonu ilə eyni olması | sayt, bankların rəsmi saytları |
+| 6c | **Hosting və registrar riski**: IP şəbəkəsi və ölkə, riskli VPS hosting, phishing-də çox istifadə olunan registrar-lar, yalnız pulsuz e-poçt (gmail, mail.ru…) | rdap.org |
+| 6d | **Saxta mağaza və cloaking**: gənc domendə 70–99% endirim, saxta taymer, kripto ödəniş, yeni Shopify şablonu; bot və brauzerin fərqli səhifə görməsi | sayt |
+| **Deep** | | |
+| 7 | Ödəniş axını: PSP (Stripe, Solidgate, Paddle və s.), tracking ID-lər (Google Ads / Analytics, FB Pixel) | sayt və onun ödəniş səhifələri |
+| 8 | Wayback tarixçəsi: domen əvvəl başqa məqsədlə işlənibmi | web.archive.org |
+| 9 | App Store: rəsmi tətbiq, satıcı şirkət, reytinq, ödəniş şikayətləri | itunes.apple.com |
+| 10 | Şirkət: reyestr və sanksiya üçün hazır linklər | OpenCorporates, OpenSanctions, ölkə reyestri |
+
+## Ödəniş sistemi və əməliyyat axını
+
+Pəncərədə **"Ödəniş sistemi və axın"** tabı, PDF-də isə ayrıca bölmə var. Göstərilir:
+
+- **PSP** və onun növü: adi PSP (Stripe, Adyen, Checkout.com…), **Merchant of Record** (Paddle, FastSpring, 2Checkout, Xsolla — rəsmi satıcı onlardır, saytın özü deyil), orchestration (Primer, Solidgate), subscription billing (Chargebee, Recurly), wallet / BNPL / kripto, yerli (Azericard, GoldenPay).
+- **Ödəniş üsulları:** kart, Apple Pay, Google Pay, PayPal, Klarna, kripto, App Store (Apple In-App).
+- **Kart məlumatı hara daxil edilir:** PSP iframe-i, PSP-nin ödəniş səhifəsi (redirect), overlay və ya saytın **öz formu** (phishing-də tipik).
+- **Əməliyyat zənciri:** PSP → acquirer bank → Visa / Mastercard → issuer (ABB).
+- **3-D Secure** kodda görünür, yoxsa yox; abunəlikdə ilk ödəniş CIT, sonrakılar MIT / recurring (3DS-siz).
+- **Çıxarışda gözlənilən ad** (məs. `PADDLE.NET*`, `APPLE.COM/BILL`).
+- **Sübut:** PSP-nin nəyə görə tapıldığı (məs. kodda `PAYMENT_PROVIDER = "stripe"`, Stripe live public key, Stripe Checkout session).
+
+PSP saytın HTML-ində, açılan səhifədə və saytın **öz JavaScript fayllarında** axtarılır (fayllar yalnız mətn kimi oxunur, işə salınmır).
+Acquirer bankı saytdan görünmür: onu Way4-də acquirer BIN / ARN, MCC, ECI və recurring flag ilə yoxlayın.
+
+## Abunəlik (subscription) yoxlaması
+
+Sayt aylıq / həftəlik abunəlik satırsa, pəncərədə ayrıca **"Abunəlik"** kartı çıxır, PDF-də isə cədvəl olur:
+
+| Növ | Qiymət | Dövr | Aylıq tutulan |
+|---|---|---|---|
+| Trial (7 gün) | $0.99 | bir dəfə | — |
+| Abunəlik | $6.99 | həftə | ~$30.29 |
+
+- Qiymətlər saytdan, Terms / Privacy səhifələrindən, ödəniş səhifəsindən və (rəsmi tətbiq varsa) App Store-dan götürülür.
+- Həftəlik, 4 həftəlik, 3/6 aylıq və illik qiymət **aylığa çevrilir**.
+- Auto-renew, refund müddəti və ləğv qaydası da göstərilir.
+- Dispute riski əlamətləri: ucuz trial + yüksək aylıq ödəniş ("trial trap"), həftəlik ödəniş, qiymətin gizlədilməsi, ləğv qaydasının olmaması.
+- Qiymət çox vaxt yalnız qeydiyyatdan sonra görünür: onda "saytda dövrlü qiymət tapılmadı" yazılır. Belə halda dəqiq məbləği Way4 / Safer Payments-dəki tranzaksiyalardan yoxlayın.
+
+## Nəticə necə hesablanır
+
+Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+30**, domen < 30 gün **+25**, köhnə və təmiz domen **−20**).
+
+| Score | Nəticə |
+|---|---|
+| 0–29 | ✅ REAL (aşağı risk) |
+| 30–59 | ⚠️ ŞÜBHƏLİ (əlavə yoxlama) |
+| 60+ və ya kart + OTP forması | ❌ PHISHING / FRAUD |
+
+**Dispute riski** ayrıca göstərilir (Aşağı / Orta / Yüksək). Abunəlik modelli real merchant ✅ REAL ola bilər, amma müştəri şikayətləri ("bu əməliyyatı tanımıram") çox olar. Bu fraud deyil, subscription dispute-dur.
+
+## Təhlükəsizlik qaydaları
+
+- Skriptə **yalnız domen və ya descriptor** yazın. PAN, MID, müştəri adı, hesab nömrəsi **yazmayın**.
+- Kənar servislərə yalnız domen gedir.
+- Skript saytın yalnız HTML-ini oxuyur: **JavaScript işlətmir, forma doldurmur, fayl yükləmir.**
+- Şübhəli saytı iş brauzerində açmayın. Əl ilə baxmaq lazımdırsa, izolə olunmuş mühitdən istifadə edin.
+
+## Məhdudiyyətlər
+
+- Ödəniş səhifəsi JavaScript ilə açılırsa, PSP-ni skript görməyə bilər. Bu halda report-da "əl ilə yoxlayın" yazılır.
+- Şirkət reyestri və sanksiya yoxlaması avtomatik deyil, report-da hazır linklər verilir.
+- Bankın şəbəkəsində SSL inspection olduğu üçün saytın hazırkı sertifikatı görünmür. SSL tarixçəsi crt.sh-dan alınır.
+- `.az` kimi bəzi ölkə domenlərində WHOIS (RDAP) olmur, onda əl ilə yoxlayın.
+- Daxili sistemləri (Safer Payments, Way4, VirusTotal) analitik özü yoxlamalıdır.
+
+**Son qərarı həmişə analitik verir. Bu alət yalnız köməkçidir.**
+
+## Claude Code istifadəçiləri üçün
+
+Claude Code-da eyni yoxlamanın daha geniş versiyası var: brauzerlə ödəniş axınını açır və internetdə axtarış edir.
+
+1. `SKILL.md` faylını bu qovluğa qoyun: `C:\Users\<istifadəçi_adı>\.claude\skills\merchant-check\`
+2. Claude Code-da yazın: `/merchant-check sayt.com` (adi) və ya `/merchant-check deep sayt.com` (dərin)

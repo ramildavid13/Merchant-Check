@@ -1,0 +1,8 @@
+# yoxlama nəticələri və lokal fayllar
+reports/
+__pycache__/
+*.pyc
+cache/
+history.jsonl
+*.pdf
+*.png

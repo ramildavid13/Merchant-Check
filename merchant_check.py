@@ -1,0 +1,1903 @@
+#!/usr/bin/env python3
+"""
+Merchant / Website Check (Anti-Fraud)
+-------------------------------------
+Bir və ya bir neçə domen / merchant descriptor götürür, standart yoxlamaları
+edir və hər biri üçün Markdown (.md) report yazır.
+
+İstifadə:
+    python merchant_check.py lolaspeak.com
+    python merchant_check.py "ENGLISH LOLASPEAK.COM" shop-example.xyz
+    python merchant_check.py --file domains.txt --out reports
+
+Yalnız Python standart kitabxanası istifadə olunur (heç nə quraşdırmaq lazım deyil).
+
+Təhlükəsizlik:
+- Kənar servislərə YALNIZ domen göndərilir (rdap.org, crt.sh, urlscan.io,
+  web.archive.org, itunes.apple.com, cloudflare-dns.com).
+- Saytın yalnız HTML-i oxunur: JavaScript işlədilmir, forma doldurulmur,
+  fayl yüklənmir.
+- PAN, MID, müştəri məlumatını bu skriptə YAZMAYIN.
+"""
+
+import argparse
+import datetime as dt
+import html
+import json
+import re
+import socket
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+VERSION = "1.0"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+TIMEOUT = 25
+
+# ---------------------------------------------------------------- reference data
+
+CHEAP_TLDS = {"xyz", "top", "shop", "online", "click", "site", "icu", "buzz",
+              "live", "vip", "cfd", "sbs", "rest", "monster", "lat", "bond"}
+
+# brand token -> official domains
+BRANDS = {
+    "abb": ["abb-bank.az"], "kapitalbank": ["kapitalbank.az"], "birbank": ["birbank.az"],
+    "pashabank": ["pashabank.az"], "leobank": ["leobank.az"], "unibank": ["unibank.az"],
+    "xalqbank": ["xalqbank.az"], "bankrespublika": ["bankrespublika.az"],
+    "accessbank": ["accessbank.az"], "yelo": ["yelo.az"], "m10": ["m10.az"],
+    "million": ["million.az"], "goldenpay": ["goldenpay.az"], "azericard": ["azericard.com"],
+    "visa": ["visa.com"], "mastercard": ["mastercard.com"], "egov": ["e-gov.az"],
+    "asan": ["asan.gov.az"], "taxes": ["taxes.gov.az"], "azerpost": ["azerpost.az"],
+    "amazon": ["amazon.com"], "aliexpress": ["aliexpress.com"], "temu": ["temu.com"],
+    "paypal": ["paypal.com"], "apple": ["apple.com"], "icloud": ["icloud.com"],
+    "booking": ["booking.com"], "wildberries": ["wildberries.ru"], "tapaz": ["tap.az"],
+    "olx": ["olx.com"], "dhl": ["dhl.com"], "fedex": ["fedex.com"], "ups": ["ups.com"],
+}
+BAIT_WORDS = {"secure", "verify", "verification", "login", "signin", "account", "update",
+              "bonus", "gift", "hediyye", "prize", "refund", "support", "pay", "payment",
+              "wallet", "3ds", "otp", "confirm", "cerime", "fine", "delivery", "track"}
+SUSPICIOUS_SUBS = {"login", "signin", "secure", "verify", "verification", "3ds", "otp",
+                   "bank", "banking", "account", "auth", "confirm", "wallet"}
+
+PSP_DOMAINS = {
+    "stripe.com": "Stripe", "stripe.network": "Stripe", "solidgate.com": "Solidgate",
+    "checkout.com": "Checkout.com", "paddle.com": "Paddle", "adyen.com": "Adyen",
+    "braintreegateway.com": "Braintree", "braintree-api.com": "Braintree",
+    "paypal.com": "PayPal", "paypalobjects.com": "PayPal", "primer.io": "Primer",
+    "chargebee.com": "Chargebee", "recurly.com": "Recurly", "fastspring.com": "FastSpring",
+    "2checkout.com": "2Checkout/Verifone", "xsolla.com": "Xsolla", "unlimint.com": "Unlimint",
+    "cardpay.com": "Unlimint (CardPay)", "safecharge.com": "Nuvei", "nuvei.com": "Nuvei",
+    "rapyd.net": "Rapyd", "worldpay.com": "Worldpay", "ecommpay.com": "Ecommpay",
+    "payop.com": "Payop", "fondy.eu": "Fondy", "tranzzo.com": "Tranzzo",
+    "azericard.com": "Azericard", "goldenpay.az": "GoldenPay", "cloudpayments.ru": "CloudPayments",
+    "squareup.com": "Square", "shopify.com": "Shopify Payments", "klarna.com": "Klarna",
+    "revolut.com": "Revolut Pay", "payu.com": "PayU", "mollie.com": "Mollie",
+}
+
+# --- payment flow knowledge base
+# (regex on page source, PSP name, how the card is captured: iframe / redirect / overlay / None)
+PAY_SIGS = [
+    (r"js\.stripe\.com", "Stripe", "iframe"),
+    (r"checkout\.stripe\.com|buy\.stripe\.com", "Stripe", "redirect"),
+    (r"api\.stripe\.com|m\.stripe\.network", "Stripe", None),
+    (r"(cdn|pay|payment-page|gate|api)\.solidgate\.com|solidgate-?(sdk|form)", "Solidgate", "iframe"),
+    (r"cdn\.paddle\.com|buy\.paddle\.com|Paddle\.(Checkout|Initialize|Setup)", "Paddle", "overlay"),
+    (r"frames\.checkout\.com|cdn\.checkout\.com", "Checkout.com", "iframe"),
+    (r"checkoutshopper-(live|test)[a-z-]*\.adyen\.com|adyen-?(web|checkout)", "Adyen", "iframe"),
+    (r"js\.braintreegateway\.com|braintree-api\.com|braintree-web", "Braintree", "iframe"),
+    (r"paypal\.com/sdk/js|paypalobjects\.com/api", "PayPal", "redirect"),
+    (r"sdk\.primer\.io|api\.primer\.io", "Primer", "iframe"),
+    (r"js\.chargebee\.com|\.chargebee\.com/hosted", "Chargebee", "overlay"),
+    (r"js\.recurly\.com", "Recurly", "iframe"),
+    (r"onfastspring\.com|sbl\.onfastspring", "FastSpring", "overlay"),
+    (r"secure\.2checkout\.com|2checkout\.com/checkout|secure\.avangate\.com", "2Checkout/Verifone", "redirect"),
+    (r"secure\.xsolla\.com|xsolla\.com/paystation", "Xsolla", "overlay"),
+    (r"lemonsqueezy\.com", "Lemon Squeezy", "overlay"),
+    (r"gumroad\.com/js|gumroad\.com/l/", "Gumroad", "overlay"),
+    (r"js\.klarna\.com|x\.klarnacdn\.net", "Klarna", "redirect"),
+    (r"commerce\.coinbase\.com|cryptomus\.com|nowpayments\.io|coinpayments\.net|bitpay\.com|plisio\.net",
+     "Kripto ödəniş", "redirect"),
+    (r"azericard\.com", "Azericard", "redirect"),
+    (r"goldenpay\.az", "GoldenPay", "redirect"),
+    (r"unlimint\.com|cardpay\.com", "Unlimint", "redirect"),
+    (r"nuvei\.com|safecharge\.com", "Nuvei", "iframe"),
+    (r"rapyd\.net", "Rapyd", "redirect"),
+    (r"ecommpay\.com", "Ecommpay", "iframe"),
+    (r"worldpay\.com", "Worldpay", "redirect"),
+    (r"squareup\.com|web\.squarecdn\.com", "Square", "iframe"),
+    (r"cdn\.shopify\.com|myshopify\.com|shopifycdn", "Shopify checkout", "redirect"),
+    (r"mollie\.com", "Mollie", "redirect"),
+    (r"secure\.payu\.com|payu\.com/", "PayU", "redirect"),
+    (r"merchant\.revolut\.com|revolut\.com/.*checkout", "Revolut Pay", "iframe"),
+]
+PSP_INFO = {  # name: (type, how it works, what the cardholder sees on the statement)
+    "Stripe": ("PSP + acquiring", "Stripe kartı öz formunda qəbul edir və öz / partnyor acquiring-i ilə emal edir; "
+               "merchant-ın öz Stripe hesabı olur", "merchant-ın öz adı"),
+    "Solidgate": ("Payment gateway / orchestration", "Kart Solidgate formunda daxil edilir, əməliyyat partnyor "
+                  "acquirer banklara yönləndirilir; abunəlik tətbiqlərində geniş istifadə olunur",
+                  "adətən məhsulun / merchant-ın adı"),
+    "Paddle": ("Merchant of Record (MoR)", "Rəsmi satıcı Paddle-dır: kartdan Paddle pul tutur, sonra merchant-a "
+               "ödəyir. Scheme-də merchant Paddle görünə bilər", "PADDLE.NET* <məhsul>"),
+    "FastSpring": ("Merchant of Record (MoR)", "Rəsmi satıcı FastSpring-dir, merchant onun vasitəsilə satır",
+                   "FS *<məhsul>"),
+    "2Checkout/Verifone": ("Merchant of Record (MoR)", "Rəsmi satıcı 2Checkout (Verifone)-dur", "2CO.COM*<məhsul>"),
+    "Xsolla": ("Merchant of Record (MoR)", "Oyun və rəqəmsal məhsullar üçün rəsmi satıcı Xsolla-dır", "XSOLLA *<məhsul>"),
+    "Lemon Squeezy": ("Merchant of Record (MoR)", "Rəsmi satıcı Lemon Squeezy-dir (arxada Stripe)",
+                      "adətən Lemon Squeezy adı"),
+    "Gumroad": ("Merchant of Record (MoR)", "Rəsmi satıcı Gumroad-dur", "adətən GUMRD.COM*<satıcı>"),
+    "Primer": ("Payment orchestration", "Primer özü pul tutmur: əməliyyatı arxadakı PSP-yə (Stripe, Adyen, "
+               "Checkout.com və s.) yönləndirir", "arxadakı PSP-dən asılıdır"),
+    "Chargebee": ("Subscription billing", "Abunəliyi idarə edir; pulu arxadakı PSP tutur (adətən Stripe / Braintree / Adyen)",
+                  "arxadakı PSP-dən asılıdır"),
+    "Recurly": ("Subscription billing", "Abunəliyi idarə edir; pulu arxadakı PSP tutur", "arxadakı PSP-dən asılıdır"),
+    "PayPal": ("Wallet / PSP", "Müştəri PayPal hesabı ilə ödəyir; kart PayPal-a bağlıdır", "PAYPAL *<merchant>"),
+    "Braintree": ("PSP + acquiring (PayPal)", "PayPal-a məxsus PSP", "merchant-ın adı"),
+    "Klarna": ("BNPL (hissə-hissə ödəniş)", "Klarna müştəriyə kredit verir, kartdan Klarna tutur", "adətən Klarna adı"),
+    "Kripto ödəniş": ("Kripto", "Ödəniş kartla yox, kriptovalyuta ilə: chargeback mümkün deyil", "—"),
+    "Azericard": ("Yerli prosessinq (AZ)", "Azərbaycan bankının acquiring-i, ödəniş səhifəsi Azericard-da açılır",
+                  "merchant-ın adı"),
+    "GoldenPay": ("Yerli PSP (AZ)", "Azərbaycan ödəniş xidməti", "merchant-ın adı"),
+    "Shopify checkout": ("E-commerce platforma", "Shopify mağazası: ödəniş Shopify Payments (arxada Stripe) və ya "
+                         "qoşulmuş başqa gateway ilə", "mağazanın adı"),
+}
+for _n in ("Checkout.com", "Adyen", "Worldpay", "Nuvei", "Rapyd", "Ecommpay", "Unlimint", "Mollie", "PayU",
+           "Square", "Revolut Pay"):
+    PSP_INFO.setdefault(_n, ("PSP + acquiring", f"{_n} kartı emal edir və acquirer bank kimi və ya partnyor banklarla işləyir",
+                             "merchant-ın adı"))
+PAY_METHODS = [  # (label, regex on page source)
+    ("Visa", r"\bvisa\b"), ("Mastercard", r"master-?card"), ("Amex", r"american express|\bamex\b"),
+    ("Apple Pay", r"apple[\s_-]?pay|applepaysession"), ("Google Pay", r"google[\s_-]?pay|pay\.google\.com|\bgpay\b"),
+    ("PayPal", r"paypal"), ("Klarna", r"klarna"), ("Bank köçürməsi", r"bank transfer|wire transfer|\bsepa\b"),
+    ("Kripto", r"bitcoin|\busdt\b|crypto(currency)?\b"),
+]
+CAPTURE_TXT = {
+    "iframe": "PSP-nin iframe / hosted fields formunda — sayt kart nömrəsini görmür",
+    "redirect": "PSP-nin öz ödəniş səhifəsində (redirect / hosted payment page)",
+    "overlay": "PSP-nin checkout pəncərəsində (saytın üstündə açılır)",
+    "own": "saytın ÖZ formunda — kart nömrəsi birbaşa sayta gedir (phishing-də tipikdir)",
+    None: "görünmədi (ödəniş forması qeydiyyatdan / quizdən sonra açılır)",
+}
+CODE_SIGS = [  # strong signs inside the site's code: (regex, PSP, capture mode, evidence text)
+    (r"pk_live_[0-9A-Za-z]{24,}", "Stripe", None, "Stripe live public key (pk_live_…)"),
+    (r"\{CHECKOUT_SESSION_ID\}", "Stripe", "redirect", "Stripe Checkout session ({CHECKOUT_SESSION_ID}) — müştəri checkout.stripe.com-a yönləndirilir"),
+    (r"PADDLE_VENDOR_ID[\"']?\s*[:=]\s*[\"']?\d{3,}", "Paddle", "overlay", "Paddle vendor ID təyin olunub"),
+    (r"[\"']pay\.solidgate\.com|solidgate[^\n]{0,40}merchant", "Solidgate", "iframe", "Solidgate merchant konfiqurasiyası"),
+]
+PROVIDER_RE = re.compile(r"PAYMENT_PROVIDER[\"']?\s*[:=]\s*[\"']([A-Za-z0-9_.-]{3,30})[\"']", re.I)
+PSP_WORDS = re.compile(r"\b(stripe|solidgate|paddle|adyen|braintree|primer|chargebee|recurly|fastspring|xsolla|"
+                       r"checkout\.com|unlimint|ecommpay|nuvei|rapyd)\b", re.I)
+THREEDS_CODE = re.compile(r"3-?d[\s-]?secure|threeds|three_d_secure|\b3ds2?\b|cardinalcommerce|songbird", re.I)
+
+CARD_FIELD = re.compile(r"(cc-?number|card-?number|cardnumber|card_number|cardno|\bpan\b|kart.?n(o|ömrə))", re.I)
+CVV_FIELD = re.compile(r"\b(cvv2?|cvc2?|cc-csc|csc|security.?code)\b", re.I)
+OTP_FIELD = re.compile(r"\b(otp|one.?time|sms.?(code|kod)|verification.?code|3ds|təsdiq.?kodu)\b", re.I)
+PIN_FIELD = re.compile(r"\bpin(code)?\b", re.I)
+BAIT_TEXT = re.compile(r"(kartınızı təsdiq|verify your card|confirm your card|enter the code sent|"
+                       r"sms kod|hədiyyə|cərimə|your account (has been|is) (suspended|blocked)|"
+                       r"çatdırılma haqqı|delivery fee|claim your (prize|reward|bonus))", re.I)
+SUBSCRIPTION_TEXT = re.compile(r"(free trial|trial|subscription|auto.?renew|per month|/month|"
+                               r"per week|/week|billed|abunə)", re.I)
+COMPANY_RE = re.compile(
+    r"\b((?:[A-Z][A-Za-z0-9&'\-]*\s){1,4}(?:Ltd|LTD|Limited|LLC|L\.L\.C\.|Inc|Corp|GmbH|OÜ|OU|SIA|UAB|"
+    r"B\.V\.|S\.A\.|S\.L\.|S\.R\.L\.|MMC|ASC|Pte\.? Ltd|FZ-?LLC|FZE|AG|SAS|Sp\. z o\.o\.))(?![A-Za-z])")
+# Corporate SSL-inspection proxies: their certificate replaces the site's real one on the bank network.
+# Add your own proxy's issuer name here if it differs.
+PROXY_ISSUERS = ["international bank of azerbaijan", "abb", "zscaler", "fortinet", "palo alto",
+                 "bluecoat", "forcepoint", "netskope", "kaspersky", "eset ssl filter", "sophos"]
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+COUNTRY_HINTS = {
+    "Cyprus": ["cyprus", "limassol", "nicosia", "larnaca", "kipr"],
+    "United Kingdom": ["united kingdom", "england", "london", "companies house"],
+    "Estonia": ["estonia", "tallinn"],
+    "United States": ["delaware", "united states", "california", "new york", "wyoming"],
+    "UAE": ["dubai", "united arab emirates", "abu dhabi"],
+    "Azerbaijan": ["azerbaijan", "azərbaycan", "baku", "bakı"],
+    "Lithuania": ["lithuania", "vilnius"], "Latvia": ["latvia", "riga"],
+    "Ireland": ["ireland", "dublin"], "Netherlands": ["netherlands", "amsterdam"],
+}
+REVIEW_COMPLAINT = re.compile(r"(unauthori[sz]ed|without (my )?permission|charged|cancel|refund|scam|fraud|rip.?off)", re.I)
+TRACKING_RE = re.compile(r"\b(G-[A-Z0-9]{8,12}|UA-\d{4,10}-\d{1,4}|GTM-[A-Z0-9]{5,8}|AW-\d{6,12})\b")
+FB_PIXEL_RE = re.compile(r"fbq\(\s*['\"]init['\"]\s*,\s*['\"](\d{10,20})")
+
+
+# ---------------------------------------------------------------- v2 reference data
+
+FEEDS = {   # open phishing lists, downloaded once a day and checked locally (the domain is not sent anywhere)
+    "OpenPhish": "https://openphish.com/feed.txt",
+    "Phishing.Database": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/"
+                         "phishing-domains-ACTIVE.txt",
+}
+OFFICIAL_SITES = {  # brand -> official domains (favicon + content check)
+    "ABB Bank": ["abb-bank.az"], "Kapital Bank": ["kapitalbank.az", "birbank.az"],
+    "PASHA Bank": ["pashabank.az"], "Leobank": ["leobank.az"], "Unibank": ["unibank.az"],
+    "Xalq Bank": ["xalqbank.az"], "Bank Respublika": ["bankrespublika.az"], "AccessBank": ["accessbank.az"],
+    "Yelo Bank": ["yelo.az"], "m10": ["m10.az"], "GoldenPay": ["goldenpay.az"], "Azericard": ["azericard.com"],
+    "e-gov": ["e-gov.az", "asan.gov.az"], "Azərpoçt": ["azerpost.az"], "Visa": ["visa.com"],
+    "Mastercard": ["mastercard.com"],
+}
+BRAND_TEXT = re.compile(
+    r"(abb[\s\-]?bank|kapital[\s\-]?bank|birbank|pasha[\s\-]?bank|leobank|unibank|xalq[\s\-]?bank|"
+    r"bank[\s\-]?respublika|access[\s\-]?bank|yelo[\s\-]?bank|azericard|goldenpay|e-gov\.az|asan[\s\-]?xidmət|"
+    r"azərpoçt|azerpost|visa secure|verified by visa|mastercard id check|mastercard securecode|identity check)",
+    re.I)
+THREEDS_TEXT = re.compile(r"(visa secure|verified by visa|mastercard id check|mastercard securecode|"
+                          r"identity check|3-?d secure)", re.I)
+FREE_MAIL = ("gmail.com", "yahoo.com", "mail.ru", "yandex.ru", "yandex.com", "outlook.com", "hotmail.com",
+             "proton.me", "protonmail.com", "icloud.com", "inbox.ru", "bk.ru", "list.ru", "aol.com", "gmx.com")
+RISKY_REGISTRARS = ("nicenic", "gname", "dominet", "webnic", "sav.com", "hello internet", "west263",
+                    "alibaba cloud", "hichina", "chengdu west", "bizcn")
+RISKY_HOSTING = ("stark industries", "aeza", "pq hosting", "4vps", "vdsina", "alexhost", "proton66",
+                 "bulletproof", "frantech", "ponynet", "m247", "flyservers", "hostinger international")
+DISCOUNT_RE = re.compile(r"(?:-|save\s|up to\s|endirim\s?)(7\d|8\d|9\d)\s?%|(7\d|8\d|9\d)\s?%\s?(off|endirim)", re.I)
+URGENCY_RE = re.compile(r"(only today|today only|limited time|hurry|ends in|offer ends|son \d+ saat|"
+                        r"yalnız bu gün|tələsin|stock is running out|only \d+ left)", re.I)
+CRYPTO_RE = re.compile(r"\b(bc1[a-z0-9]{25,59}|T[1-9A-HJ-NP-Za-km-z]{33}|0x[a-fA-F0-9]{40})\b")
+
+
+# --- subscription / pricing
+PRICE_RE = re.compile(
+    r"(?P<sym>[$€£₼₽₺])\s?(?P<a1>\d{1,4}(?:[.,]\d{1,2})?)(?!\d)"
+    r"|(?<![\d.,])(?P<a2>\d{1,4}(?:[.,]\d{1,2})?)\s?(?P<code>USD|EUR|GBP|AZN|RUB|TRY|manat|₼|€|\$)", re.I)
+PERIODS = [  # (key, label, months per period, regex)
+    ("week4", "4 həftə", 12 / 13, re.compile(r"(every|per|each)\s+4\s+weeks|4[-\s]week", re.I)),
+    ("week", "həftə", 12 / 52, re.compile(r"per\s+week|/\s?w(ee)?k\b|weekly|every\s+week|a\s+week|həftəlik|həftədə|в\s+неделю", re.I)),
+    ("month3", "3 ay", 3, re.compile(r"(every|per)\s+3\s+months|3[-\s]months?|quarter(ly)?|3\s?aylıq", re.I)),
+    ("month6", "6 ay", 6, re.compile(r"(every|per)\s+6\s+months|6[-\s]months?|semi[-\s]annual|6\s?aylıq", re.I)),
+    ("month", "ay", 1, re.compile(r"per\s+month|/\s?mo(nth)?\b|a\s+month|monthly|every\s+month|each\s+month|/\s?ay\b|ayda|aylıq|в\s+месяц|/\s?мес", re.I)),
+    ("year", "il", 12, re.compile(r"per\s+year|/\s?y(ea)?r\b|annual(ly)?|yearly|a\s+year|every\s+year|illik|ildə|в\s+год", re.I)),
+    ("day", "gün", 1 / 30, re.compile(r"per\s+day|/\s?day\b|a\s+day|daily|gündə", re.I)),
+]
+TRIAL_RE = re.compile(r"trial|for\s+(the\s+)?first|intro(ductory)?|\b\d+[-\s]?days?\b|sınaq|первые", re.I)
+THEN_RE = re.compile(r"\b(then|after(wards)?|thereafter|sonra|затем|далее)\b[^$€£₼₽₺\d]{0,25}$", re.I)
+AUTORENEW_RE = re.compile(r"auto(matic(ally)?)?[-\s]?renew|renews?\s+automatically|recurring\s+(payment|charge|billing)|"
+                          r"avtomatik\s+yenil|автопродлен", re.I)
+CANCEL_RE = re.compile(r"[^.]{0,80}\bcancel[^.]{0,160}\.", re.I)
+REFUND_RE = re.compile(r"(\d{1,3})[-\s]?(calendar\s+)?days?[^.]{0,60}refund|refund[^.]{0,80}?(\d{1,3})[-\s]?(calendar\s+)?days?", re.I)
+
+
+def _plain(html_text):
+    t = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html_text or "", flags=re.S | re.I)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
+
+
+def _amount(s):
+    s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def money(cur, amount):
+    cur = {"usd": "$", "eur": "€", "gbp": "£", "azn": "₼", "manat": "₼", "rub": "₽", "try": "₺"}.get(cur.lower(), cur)
+    return f"{cur}{amount:,.2f}"
+
+
+def extract_prices(text, source):
+    """Prices that come with a billing period or a trial, e.g. '$0.99 for 7 days, then $29.99 per month'."""
+    out = []
+    for m in PRICE_RE.finditer(text):
+        amount = _amount(m.group("a1") or m.group("a2") or "")
+        cur = m.group("sym") or m.group("code") or ""
+        if amount is None or amount <= 0 or amount > 2000:
+            continue
+        after = text[m.end():m.end() + 45]
+        nxt = PRICE_RE.search(after)                      # stop at the next price
+        if nxt:
+            after = after[:nxt.start()]
+        before = text[max(0, m.start() - 35):m.start()]
+        prv = list(PRICE_RE.finditer(before))             # start after the previous price
+        if prv:
+            before = before[prv[-1].end():]
+        period, first = None, None
+        for key, label, months, rx in PERIODS:            # 1) nearest after the price: "$9.99 per month"
+            mm = rx.search(after)
+            if mm and (first is None or mm.start() < first):
+                first, period = mm.start(), (key, label, months)
+        if not period:                                   # 2) label just before: "Monthly $9.99"
+            best = None
+            for key, label, months, rx in PERIODS:
+                for mm in rx.finditer(before[-20:]):
+                    if best is None or mm.end() > best[0]:
+                        best = (mm.end(), (key, label, months))
+            period = best[1] if best else None
+        after_then = bool(THEN_RE.search(before))          # "... then $29.99 per month" = the real charge
+        trial = bool(TRIAL_RE.search(before) or TRIAL_RE.search(after[:25])) and not after_then
+        if not period and not trial:
+            continue
+        days = re.search(r"(\d+)[-\s]?(day|gün)", before + " " + after[:25])
+        out.append({
+            "amount": amount, "cur": cur, "price": money(cur, amount),
+            "period": period[1] if period and not trial else None,
+            "monthly": round(amount / period[2], 2) if period and not trial else None,
+            "trial": trial,
+            "trial_days": int(days.group(1)) if days and trial else None,
+            "src": source,
+            "context": text[max(0, m.start() - 60):m.end() + 60].strip(),
+        })
+    return out
+
+
+def appstore_iap(track_id):
+    """In-App Purchases list from the public App Store page: [(name, price)]."""
+    _, _, page = http_get(f"https://apps.apple.com/us/app/id{track_id}", timeout=30)
+    i = page.find("In-App Purchase")
+    if i < 0:
+        return []
+    block = page[i:i + 8000]
+    pairs = re.findall(r"<span[^>]*>([^<]{2,80})</span>\s*<span[^>]*>\s*([$€£][\d.,]+)\s*</span>", block)
+    if not pairs:  # older markup
+        names = re.findall(r"list-with-numbers__item__title[^>]*>(?:<[^>]+>)*([^<]+)", block)
+        prices = re.findall(r"list-with-numbers__item__price[^>]*>([^<]+)", block)
+        pairs = list(zip(names, prices))
+    return [(html.unescape(n).strip(), p.strip()) for n, p in pairs]
+
+
+def cache_dir():
+    import os
+    d = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MerchantCheck" / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000):
+    """Downloads url once per max_age_h hours into the cache; returns the text ('' if unavailable)."""
+    p = cache_dir() / name
+    fresh = p.exists() and (dt.datetime.now().timestamp() - p.stat().st_mtime) < max_age_h * 3600
+    if not fresh:
+        try:
+            status, _, text = http_get(url, timeout=90, max_bytes=max_bytes)
+            if status == 200 and len(text) > 100:
+                p.write_text(text, encoding="utf-8")
+                return text
+        except Exception:
+            pass
+    return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+
+_FEED_SETS = {}
+
+
+def feed_sets():
+    """{feed name: set(domains)} — loaded once per run."""
+    if not _FEED_SETS:
+        for name, url in FEEDS.items():
+            text = _cached_text(f"feed_{name}.txt", url)
+            s = set()
+            for line in text.splitlines():
+                line = line.strip().lower()
+                if not line or line.startswith("#"):
+                    continue
+                host = urllib.parse.urlparse(line).hostname if "://" in line else line.split("/")[0]
+                if host:
+                    s.add(host[4:] if host.startswith("www.") else host)
+            _FEED_SETS[name] = s
+    return _FEED_SETS
+
+
+def favicon_bytes(domain, html_text=None):
+    """Favicon of a site: <link rel=icon> or /favicon.ico. Returns bytes or None."""
+    import hashlib  # noqa: F401  (used by callers)
+    urls = []
+    if html_text:
+        for tag in re.findall(r"<link\b[^>]*>", html_text, re.I):
+            if re.search(r"rel=[\"'][^\"']*icon", tag, re.I):
+                m = re.search(r"href=[\"']([^\"']+)[\"']", tag, re.I)
+                if m and not m.group(1).startswith("data:"):
+                    urls.append(urllib.parse.urljoin(f"https://{domain}/", m.group(1)))
+    urls.append(f"https://{domain}/favicon.ico")
+    for u in urls[:3]:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=15, context=ssl.create_default_context()) as r:
+                b = r.read(500_000)
+                if r.status == 200 and len(b) > 64 and not b.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):
+                    return b
+        except Exception:
+            continue
+    return None
+
+
+def official_favicons():
+    """{sha256: brand} of official bank / scheme favicons; refreshed weekly."""
+    import hashlib
+    p = cache_dir() / "official_favicons.json"
+    if p.exists() and (dt.datetime.now().timestamp() - p.stat().st_mtime) < 7 * 86400:
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    out = {}
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(item):
+        brand, dom = item
+        try:
+            _, _, h = http_get(f"https://{dom}/", timeout=15, max_bytes=400_000)
+        except Exception:
+            h = None
+        b = favicon_bytes(dom, h)
+        return (hashlib.sha256(b).hexdigest(), brand) if b else None
+    items = [(b, d) for b, ds in OFFICIAL_SITES.items() for d in ds]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for r in ex.map(one, items):
+            if r:
+                out[r[0]] = r[1]
+    if out:
+        p.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+# ---------------------------------------------------------------- config
+
+APP_DIR = Path(__file__).resolve().parent
+
+
+def load_config():
+    """config.json next to the script: {"render": true, "feedback_csv": ""}"""
+    cfg = {"render": True, "feedback_csv": ""}
+    try:
+        cfg.update(json.loads((APP_DIR / "config.json").read_text(encoding="utf-8-sig")))
+    except Exception:
+        pass
+    return cfg
+
+
+# ---------------------------------------------------------------- Edge (headless) rendering
+
+EDGE_PATHS = [
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
+
+
+def edge_path():
+    import os
+    extra = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe")
+    return next((p for p in EDGE_PATHS + [extra] if Path(p).exists()), None)
+
+
+def edge_run(url, mode, out_png=None, timeout=60):
+    """mode='dom' -> rendered HTML (after JavaScript), mode='shot' -> saves PNG. Isolated temp profile."""
+    import os
+    import subprocess
+    import tempfile
+    edge = edge_path()
+    if not edge:
+        raise RuntimeError("Microsoft Edge tapılmadı")
+    with tempfile.TemporaryDirectory() as tmp:
+        args = [edge, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+                "--disable-sync", "--mute-audio", "--hide-scrollbars", "--disable-notifications",
+                f"--user-data-dir={tmp}", "--window-size=1280,860", "--virtual-time-budget=12000"]
+        args += ["--dump-dom", url] if mode == "dom" else [f"--screenshot={out_png}", url]
+        p = subprocess.run(args, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace",
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+        return p.stdout if mode == "dom" else (Path(out_png) if Path(out_png).exists() else None)
+
+
+# ---------------------------------------------------------------- helpers
+
+def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000):
+    """Returns (status, final_url, text). Raises on network error."""
+    headers = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.8"}
+    if accept:
+        headers["Accept"] = accept
+    req = urllib.request.Request(url, headers=headers)
+    ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            raw = r.read(max_bytes)
+            charset = r.headers.get_content_charset() or "utf-8"
+            return r.status, r.geturl(), raw.decode(charset, errors="replace")
+    except urllib.error.HTTPError as e:
+        body = e.read(200_000).decode("utf-8", errors="replace") if e.fp else ""
+        return e.code, url, body
+
+
+def get_json(url, timeout=TIMEOUT, accept="application/json"):
+    status, _, text = http_get(url, timeout=timeout, accept=accept)
+    if status != 200:
+        raise RuntimeError(f"HTTP {status}")
+    return json.loads(text)
+
+
+def parse_date(s):
+    if not s:
+        return None
+    s = s.strip().replace("Z", "+00:00")
+    for fmt in (None, "%Y-%m-%dT%H:%M:%S", "%b %d %H:%M:%S %Y %Z", "%Y%m%d%H%M%S"):
+        try:
+            d = dt.datetime.fromisoformat(s) if fmt is None else dt.datetime.strptime(s, fmt)
+            return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def registrable(host):
+    """Very small eTLD+1 guess (enough for comparisons)."""
+    parts = host.lower().strip(".").split(".")
+    two_level = {"co.uk", "com.az", "org.az", "gov.az", "com.tr", "com.au", "co.jp", "com.br", "com.cy"}
+    if len(parts) >= 3 and ".".join(parts[-2:]) in two_level:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def levenshtein(a, b):
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def extract_domain(text):
+    """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'"""
+    t = text.strip().lower()
+    t = re.sub(r"^[a-z]+://", "", t)
+    m = re.findall(r"((?:[a-z0-9-]+\.)+[a-z]{2,24})", t)
+    if not m:
+        return None
+    host = m[0].strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+# ---------------------------------------------------------------- checks
+
+class Check:
+    def __init__(self, raw):
+        self.raw = raw
+        self.domain = extract_domain(raw)
+        self.findings = []          # (points, text)
+        self.rows = {}              # table rows: name -> (result, points)
+        self.deep = {}              # deep rows
+        self.failed = []            # could not check
+        self.notes = []
+        self.data = {}
+        self.dispute_signals = []
+
+    def add(self, points, text):
+        self.findings.append((points, text))
+
+    # --- 1. punycode
+    def normalize(self):
+        d = self.domain
+        if any(lbl.startswith("xn--") for lbl in d.split(".")):
+            try:
+                uni = d.encode("ascii").decode("idna")
+                self.data["unicode"] = uni
+                self.add(20, f"Punycode domen: `{d}` brauzerdə `{uni}` kimi görünür (homoglyph təqlidi ola bilər)")
+            except Exception:
+                self.data["unicode"] = None
+
+    # --- 2. RDAP
+    def rdap(self):
+        d = registrable(self.domain)
+        try:
+            r = get_json(f"https://rdap.org/domain/{d}", accept="application/rdap+json, application/json")
+        except Exception as e:
+            if "404" in str(e):
+                self.rows["Domen yaşı"] = ("domen qeydiyyatda deyil (mövcud deyil və ya silinib)", 0)
+                self.notes.append("Domen qeydiyyat bazasında yoxdur: ya silinib, ya da heç alınmayıb.")
+                return
+            self.failed.append(f"RDAP/WHOIS ({e}). Bəzi ccTLD-lərdə (.az və s.) RDAP yoxdur — əl ilə WHOIS yoxlayın.")
+            self.rows["Domen yaşı"] = ("yoxlanıla bilmədi", 0)
+            return
+        ev = {e.get("eventAction"): e.get("eventDate") for e in r.get("events", [])}
+        created = parse_date(ev.get("registration"))
+        expires = parse_date(ev.get("expiration"))
+        registrar = "?"
+        for ent in r.get("entities", []):
+            if "registrar" in ent.get("roles", []):
+                for item in (ent.get("vcardArray") or [None, []])[1]:
+                    if item and item[0] == "fn":
+                        registrar = item[3]
+        self.data.update(created=created, expires=expires, registrar=registrar,
+                         status=", ".join(r.get("status", [])))
+        pts = 0
+        if created:
+            age = (now() - created).days
+            self.data["age_days"] = age
+            if age < 30:
+                pts = 25
+                self.add(25, f"Domen çox gəncdir: {age} gün (yaradılıb {created:%Y-%m-%d})")
+            elif age < 180:
+                pts = 10
+                self.add(10, f"Domen gəncdir: {age} gün (yaradılıb {created:%Y-%m-%d})")
+            self.rows["Domen yaşı"] = (f"{age} gün (yaradılıb: {created:%Y-%m-%d}, bitir: "
+                                       f"{expires:%Y-%m-%d})" if expires else f"{age} gün", pts)
+        else:
+            self.rows["Domen yaşı"] = ("qeydiyyat tarixi tapılmadı", 0)
+        reg_pts = 0
+        if created and expires and (expires - created).days <= 400:
+            reg_pts = 5
+            self.add(5, "Domen cəmi 1 illik qeydiyyatdan keçib")
+        self.rows["Registrar / WHOIS"] = (f"{registrar}; status: {self.data['status'] or '—'}", reg_pts)
+
+    # --- 3. DNS (system resolver + nslookup; works on corporate networks)
+    def _nslookup(self, rtype):
+        import subprocess
+        try:
+            p = subprocess.run(["nslookup", f"-type={rtype}", self.domain], capture_output=True,
+                               text=True, timeout=20, errors="replace")
+        except Exception:
+            return None
+        txt = p.stdout
+        if rtype == "NS":
+            return sorted({m.lower().rstrip(".") for m in re.findall(r"nameserver\s*=\s*(\S+)", txt)})
+        if rtype == "MX":
+            return sorted({m.lower().rstrip(".") for m in re.findall(r"mail exchanger\s*=\s*(\S+)", txt)})
+        return []
+
+    def dns(self):
+        out = {}
+        try:
+            infos = socket.getaddrinfo(self.domain, 443, socket.AF_INET, socket.SOCK_STREAM)
+            out["A"] = sorted({i[4][0] for i in infos})
+            a_ok = True
+        except socket.gaierror:
+            out["A"], a_ok = [], True       # resolver answered: no such host
+        except Exception as e:
+            out["A"], a_ok = [], False
+            self.failed.append(f"DNS A ({e})")
+        for t in ("NS", "MX"):
+            r = self._nslookup(t)
+            if r is None:
+                self.failed.append(f"DNS {t} (nslookup işləmədi)")
+                r = []
+            out[t] = r
+        self.data["dns"] = out
+        a = out.get("A", [])
+        ns = out.get("NS", []) or []
+        host = "Cloudflare (real host gizlidir)" if any("cloudflare" in n for n in ns) else ", ".join(ns[:2]) or "—"
+        mx = ", ".join(out.get("MX", [])[:3]) or "MX yoxdur"
+        if a_ok and not a:
+            self.notes.append("Domen IP-yə resolve olmur (sayt bağlı və ya silinib ola bilər).")
+        self.rows["DNS / Hosting"] = (f"A: {', '.join(a[:3]) or 'yoxdur'}; NS: {host}; MX: {mx}", 0)
+
+    # --- 4a. live TLS certificate
+    def tls(self):
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((self.domain, 443), timeout=15) as s:
+                with ctx.wrap_socket(s, server_hostname=self.domain) as ss:
+                    cert = ss.getpeercert()
+            issuer = dict(x[0] for x in cert.get("issuer", ()))
+            org = issuer.get("organizationName", issuer.get("commonName", "?"))
+            if any(p in org.lower() for p in PROXY_ISSUERS):
+                self.data["tls"] = {"error": f"korporativ SSL inspection ({org}) — saytın real sertifikatı "
+                                             f"görünmür, crt.sh tarixçəsinə baxın"}
+                return
+            nb = parse_date(cert.get("notBefore"))
+            self.data["tls"] = {"issuer": org,
+                                "not_before": nb, "not_after": parse_date(cert.get("notAfter"))}
+        except ssl.SSLCertVerificationError as e:
+            self.data["tls"] = {"error": f"etibarsız sertifikat: {e.verify_message}"}
+            self.add(10, f"SSL sertifikatı etibarsızdır ({e.verify_message})")
+        except Exception as e:
+            self.data["tls"] = {"error": str(e)}
+
+    # --- 4b. crt.sh history
+    def crtsh(self):
+        d = registrable(self.domain)
+        certs = None
+        for _ in range(2):
+            try:
+                certs = get_json(f"https://crt.sh/?q={d}&output=json", timeout=60)
+                break
+            except Exception as e:
+                err = e
+        live = self.data.get("tls", {})
+        live_txt = (f"hazırkı: {live.get('issuer')} ({live['not_before']:%Y-%m-%d}-dən)"
+                    if live.get("not_before") else f"hazırkı: {live.get('error', '?')}")
+        if certs is None:
+            self.failed.append(f"crt.sh SSL tarixçəsi ({err})")
+            self.rows["SSL tarixçəsi"] = (live_txt + "; crt.sh cavab vermədi", 0)
+            return
+        firsts = sorted(parse_date(c.get("not_before")) for c in certs if c.get("not_before"))
+        names = sorted({n.strip().lower() for c in certs for n in c.get("name_value", "").split("\n") if n.strip()})
+        subs = sorted({n[:-len(d)].rstrip(".") for n in names if n.endswith(d) and n != d} - {"", "*", "www"})
+        pts = 0
+        first = firsts[0] if firsts else None
+        if first and (now() - first).days < 30:
+            pts += 10
+            self.add(10, f"İlk SSL sertifikatı cəmi {(now() - first).days} gün əvvəl verilib")
+        bad_subs = [s for s in subs if any(w in re.split(r"[.\-]", s) for w in SUSPICIOUS_SUBS)]
+        if bad_subs:
+            pts += 10
+            self.add(10, f"Şübhəli subdomainlər: {', '.join(bad_subs[:8])}")
+        self.data["subdomains"] = subs
+        self.data["first_cert"] = first
+        self.data["bad_subs"] = bad_subs
+        ssl_txt = f"{live_txt}; ilk sertifikat: {first:%Y-%m-%d}" if first else live_txt
+        ssl_txt += f"; {len(certs)} sertifikat; subdomainlər: {', '.join(subs[:12]) or '—'}"
+        self.rows["SSL tarixçəsi"] = (ssl_txt, pts)
+
+    # --- 5. typosquatting / brand
+    def brand(self):
+        d = registrable(self.domain)
+        label = d.split(".")[0]
+        tld = d.split(".")[-1]
+        norm = label.replace("rn", "m").replace("vv", "w").replace("0", "o").replace("1", "l")
+        tokens = [t for t in re.split(r"[^a-z0-9]", label) if t]
+        found = []
+        for b, official in BRANDS.items():
+            if d in official:
+                self.data["is_official_brand"] = b
+                continue
+            hit = False
+            if b in tokens or (len(b) >= 5 and (b in label.replace("-", "") or b in norm.replace("-", ""))):
+                hit = True
+            elif len(b) >= 5 and any(levenshtein(t, b) == 1 for t in tokens + [norm.replace("-", "")]):
+                hit = True
+            if hit:
+                found.append(b)
+        pts = 0
+        txt = []
+        if found:
+            pts += 30
+            self.add(30, f"Brend təqlidi ola bilər: domen `{', '.join(found)}` brendinə bənzəyir, amma rəsmi domen deyil")
+            txt.append("bənzəyir: " + ", ".join(found))
+            if norm != label:
+                pts += 20
+                self.add(20, f"Hərf əvəzlənməsi (typosquatting): `{label}` → `{norm}`")
+        bait = [w for w in tokens if w in BAIT_WORDS]
+        if bait and found:
+            txt.append("tələ sözləri: " + ", ".join(bait))
+        if tld in CHEAP_TLDS:
+            pts += 5
+            self.add(5, f"Ucuz / tez-tez sui-istifadə olunan TLD: .{tld}")
+            txt.append(f"TLD .{tld} riskli")
+        self.rows["Brend təqlidi / TLD"] = ("; ".join(txt) or "brend təqlidi tapılmadı", pts)
+
+    # --- 6. page content (static HTML only)
+    def content(self):
+        url = f"https://{self.domain}/"
+        try:
+            status, final, body = http_get(url)
+        except Exception as e:
+            try:
+                status, final, body = http_get(f"http://{self.domain}/")
+            except Exception:
+                self.failed.append(f"Sayt açılmadı ({e}). Phishing saytlar tez bağlanır — bu özü də siqnaldır.")
+                self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
+                return
+        self.data["final_url"] = final
+        self.data["html"] = body
+        final_host = urllib.parse.urlparse(final).hostname or ""
+        title = html.unescape((re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S) or [None, ""])[1]).strip()
+        self.data["title"] = re.sub(r"\s+", " ", title)[:150]
+        pts = 0
+        txt = [f"HTTP {status}, başlıq: \"{self.data['title'] or '—'}\""]
+        if status in (403, 503) and "cloudflare" in body.lower():
+            self.notes.append("Sayt bot qorumasına görə skriptə məzmunu göstərmədi — brauzerdə əl ilə baxın.")
+        if registrable(final_host) != registrable(self.domain):
+            pts += 10
+            self.add(10, f"Sayt başqa domenə yönləndirir: {final_host}")
+            txt.append(f"yönləndirmə → {final_host}")
+
+        # forms
+        inputs = re.findall(r"<input\b[^>]*>", body, re.I)
+        attrs = " ".join(inputs)
+        has_card = bool(CARD_FIELD.search(attrs))
+        has_cvv = bool(CVV_FIELD.search(attrs))
+        has_otp = bool(OTP_FIELD.search(attrs))
+        has_pin = bool(PIN_FIELD.search(attrs))
+        has_pwd = 'type="password"' in attrs.lower() or "type='password'" in attrs.lower()
+        counted = self.data.setdefault("counted", set())
+        if has_card and (has_otp or has_pin or has_cvv and has_otp):
+            pts += 40
+            counted.add("card_otp")
+            self.add(40, "Saytda kart nömrəsi ilə yanaşı OTP / PIN istəyən forma var (klassik phishing)")
+            txt.append("kart + OTP/PIN forması")
+        elif has_card or has_cvv:
+            txt.append("kart sahələri var")
+            self.data["own_card_form"] = True
+        if has_pwd and self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30:
+            pts += 10
+            counted.add("pwd")
+            self.add(10, "Brend təqlid edən saytda login/parol forması var")
+        if BAIT_TEXT.search(body):
+            pts += 10
+            counted.add("bait")
+            m = BAIT_TEXT.search(body).group(0)
+            self.add(10, f"Tələ mətni tapıldı: \"{m}\"")
+        # apk / messenger
+        if re.search(r"href=[\"'][^\"']+\.apk\b", body, re.I) or re.search(r"href=[\"'][^\"']+\.exe\b", body, re.I):
+            pts += 15
+            counted.add("apk")
+            self.add(15, "Saytda APK / EXE yükləmə linki var")
+            txt.append("APK/EXE linki")
+        messengers = re.findall(r"(t\.me/|wa\.me/|api\.whatsapp\.com)", body, re.I)
+        # legal / contact
+        legal_links = self._legal_links(body, final)
+        legal_text, raw_html = "", body
+        for link in legal_links[:4]:
+            try:
+                st, _, b = http_get(link, timeout=20)
+                if st == 200:
+                    raw_html += "\n" + b
+                    legal_text += "\n" + re.sub(r"<[^>]+>", " ", b)
+            except Exception:
+                pass
+        plain = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S | re.I)
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", plain))
+        all_text = plain + "\n" + html.unescape(legal_text)
+        self.data["legal_text"] = re.sub(r"\s+", " ", html.unescape(legal_text))
+        companies = []
+        for c in COMPANY_RE.findall(all_text):
+            c = re.sub(r"\s+", " ", c).strip(" .,")
+            c = re.sub(r"^(?:(?:The|This|That|Our|Welcome|Copyright|Platform|Service|Services|App|By|With|"
+                       r"Contact|Terms|Privacy|Policy|Agreement|All|Rights|Reserved)\s+)+", "", c)
+            words = c.split()
+            while len(words) > 2 and words[0].isupper() and len(words[0]) > 1:   # drop SHOUTED legal text
+                words.pop(0)
+            c = " ".join(words)
+            if 3 < len(c) < 60 and c not in companies:
+                companies.append(c)
+        # keep the shortest form: "AND Wiseport Ltd" -> "Wiseport Ltd"
+        companies = [c for c in companies if not any(o != c and c.endswith(" " + o) for o in companies)]
+        third_party = ("apple", "google", "meta platforms", "facebook", "microsoft", "amazon", "stripe",
+                       "paypal", "cloudflare", "visa", "mastercard")
+        companies = [c for c in companies if not c.lower().startswith(third_party)]
+        cf = []
+        for hexs in re.findall(r"data-cfemail=[\"']([0-9a-fA-F]+)[\"']", raw_html) + \
+                re.findall(r"email-protection#([0-9a-fA-F]+)", raw_html):
+            try:
+                k = int(hexs[:2], 16)
+                cf.append("".join(chr(int(hexs[i:i + 2], 16) ^ k) for i in range(2, len(hexs), 2)))
+            except ValueError:
+                pass
+        mail_src = all_text + "\n" + " ".join(re.findall(r"mailto:([^\"'?>\s]+)", raw_html, re.I) + cf)
+        emails = sorted({e for e in EMAIL_RE.findall(mail_src)
+                         if not e.lower().endswith((".png", ".jpg", ".webp", ".svg", ".gif"))
+                         and "sentry" not in e.lower() and "example" not in e.lower()})
+        low = all_text.lower()
+        countries = [k for k, words in COUNTRY_HINTS.items() if any(w in low for w in words)]
+        self.data.update(companies=companies[:5], emails=emails[:6], countries=countries,
+                         legal_pages=legal_links[:4])
+        if not companies and not emails:
+            pts += 10
+            self.add(10, "Şirkət adı və əlaqə məlumatı tapılmadı")
+        if messengers and not emails:
+            pts += 15
+            self.add(15, "Əlaqə yalnız Telegram / WhatsApp vasitəsilədir")
+        txt.append("şirkət: " + (", ".join(companies[:2]) or "tapılmadı"))
+        txt.append("e-poçt: " + (", ".join(emails[:3]) or "tapılmadı"))
+        if countries:
+            txt.append("ölkə işarəsi: " + ", ".join(countries))
+        if SUBSCRIPTION_TEXT.search(all_text):
+            self.dispute_signals.append("abunəlik / trial modeli (saytda subscription, trial, auto-renew sözləri)")
+        self.rows["Saytın məzmunu"] = ("; ".join(txt), pts)
+
+    # --- 6b. full page in headless Edge (JavaScript runs in an isolated temp profile) + screenshot
+    def render(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import tempfile
+        url = self.data.get("final_url") or f"https://{self.domain}/"
+        if not self.data.get("dns", {}).get("A"):
+            self.data["render_note"] = "sayt resolve olmur — render edilmədi"
+            return
+        if not edge_path():
+            self.failed.append("Edge tapılmadı — tam səhifə (JavaScript) yoxlanmadı")
+            return
+        tmpdir = Path(tempfile.gettempdir())
+        for old in tmpdir.glob("mc_*.png"):                     # clean screenshots older than 1 day
+            try:
+                if dt.datetime.now().timestamp() - old.stat().st_mtime > 86400:
+                    old.unlink()
+            except Exception:
+                pass
+        png = tmpdir / f"mc_{re.sub(r'[^a-z0-9]', '_', self.domain)}_{dt.datetime.now():%H%M%S}.png"
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_dom = ex.submit(edge_run, url, "dom")
+            f_shot = ex.submit(edge_run, url, "shot", str(png))
+            try:
+                dom = f_dom.result()
+            except Exception as e:
+                dom = ""
+                self.failed.append(f"Tam səhifə render ({e})")
+            try:
+                self.data["screenshot"] = f_shot.result()
+            except Exception as e:
+                self.failed.append(f"Screenshot ({e})")
+        if not dom or len(dom) < 200:
+            return
+        self.data["dom"] = dom
+        self._scan_dom(dom, "ana səhifə")
+
+    def _scan_dom(self, dom, where):
+        """Checks a JavaScript-rendered page; adds only what the static check did not already count."""
+        counted = self.data.setdefault("counted", set())
+        inputs = " ".join(re.findall(r"<input\b[^>]*>", dom, re.I))
+        has_card = bool(CARD_FIELD.search(inputs))
+        has_cvv = bool(CVV_FIELD.search(inputs))
+        has_otp = bool(OTP_FIELD.search(inputs))
+        has_pin = bool(PIN_FIELD.search(inputs))
+        if has_card and (has_otp or has_pin) and "card_otp" not in counted:
+            counted.add("card_otp")
+            self.add(40, f"Tam səhifədə ({where}) kart nömrəsi + OTP / PIN forması var (klassik phishing)")
+        elif has_card or has_cvv:
+            self.data["own_card_form"] = True
+            self.data.setdefault("card_form_where", where)
+        if "bait" not in counted and BAIT_TEXT.search(dom):
+            counted.add("bait")
+            self.add(10, f"Tam səhifədə tələ mətni: \"{BAIT_TEXT.search(dom).group(0)}\"")
+        if "apk" not in counted and re.search(r"href=[\"'][^\"']+\.(apk|exe)\b", dom, re.I):
+            counted.add("apk")
+            self.add(15, f"Tam səhifədə ({where}) APK / EXE yükləmə linki var")
+        if "pwd" not in counted and re.search(r"type=[\"']password", inputs, re.I) \
+                and self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30:
+            counted.add("pwd")
+            self.add(10, "Brend təqlid edən saytda login/parol forması var")
+        if SUBSCRIPTION_TEXT.search(dom) and not self.dispute_signals:
+            self.dispute_signals.append("abunəlik / trial modeli (səhifədə subscription, trial, auto-renew sözləri)")
+
+    def _legal_links(self, body, base):
+        links = []
+        for href in re.findall(r"href=[\"']([^\"'#]+)[\"']", body, re.I):
+            if re.search(r"(terms|privacy|legal|about|contact|imprint|impressum|policy|refund)", href, re.I):
+                full = urllib.parse.urljoin(base, href)
+                host = urllib.parse.urlparse(full).hostname or ""
+                if registrable(host) == registrable(self.domain) and full not in links:
+                    links.append(full)
+        return links
+
+    # --- 7. urlscan (search only, never submit)
+    def urlscan(self):
+        d = registrable(self.domain)
+        try:
+            j = get_json(f"https://urlscan.io/api/v1/search/?q=domain:{d}&size=50")
+        except Exception as e:
+            self.failed.append(f"urlscan.io axtarışı ({e})")
+            self.rows["Reputasiya (urlscan)"] = ("yoxlanıla bilmədi", 0)
+            return
+        res = j.get("results", [])
+        mal = [r for r in res if (r.get("verdicts") or {}).get("malicious")]
+        times = sorted(r["task"]["time"][:10] for r in res if r.get("task", {}).get("time"))
+        pts = 0
+        if mal:
+            pts = 30
+            self.add(30, f"urlscan.io-da {len(mal)} skan 'malicious' kimi işarələnib")
+        self.data["urlscan_bad"] = bool(mal)
+        self.rows["Reputasiya (urlscan)"] = (
+            f"{j.get('total', 0)} köhnə skan" + (f", ilk: {times[0]}" if times else "") +
+            f", malicious: {len(mal)}", pts)
+
+    # ------------------------------------------------------------ v2 checks
+
+    def _official_brand(self):
+        d = registrable(self.domain)
+        for brand, doms in OFFICIAL_SITES.items():
+            if d in doms:
+                return brand
+        return None
+
+    # 1. open phishing feeds (checked locally)
+    def feeds(self):
+        try:
+            sets = feed_sets()
+        except Exception as e:
+            self.failed.append(f"Phishing bazaları ({e})")
+            return
+        if not any(sets.values()):
+            self.failed.append("Phishing bazaları yüklənmədi (internet / proxy)")
+            self.rows["Phishing bazaları"] = ("yüklənmədi", 0)
+            return
+        host = self.domain.lower()
+        reg = registrable(host)
+        hits = [n for n, s in sets.items() if host in s or reg in s]
+        sizes = ", ".join(f"{n}: {len(s):,}" for n, s in sets.items() if s)
+        self.data["feed_hits"] = hits
+        if hits:
+            self.add(60, f"Domen açıq phishing bazalarında var: {', '.join(hits)}")
+            self.rows["Phishing bazaları"] = (f"TAPILDI: {', '.join(hits)} ({sizes} domen)", 60)
+        else:
+            self.rows["Phishing bazaları"] = (f"tapılmadı ({sizes} domen yoxlandı)", 0)
+
+    # 3. hosting network (IP RDAP) + registrar
+    def hosting(self):
+        ips = self.data.get("dns", {}).get("A", [])
+        pts, txt = 0, []
+        reg = (self.data.get("registrar") or "").lower()
+        if reg and any(r in reg for r in RISKY_REGISTRARS):
+            pts += 5
+            self.add(5, f"Phishing-də tez-tez istifadə olunan registrar: {self.data.get('registrar')}")
+            txt.append("registrar riskli")
+        if ips:
+            try:
+                j = get_json(f"https://rdap.org/ip/{ips[0]}", accept="application/rdap+json, application/json")
+                net = j.get("name") or "?"
+                country = j.get("country") or ""
+                org = ""
+                for ent in j.get("entities", []):
+                    for item in (ent.get("vcardArray") or [None, []])[1]:
+                        if item and item[0] == "fn":
+                            org = org or item[3]
+                self.data["network"] = {"name": net, "org": org, "country": country}
+                txt.insert(0, f"{org or net} ({net}{', ' + country if country else ''})")
+                blob = f"{net} {org}".lower()
+                if any(h in blob for h in RISKY_HOSTING):
+                    pts += 10
+                    self.add(10, f"Riskli / ucuz VPS hosting: {org or net}")
+                    txt.append("riskli hosting")
+            except Exception as e:
+                self.failed.append(f"IP şəbəkə məlumatı ({e})")
+        emails = self.data.get("emails") or []
+        if emails and all(e.lower().split("@")[-1] in FREE_MAIL for e in emails):
+            pts += 10
+            self.add(10, f"Şirkət əlaqəsi yalnız pulsuz poçtdur: {', '.join(emails[:2])}")
+            txt.append("pulsuz e-poçt")
+        if txt:
+            self.rows["Hosting şəbəkəsi"] = ("; ".join(txt), pts)
+
+    # 2. bank / scheme brand in page content + favicon match
+    def brand_content(self):
+        import hashlib
+        official = self._official_brand()
+        if official:
+            return
+        page = (self.data.get("html") or "") + "\n" + (self.data.get("dom") or "")
+        if not page.strip():
+            return
+        pts, txt = 0, []
+        title = self.data.get("title", "")
+        plain = re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ", page,
+                                               flags=re.S | re.I))
+        brand_counted = self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30
+        m_title = BRAND_TEXT.search(title)
+        m_text = BRAND_TEXT.search(plain)
+        has_form = bool(re.search(r"<input\b[^>]*(card|cvv|cvc|otp|sms|pin|password|login|iban|pan)", page, re.I))
+        if m_title and not brand_counted:
+            pts += 30
+            self.add(30, f"Səhifə başlığında bank / scheme adı var, domen rəsmi deyil: \"{m_title.group(0)}\"")
+            txt.append(f"başlıqda: {m_title.group(0)}")
+        elif m_text and has_form and not brand_counted:
+            pts += 20
+            self.add(20, f"Səhifədə \"{m_text.group(0)}\" adı və məlumat forması var, domen rəsmi deyil")
+            txt.append(f"mətndə: {m_text.group(0)} + forma")
+        elif m_text:
+            txt.append(f"mətndə adı keçir: {m_text.group(0)} (forma yoxdur — zəif siqnal)")
+        m3 = THREEDS_TEXT.search(plain)
+        if m3 and has_form:
+            pts += 30
+            self.add(30, f"Sayt 3-D Secure (\"{m3.group(0)}\") səhifəsini təqlid edir — real merchant 3DS səhifəsini "
+                         f"öz domenində göstərmir")
+            txt.append(f"3DS təqlidi: {m3.group(0)}")
+        # favicon
+        try:
+            fav = favicon_bytes(self.domain, self.data.get("html"))
+            if fav:
+                h = hashlib.sha256(fav).hexdigest()
+                brand = official_favicons().get(h)
+                if brand:
+                    pts += 30
+                    self.add(30, f"Saytın ikonu (favicon) {brand}-ın rəsmi ikonu ilə eynidir — brend təqlidi")
+                    txt.append(f"favicon = {brand}")
+        except Exception as e:
+            self.failed.append(f"Favicon müqayisəsi ({e})")
+        self.rows["Brend (məzmun / favicon)"] = ("; ".join(txt) or "bank / scheme təqlidi tapılmadı", pts)
+
+    # 4. fake shop signals + cloaking
+    def fakeshop(self):
+        static = self.data.get("html") or ""
+        dom = self.data.get("dom") or ""
+        page = static + "\n" + dom
+        if not page.strip():
+            return
+        pts, txt = 0, []
+        plain = re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ", page,
+                                               flags=re.S | re.I))
+        age = self.data.get("age_days")
+        young = age is not None and age < 180
+        discounts = DISCOUNT_RE.findall(plain)
+        urgency = URGENCY_RE.search(plain)
+        if len(discounts) >= 2 and young:
+            pts += 15
+            self.add(15, f"Gənc domendə hədsiz endirimlər ({len(discounts)} yerdə 70–99%)")
+            txt.append("hədsiz endirim")
+        if urgency and young:
+            pts += 5
+            self.add(5, f"Saxta tələsdirmə mətni: \"{urgency.group(0)}\"")
+            txt.append("tələsdirmə")
+        if CRYPTO_RE.search(plain) or re.search(r"(pay|ödə)\w*\s+(only\s+)?(with|by|ilə)?\s*(usdt|bitcoin|crypto)", plain, re.I):
+            pts += 15
+            self.add(15, "Ödəniş kriptovalyuta ilə istənilir (kripto cüzdan ünvanı / USDT)")
+            txt.append("kripto ödəniş")
+        if "cdn.shopify.com" in page and young:
+            txt.append("yeni Shopify mağazası")
+            if discounts:
+                pts += 5
+                self.add(5, "Yeni açılmış Shopify mağazası + böyük endirimlər (saxta mağaza şablonu)")
+        # cloaking: the script (bot) and the browser see different pages
+        if dom and static:
+            st_title = self.data.get("title", "").lower()
+            m = re.search(r"<title[^>]*>(.*?)</title>", dom, re.I | re.S)
+            dom_title = html.unescape(m.group(1)).strip().lower() if m else ""
+            a = set(re.findall(r"[a-zəğıöüşç]{3,}", st_title))
+            b = set(re.findall(r"[a-zəğıöüşç]{3,}", dom_title))
+            static_small = len(re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", static))) < 200
+            if (a and b and not (a & b)) or (static_small and len(dom) > 5000 and not re.search(r"__next|root|app", static, re.I)):
+                pts += 10
+                self.add(10, "Skript və brauzer fərqli səhifə görür (cloaking — bot yoxlamasından gizlənmə)")
+                txt.append("cloaking")
+        self.rows["Saxta mağaza / cloaking"] = ("; ".join(txt) or "əlamət tapılmadı", pts)
+
+    # 6. payment system + how the transaction goes
+    def payment_flow(self):
+        d = self.data
+        base = d.get("final_url", f"https://{self.domain}/")
+        pages = d.get("pay_pages") or [(base, d.get("html", "")), (base, d.get("dom", ""))]
+        src = "\n".join(b or "" for _, b in pages)
+        if not src.strip():
+            d["payment"] = None
+            return
+        # the site's own JavaScript bundles (read as text, never executed): PSP SDKs often load from there
+        bundles, js_text = [], ""
+        for url, b in pages:
+            for s in re.findall(r"<script[^>]+src=[\"']([^\"']+)[\"']", b or "", re.I):
+                full = urllib.parse.urljoin(url, s)
+                host = urllib.parse.urlparse(full).hostname or ""
+                if registrable(host) == registrable(self.domain) and full not in bundles:
+                    bundles.append(full)
+        for js in bundles[:10]:
+            try:
+                st, _, body = http_get(js, timeout=15)
+                if st == 200:
+                    js_text += "\n" + body[:3_000_000]
+            except Exception:
+                pass
+        psps, modes, in_js = {}, [], []
+        for rx, name, mode in PAY_SIGS:
+            if re.search(rx, src, re.I):
+                psps.setdefault(name, mode)
+                if mode:
+                    modes.append(mode)
+            elif js_text and re.search(rx, js_text, re.I):
+                psps.setdefault(name, mode)
+                in_js.append(name)
+                if mode:
+                    modes.append(mode)
+        evidence = []
+        code = src + "\n" + js_text
+        for rx, name, mode, why in CODE_SIGS:
+            if re.search(rx, code):
+                psps.setdefault(name, mode)
+                evidence.append(why)
+                if mode:
+                    modes.append(mode)
+                if not re.search(rx, src) and name not in in_js:
+                    in_js.append(name)
+        prov = PROVIDER_RE.search(code)
+        if prov:
+            val = prov.group(1).lower()
+            name = next((n for n in PSP_INFO if n.lower().split()[0].split(".")[0] == val.split(".")[0]), None)
+            evidence.insert(0, f"kodda ödəniş provayderi açıq yazılıb: PAYMENT_PROVIDER = \"{prov.group(1)}\"")
+            if name:
+                psps.setdefault(name, None)
+                psps = {name: psps[name], **{k: v for k, v in psps.items() if k != name}}   # declared one first
+        if js_text and re.search(r"applepaysession|apple[_-]?pay", js_text, re.I):
+            in_js.append("Apple Pay")
+        if js_text and re.search(r"pay\.google\.com|google[_-]?pay", js_text, re.I):
+            in_js.append("Google Pay")
+        for name in d.get("psp", []):                      # from payment_and_tracking (domains / names in code)
+            clean = name.replace(" (kodda adı keçir)", "")
+            if clean not in psps and not name.endswith("(kodda adı keçir)"):
+                psps[clean] = None
+        weak = [n.replace(" (kodda adı keçir)", "") for n in d.get("psp", []) if n.endswith("(kodda adı keçir)")
+                and n.replace(" (kodda adı keçir)", "") not in psps]
+        for w in PSP_WORDS.findall(js_text):
+            nm = next((n for n in PSP_INFO if n.lower() == w.lower()), w.capitalize())
+            if nm not in psps and nm not in weak:
+                weak.append(nm)
+        low = src.lower()
+        methods = [lbl for lbl, rx in PAY_METHODS if re.search(rx, low)]
+        methods += [m for m in ("Apple Pay", "Google Pay") if m in in_js and m not in methods]
+        sub = d.get("subscription") or {}
+        if sub.get("iap"):
+            methods.append("App Store (Apple In-App)")
+        if d.get("own_card_form") and not psps:
+            capture = "own"
+        elif modes:
+            capture = next(m for m in ("iframe", "overlay", "redirect") if m in modes)
+        else:
+            capture = None
+        threeds = bool(THREEDS_CODE.search(src))
+        mor = [n for n in psps if PSP_INFO.get(n, ("",))[0].startswith("Merchant of Record")]
+        declared = [n for n in psps if prov and n.lower().split()[0].split(".")[0] == prov.group(1).lower().split(".")[0]]
+        main = (declared or mor or [n for n in psps if PSP_INFO.get(n, ("",))[0].startswith(("PSP", "Payment gateway"))]
+                or list(psps) or [None])[0]
+        info = PSP_INFO.get(main, ("—", "", "merchant-ın adı"))
+
+        card_psp = main and PSP_INFO.get(main, ("",))[0].startswith(("PSP", "Payment gateway", "Merchant of Record", "E-commerce"))
+        if card_psp and not {"Visa", "Mastercard"} & set(methods):
+            methods.insert(0, f"Kart ({main} vasitəsilə)")
+        steps = []
+        if methods:
+            steps.append("Müştəri ödəyir: " + ", ".join(methods))
+        steps.append("Kart məlumatı daxil edilir: " + CAPTURE_TXT[capture])
+        if capture == "own":
+            steps.append("Əməliyyat getmir: kart məlumatı saytın öz serverinə gedir — fırıldaqçı onu sonra başqa "
+                         "merchant-da istifadə edə bilər (PSP yoxdur)")
+        elif main:
+            chain = f"{main} ({info[0].replace(' (MoR)', '')})"
+            if main in ("Primer", "Chargebee", "Recurly"):
+                chain += " → arxadakı PSP"
+            steps.append(f"Əməliyyat gedir: {chain} → acquirer bank → Visa / Mastercard → issuer (ABB)")
+        else:
+            steps.append("Əməliyyat gedir: PSP saytdan görünmür → acquirer bank → Visa / Mastercard → issuer (ABB)")
+        if evidence:
+            steps.append("Sübut: " + "; ".join(evidence))
+        if mor:
+            steps.append(f"Diqqət: rəsmi satıcı (Merchant of Record) {mor[0]}-dır, saytın özü deyil")
+        steps.append("3-D Secure: " + ("kodda 3DS inteqrasiyası görünür" if threeds else
+                     "kodda görünmədi — tranzaksiyada ECI ilə yoxlayın"))
+        if sub.get("detected"):
+            steps.append("Abunəlik: ilk ödəniş CIT (müştəri özü, adətən 3DS ilə); sonrakı tutulmalar "
+                         "MIT / recurring — 3DS-siz, müştəri iştirakı olmadan keçir")
+        if sub.get("iap"):
+            steps.append("Tətbiq içində ödənişlər Apple vasitəsilə: çıxarışda APPLE.COM/BILL görünür, merchant Apple olur")
+        steps.append("Çıxarışda gözlənilən ad: " + (info[2] if main else "merchant-ın adı (PSP bilinmir)"))
+
+        d["payment"] = {"psps": [(n + (" (JS kodunda)" if n in in_js else ""), PSP_INFO.get(n, ("—", "", ""))[0],
+                                  PSP_INFO.get(n, ("", "", ""))[1]) for n in psps],
+                        "bundles": len(bundles[:10]), "evidence": evidence,
+                        "weak": weak, "main": main, "methods": methods, "capture": capture,
+                        "capture_txt": CAPTURE_TXT[capture], "threeds": threeds, "mor": mor, "steps": steps,
+                        "check": "Way4-də yoxla: acquirer BIN / ölkə, MCC, ECI (05/06/07 = 3DS nəticəsi), "
+                                 "POS entry mode, recurring / MIT flag, descriptor"}
+
+    # 5. subscription model + prices charged per period
+    def subscription(self):
+        d = self.data
+        sources = [("sayt", _plain(d.get("html"))), ("sayt (tam səhifə)", _plain(d.get("dom"))),
+                   ("Terms / Privacy", d.get("legal_text", ""))]
+        sources += [("ödəniş səhifəsi", _plain(h)) for h in d.get("funnel_html", [])]
+        plans, seen = [], set()
+        for src, text in sources:
+            for p in extract_prices(text, src):
+                key = (p["price"], p["period"], p["trial"])
+                if key not in seen:
+                    seen.add(key)
+                    plans.append(p)
+        iap = []
+        app = d.get("app") or {}
+        if app.get("id") and app.get("official"):
+            try:
+                iap = appstore_iap(app["id"])
+            except Exception as e:
+                self.failed.append(f"App Store qiymətləri ({e})")
+        all_text = " ".join(t for _, t in sources)
+        auto = bool(AUTORENEW_RE.search(all_text))
+        cancel = CANCEL_RE.search(d.get("legal_text", "") or all_text)
+        refund = REFUND_RE.search(all_text)
+        refund_days = int(refund.group(1) or refund.group(3)) if refund else None
+        detected = bool(plans or iap or auto or SUBSCRIPTION_TEXT.search(all_text))
+        signals = []
+        trials = [p for p in plans if p["trial"]]
+        recurring = [p for p in plans if p["monthly"]]
+        max_month = max((p["monthly"] for p in recurring), default=0)
+        if trials and min(p["amount"] for p in trials) < 3 and max_month >= 20:
+            signals.append(f"ucuz trial ({min(trials, key=lambda p: p['amount'])['price']}) sonra yüksək aylıq ödəniş "
+                           f"(~{money(recurring[0]['cur'], max_month)}/ay) — 'trial trap'")
+        if any(p["period"] in ("həftə", "gün") and not p["trial"] for p in plans):
+            signals.append("həftəlik / günlük ödəniş — müştərilər tez-tez fərq etmir")
+        if detected and not plans and not iap:
+            signals.append("abunəlik var, amma qiymət saytda açıq göstərilmir")
+        if detected and not cancel:
+            signals.append("ləğv qaydası tapılmadı")
+        for s in signals:
+            if s not in self.dispute_signals:
+                self.dispute_signals.append(s)
+        if detected and not self.dispute_signals:
+            self.dispute_signals.append("abunəlik modeli")
+        d["subscription"] = {"detected": detected, "plans": plans[:12], "iap": iap[:15], "auto_renew": auto,
+                             "cancel": cancel.group(0).strip().replace("[email protected]", "e-mail")[:220] if cancel else None,
+                             "refund_days": refund_days, "signals": signals}
+        if detected:
+            parts = [f"{len(plans)} plan saytda"] + ([f"{len(iap)} App Store qiyməti"] if iap else [])
+            self.rows["Abunəlik"] = ("var — " + ", ".join(parts) + ("; auto-renew" if auto else "")
+                                     + (f"; refund {refund_days} gün" if refund_days else ""), 0)
+        else:
+            self.rows["Abunəlik"] = ("abunəlik modeli tapılmadı", 0)
+
+    def subscription_summary(self):
+        """Short text: monthly charges, e.g. '$9.99/ay · $4.99/həftə (~$21.62/ay) · trial $0.99 (7 gün)'."""
+        s = self.data.get("subscription") or {}
+        if not s.get("detected"):
+            return None
+        out = []
+        for p in s.get("plans", []):
+            if p["trial"]:
+                out.append(f"trial {p['price']}" + (f" ({p['trial_days']} gün)" if p.get("trial_days") else ""))
+            elif p["period"] == "ay":
+                out.append(f"{p['price']}/ay")
+            elif p["monthly"]:
+                out.append(f"{p['price']}/{p['period']} (~{money(p['cur'], p['monthly'])}/ay)")
+        if s.get("iap"):
+            prices = sorted({pr for _, pr in s["iap"]}, key=lambda x: _amount(re.sub(r"[^\d.,]", "", x)) or 0)
+            out.append("App Store: " + ", ".join(prices))
+        return " · ".join(out) or "qiymət göstərilmir"
+
+    # ------------------------------------------------------------ DEEP
+
+    # D1 payment flow (static) + tracking IDs
+    def payment_and_tracking(self):
+        body = self.data.get("html", "")
+        if not body:
+            self.deep["PSP / ödəniş axını"] = ("sayt açılmadığı üçün yoxlanmadı", 0)
+            self.deep["Tracking ID-lər"] = ("—", 0)
+            return
+        base = self.data.get("final_url", f"https://{self.domain}/")
+        pages = [(base, body)]
+        cand = []
+        for href in re.findall(r"href=[\"']([^\"'#]+)[\"']", body, re.I):
+            if re.search(r"(pricing|plans|checkout|pay|subscribe|buy|cart|start|try|get|premium|order)", href, re.I):
+                full = urllib.parse.urljoin(base, href)
+                host = urllib.parse.urlparse(full).hostname or ""
+                if registrable(host) == registrable(self.domain) and full not in cand and full != base:
+                    cand.append(full)
+        dom = self.data.get("dom")
+        if dom:
+            for href in re.findall(r"href=[\"']([^\"'#]+)[\"']", dom, re.I):
+                if re.search(r"(pricing|plans|checkout|pay|subscribe|buy|cart|start|try|get|premium|order)", href, re.I):
+                    full = urllib.parse.urljoin(base, href)
+                    host = urllib.parse.urlparse(full).hostname or ""
+                    if registrable(host) == registrable(self.domain) and full not in cand and full != base:
+                        cand.append(full)
+            pages.append((base, dom))
+        for link in cand[:5]:
+            try:
+                st, fin, b = http_get(link, timeout=20)
+                if st == 200:
+                    pages.append((fin, b))
+            except Exception:
+                pass
+        # render the first funnel page (pricing / start / checkout) with JavaScript too
+        if dom and cand and edge_path():
+            try:
+                fdom = edge_run(cand[0], "dom")
+                if fdom and len(fdom) > 200:
+                    pages.append((cand[0], fdom))
+                    self._scan_dom(fdom, urllib.parse.urlparse(cand[0]).netloc + urllib.parse.urlparse(cand[0]).path)
+            except Exception as e:
+                self.failed.append(f"Ödəniş səhifəsi render ({e})")
+        psps, ids, third = {}, set(), set()
+        for url, b in pages:
+            for src in re.findall(r"(?:src|href|action)=[\"']([^\"']+)[\"']", b, re.I):
+                host = (urllib.parse.urlparse(urllib.parse.urljoin(url, src)).hostname or "").lower()
+                if not host or registrable(host) == registrable(self.domain):
+                    continue
+                third.add(registrable(host))
+                for dom, name in PSP_DOMAINS.items():
+                    if host == dom or host.endswith("." + dom):
+                        psps.setdefault(name, set()).add(urllib.parse.urlparse(url).path or "/")
+            for m in re.finditer(r"\b(stripe|solidgate|paddle|checkout\.com|adyen|braintree|primer|chargebee|"
+                                 r"recurly|fastspring|xsolla|paypal)\b", b, re.I):
+                name = {"checkout.com": "Checkout.com"}.get(m.group(1).lower(), m.group(1).capitalize())
+                psps.setdefault(name + " (kodda adı keçir)", set())
+            ids.update(TRACKING_RE.findall(b))
+            ids.update("FB:" + x for x in FB_PIXEL_RE.findall(b))
+        self.data["tracking_ids"] = sorted(ids)
+        self.data["funnel_pages"] = [u for u, _ in pages[1:]]
+        self.data["funnel_html"] = [b for _, b in pages[1:]]
+        self.data["pay_pages"] = pages
+        pts = 0
+        if psps:
+            psp_txt = ", ".join(sorted(psps))
+        elif dom:
+            psp_txt = "PSP tapılmadı (ödəniş forması email və ya qeydiyyatdan sonra açılır)"
+        else:
+            psp_txt = "statik HTML-də PSP tapılmadı (ödəniş səhifəsi JavaScript ilə açılır — brauzerdə əl ilə yoxlayın)"
+        if self.data.get("own_card_form") and not psps:
+            pts = 20
+            self.add(20, "Kart sahələri saytın öz formundadır, tanınmış PSP tapılmadı")
+        self.data["psp"] = sorted(psps)
+        self.deep["PSP / ödəniş axını"] = (
+            f"{psp_txt}; yoxlanan səhifələr: {len(pages)}", pts)
+        self.deep["Tracking ID-lər"] = (
+            (", ".join(sorted(ids)) or "tapılmadı") +
+            ("; eyni ID-li başqa saytları axtarmaq üçün aşağıdakı linklərə baxın" if ids else ""), 0)
+
+    # D2 Wayback history
+    def wayback(self):
+        d = registrable(self.domain)
+        try:
+            j = get_json(f"https://web.archive.org/cdx/search/cdx?url={d}&output=json&fl=timestamp,statuscode"
+                         f"&filter=statuscode:200&collapse=timestamp:4", timeout=45)
+        except Exception as e:
+            self.failed.append(f"Wayback Machine ({e})")
+            self.deep["Wayback tarixçəsi"] = ("yoxlanıla bilmədi", 0)
+            return
+        rows = j[1:] if j and j[0] and j[0][0] == "timestamp" else j
+        if not rows:
+            self.deep["Wayback tarixçəsi"] = ("arxivdə snapshot yoxdur", 0)
+            return
+        first_ts = rows[0][0]
+        years = [r[0][:4] for r in rows]
+        old_title = ""
+        try:
+            _, _, b = http_get(f"https://web.archive.org/web/{first_ts}id_/http://{d}/", timeout=40)
+            old_title = re.sub(r"\s+", " ", html.unescape(
+                (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S) or [None, ""])[1])).strip()[:120]
+        except Exception:
+            pass
+        pts = 0
+        cur = self.data.get("title", "")
+        txt = f"ilk snapshot: {first_ts[:4]}-{first_ts[4:6]}-{first_ts[6:8]}; illər: {', '.join(years)}"
+        if old_title:
+            txt += f"; ilk başlıq: \"{old_title}\""
+            a = set(re.findall(r"[a-z]{3,}", old_title.lower()))
+            c = set(re.findall(r"[a-z]{3,}", cur.lower()))
+            if a and c and not (a & c):
+                txt += " — hazırkı başlıqdan tam fərqlidir (domen əvvəl başqa məqsədlə işlənib ola bilər)"
+                if int(first_ts[:4]) >= now().year - 1:
+                    pts = 10
+                    self.add(10, "Domenin məzmunu son 1 ildə başqa biznesə dəyişib (repurposed domain)")
+        self.data["wayback_first"] = first_ts
+        self.deep["Wayback tarixçəsi"] = (txt, pts)
+
+    # D4 App Store
+    def appstore(self):
+        d = registrable(self.domain)
+        label = d.split(".")[0]
+        terms = [label]
+        t = self.data.get("title", "")
+        if t:
+            terms.append(re.split(r"[:|\-–]", t)[0].strip())
+        found = None
+        for term in terms:
+            if not term:
+                continue
+            try:
+                j = get_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+                    {"term": term, "entity": "software", "limit": 15}))
+            except Exception as e:
+                self.failed.append(f"App Store axtarışı ({e})")
+                break
+            for app in j.get("results", []):
+                su = (app.get("sellerUrl") or "").lower()
+                if d in su or label in app.get("trackName", "").lower().replace(" ", ""):
+                    found = app
+                    break
+            if found:
+                break
+        if not found:
+            self.deep["App Store"] = ("bu domenə aid tətbiq tapılmadı", 0)
+            return
+        complaints, total = 0, 0
+        try:
+            r = get_json(f"https://itunes.apple.com/us/rss/customerreviews/page=1/id={found['trackId']}/sortby=mostrecent/json")
+            entries = r.get("feed", {}).get("entry", [])
+            entries = [e for e in entries if "content" in e]
+            total = len(entries)
+            for e in entries:
+                text = e.get("title", {}).get("label", "") + " " + e.get("content", {}).get("label", "")
+                if REVIEW_COMPLAINT.search(text):
+                    complaints += 1
+        except Exception:
+            pass
+        seller_match = d in (found.get("sellerUrl") or "").lower()
+        pts = -15 if seller_match else 0
+        if seller_match:
+            self.add(-15, f"App Store-da rəsmi tətbiq var: \"{found['trackName']}\" (satıcı: {found.get('sellerName')})")
+        self.data["company_from_app"] = found.get("sellerName")
+        self.data["app"] = {"name": found.get("trackName"), "seller": found.get("sellerName"),
+                            "rating": found.get("averageUserRating"), "count": found.get("userRatingCount", 0),
+                            "official": seller_match, "id": found.get("trackId")}
+        rating = found.get("averageUserRating")
+        txt = (f"\"{found['trackName']}\", satıcı: {found.get('sellerName')}, reytinq: "
+               f"{rating:.1f} ({found.get('userRatingCount', 0)} rəy), buraxılış: {found.get('releaseDate', '')[:10]}"
+               if rating else f"\"{found['trackName']}\", satıcı: {found.get('sellerName')}")
+        if total:
+            txt += f"; son {total} ABŞ rəyindən {complaints}-i ödəniş/ləğv şikayətidir"
+            if complaints / total >= 0.25:
+                self.dispute_signals.append(f"App Store rəylərinin {complaints}/{total}-i ödəniş, ləğv, refund şikayətidir")
+        self.deep["App Store"] = (txt, pts)
+
+    # D3 company (links for manual registry check)
+    def company(self):
+        comps = self.data.get("companies", [])
+        app_c = self.data.get("company_from_app")
+        if app_c and app_c not in comps:
+            comps = comps + [app_c]
+        self.data["companies"] = comps
+        countries = self.data.get("countries", [])
+        txt = ("şirkət: " + ", ".join(comps[:3])) if comps else "saytda hüquqi şirkət adı tapılmadı"
+        if countries:
+            txt += f"; ölkə: {', '.join(countries)}"
+        txt += " — reyestrdə əl ilə təsdiqləyin (linklər aşağıda)"
+        self.deep["Şirkət reyestri"] = (txt, 0)
+
+    # ------------------------------------------------------------ score / report
+
+    def score(self):
+        s = sum(p for p, _ in self.findings)
+        age = self.data.get("age_days")
+        if age and age > 3 * 365 and not self.data.get("urlscan_bad") and s < 30:
+            self.add(-20, f"Domen {age // 365} ildən çoxdur aktivdir və mənfi reputasiya tapılmadı")
+            self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
+            s -= 20
+        self.total = s
+        strong = any(p >= 40 for p, _ in self.findings)
+        if strong or s >= 60:
+            self.verdict = "❌ PHISHING / FRAUD (yüksək risk)"
+        elif s >= 30:
+            self.verdict = "⚠️ ŞÜBHƏLİ (əlavə yoxlama)"
+        else:
+            self.verdict = "✅ REAL (aşağı risk)"
+        n = len(self.dispute_signals)
+        self.dispute = "Yüksək" if n >= 2 else "Orta" if n == 1 else "Aşağı"
+
+    def summary(self):
+        """Short, concrete facts for the PDF report."""
+        d = self.data
+        facts = []
+        if d.get("age_days") is not None:
+            y = d["age_days"] / 365
+            age = f"{y:.1f} il" if y >= 1 else f"{d['age_days']} gün"
+            facts.append(("Domen yaşı", f"{age} (qeydiyyat: {d['created']:%d.%m.%Y})"))
+        else:
+            facts.append(("Domen yaşı", self.rows.get("Domen yaşı", ("—", 0))[0]))
+        if d.get("registrar"):
+            facts.append(("Registrar", d["registrar"]))
+        if "feed_hits" in d:
+            facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
+                             else "tapılmadı (OpenPhish, Phishing.Database)"))
+        dns = d.get("dns", {})
+        if dns:
+            ns = dns.get("NS", [])
+            host = "Cloudflare" if any("cloudflare" in n for n in ns) else (ns[0] if ns else "—")
+            net = d.get("network")
+            if net:
+                host = f"{net.get('org') or net.get('name')}{' (' + net['country'] + ')' if net.get('country') else ''}"
+            facts.append(("Hosting / IP", f"{host} · {', '.join(dns.get('A', [])[:2]) or 'IP yoxdur'}"))
+        bc = self.rows.get("Brend (məzmun / favicon)")
+        if bc:
+            facts.append(("Bank brendi (məzmun / ikon)", bc[0]))
+        fs = self.rows.get("Saxta mağaza / cloaking")
+        if fs and fs[1] > 0:
+            facts.append(("Saxta mağaza / cloaking", fs[0]))
+        if d.get("first_cert"):
+            facts.append(("İlk SSL sertifikatı", f"{d['first_cert']:%d.%m.%Y}"))
+        comp = d.get("companies") or []
+        facts.append(("Şirkət", ", ".join(comp[:2]) or "tapılmadı"))
+        if d.get("countries"):
+            facts.append(("Ölkə", ", ".join(d["countries"][:2])))
+        facts.append(("Əlaqə", ", ".join((d.get("emails") or [])[:2]) or "tapılmadı"))
+        app = d.get("app")
+        if app:
+            r = f"{app['rating']:.1f}★ ({app['count']:,} rəy)" if app.get("rating") else ""
+            facts.append(("App Store", f"{app['name']} — {app['seller']} {r}".strip()))
+        if d.get("payment") and d["payment"]["psps"]:
+            facts.append(("Ödəniş sistemi (PSP)", ", ".join(f"{n} ({k})" for n, k, _ in d["payment"]["psps"])))
+        elif "psp" in d:
+            psp = ", ".join(d["psp"]) or ("görünmədi (forma qeydiyyatdan sonra açılır)" if d.get("dom")
+                                         else "statik səhifədə görünmədi")
+            facts.append(("Ödəniş sistemi (PSP)", psp))
+        if d.get("dom"):
+            if "card_otp" in d.get("counted", set()):
+                form = "kart + OTP / PIN forması VAR"
+            elif d.get("own_card_form"):
+                form = f"kart sahələri var ({d.get('card_form_where', 'sayt')})"
+            else:
+                form = "kart / OTP forması yoxdur"
+            facts.append(("Səhifədəki formalar", form))
+        facts.append(("Reputasiya", "phishing kimi işarələnib" if d.get("urlscan_bad") else "mənfi qeyd tapılmadı"))
+        if self.verdict.startswith("❌"):
+            rec = "Merchant/domeni blokla, scheme-ə fraud kimi cavab ver, bu merchant-dan keçən kartları yoxla (CPP)."
+        elif self.verdict.startswith("⚠️"):
+            rec = "Monitorinqə al, Safer Payments-də watchlist/rule qur, tranzaksiya pattern-lərini əl ilə yoxla."
+        else:
+            rec = "Real merchant. Qeyd et və bağla."
+        if self.dispute != "Aşağı":
+            rec += " Abunəlik modelidir: şikayətlər çox vaxt fraud deyil, subscription dispute-dur."
+        reasons = [t for p, t in sorted(self.findings, key=lambda x: -abs(x[0]))[:4]]
+        return {"input": self.raw, "domain": self.domain, "verdict": self.verdict, "score": self.total,
+                "dispute": self.dispute, "found_by_name": getattr(self, "found_by_name", None),
+                "reasons": reasons or ["Risk əlaməti tapılmadı"], "facts": facts, "rec": rec,
+                "failed": len(self.failed), "screenshot": d.get("screenshot"),
+                "subscription": d.get("subscription"), "sub_text": self.subscription_summary(),
+                "payment": d.get("payment"),
+                "analyst": getattr(self, "analyst_verdict", None)}
+
+    def links(self):
+        d = registrable(self.domain)
+        q = urllib.parse.quote
+        out = [
+            f"- VirusTotal: https://www.virustotal.com/gui/domain/{d}",
+            f"- urlscan.io: https://urlscan.io/domain/{d}",
+            f"- ScamAdviser: https://www.scamadviser.com/check-website/{d}",
+            f"- Trustpilot: https://www.trustpilot.com/review/{d}",
+            f"- Google: https://www.google.com/search?q={q(chr(34) + d + chr(34) + ' scam OR fraud OR phishing')}",
+            f"- Wayback: https://web.archive.org/web/*/{d}",
+        ]
+        for tid in self.data.get("tracking_ids", [])[:6]:
+            v = tid.replace("FB:", "")
+            out.append(f"- Tracking ID `{tid}` ilə başqa saytlar: https://www.google.com/search?q={q(chr(34) + v + chr(34))} · "
+                       f"https://publicwww.com/websites/{q(chr(34) + v + chr(34))}/")
+        for c in self.data.get("companies", [])[:3]:
+            out.append(f"- Şirkət `{c}`: OpenCorporates https://opencorporates.com/companies?q={q(c)} · "
+                       f"OpenSanctions https://www.opensanctions.org/search/?q={q(c)}")
+        cs = self.data.get("countries", [])
+        if "Cyprus" in cs:
+            out.append("- Kipr şirkət reyestri: https://efiling.drcor.mcit.gov.cy/DrcorPublic/SearchForm.aspx?sc=0")
+        if "United Kingdom" in cs:
+            out.append("- UK Companies House: https://find-and-update.company-information.service.gov.uk/")
+        if "Estonia" in cs:
+            out.append("- Estoniya reyestri: https://ariregister.rik.ee/eng")
+        return out
+
+    def report(self, deep):
+        ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+        L = []
+        name = self.raw if self.raw.lower().strip() == self.domain else f"{self.raw} ({self.domain})"
+        L.append(f"## Merchant Check: {name}")
+        L.append(f"Tarix: {ts}   Alət: merchant_check.py v{VERSION}   Yoxlayan: ____\n")
+        L.append(f"### Nəticə: {self.verdict} — Risk score: {self.total}")
+        if deep:
+            L.append(f"Dispute riski: **{self.dispute}**" +
+                     (f" — {'; '.join(self.dispute_signals)}" if self.dispute_signals else ""))
+        L.append("\n### Əsas səbəblər")
+        top = sorted(self.findings, key=lambda x: -abs(x[0]))[:6]
+        L += [f"- ({'+' if p > 0 else ''}{p}) {t}" for p, t in top] or ["- Risk əlaməti tapılmadı"]
+        L.append("\n### Yoxlama detalları")
+        L.append("| Yoxlama | Nəticə | Risk |\n|---|---|---|")
+        for k, (v, p) in self.rows.items():
+            L.append(f"| {k} | {v.replace('|', '/')} | {'+' if p > 0 else ''}{p} |")
+        if deep:
+            L.append("\n### Deep analiz")
+            L.append("| Yoxlama | Nəticə | Risk |\n|---|---|---|")
+            for k, (v, p) in self.deep.items():
+                L.append(f"| {k} | {v.replace('|', '/')} | {'+' if p > 0 else ''}{p} |")
+        if self.notes:
+            L.append("\n### Qeydlər")
+            L += [f"- {n}" for n in self.notes]
+        L.append("\n### Tövsiyə")
+        if self.verdict.startswith("❌"):
+            L.append("- Merchant / domeni blok siyahısına əlavə et, scheme-ə (Mastercard/Visa) fraud kimi cavab ver.")
+            L.append("- Bu merchant-dan keçən kartları yoxla (CPP); lazım olsa kartları blokla / reissue et.")
+        elif self.verdict.startswith("⚠️"):
+            L.append("- Monitorinqə al; Safer Payments-də bu merchant üçün rule / watchlist; tranzaksiya pattern-lərini yoxla.")
+            L.append("- Saytı brauzerdə əl ilə (və ya Claude `/merchant-check deep`) yoxla.")
+        else:
+            L.append("- Real merchant görünür; qeyd et və bağla.")
+        if self.dispute != "Aşağı":
+            L.append("- Abunəlik modelli merchant: müştəri şikayətləri çox vaxt unudulmuş abunəlikdəndir — "
+                     "fraud yox, recurring / cancelled subscription dispute kimi bax.")
+        L.append("\n### Əl ilə yoxlanmalı")
+        L.append("- Daxili: Safer Payments / Way4 tarixçəsi (MCC vs sayt, test əməliyyatları, decline / 3DS fail rate, "
+                 "fraud report / chargeback)")
+        L.append("- Ödəniş səhifəsi (JavaScript ilə açılan funnel), şirkət reyestri, sanksiya yoxlaması")
+        L += self.links()
+        L.append("\n### Yoxlanıla bilmədi")
+        L += [f"- {f}" for f in self.failed] or ["- —"]
+        L.append("\n> Avtomatik analizdir. Son qərarı analitik verir. Skript yalnız HTML oxuyur, JavaScript işlətmir və forma doldurmur.")
+        return "\n".join(L) + "\n"
+
+
+# ---------------------------------------------------------------- find domain by merchant name
+
+NOT_MERCHANT = ("facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com",
+                "wikipedia.org", "apple.com", "google.com", "play.google.com", "trustpilot.com",
+                "scamadviser.com", "reddit.com", "tiktok.com", "amazon.com", "bing.com", "duckduckgo.com",
+                "pinterest.com", "glassdoor.com", "crunchbase.com", "opencorporates.com", "bloomberg.com",
+                "yelp.com", "tripadvisor.com", "medium.com", "github.com", "justuseapp.com", "apptail.io",
+                "sikayetvar.com", "joinchargeback.com", "dnb.com", "zoominfo.com", "similarweb.com")
+NAME_STOP = {"llc", "ltd", "limited", "inc", "corp", "gmbh", "mmc", "asc", "the", "com", "www", "co",
+             "net", "org", "online", "payment", "pay", "store", "shop"}
+
+
+def _name_tokens(name):
+    t = re.sub(r"^(paypal|sq|sp|google|apple\.com/bill|amzn|fs|pp|in)\s*\*\s*", "", name.strip(), flags=re.I)
+    toks = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", t)]
+    return [w for w in toks if w not in NAME_STOP and len(w) > 1]
+
+
+def _resolves(domain):
+    try:
+        socket.getaddrinfo(domain, 443, socket.AF_INET, socket.SOCK_STREAM)
+        return True
+    except Exception:
+        return False
+
+
+def find_domain(name):
+    """Merchant name / descriptor -> (best_domain or None, note). Only the name goes to search services."""
+    from concurrent.futures import ThreadPoolExecutor
+    toks = _name_tokens(name)
+    if not toks:
+        return None, "ad boşdur"
+    cand = {}                                   # domain -> score
+
+    def bump(d, s):
+        d = registrable(d.lower())
+        if any(d == x or d.endswith("." + x) for x in NOT_MERCHANT):
+            return
+        cand[d] = cand.get(d, 0) + s
+
+    # 1) web search (DuckDuckGo HTML, no key)
+    try:
+        q = urllib.parse.urlencode({"q": " ".join(toks) + " official site"})
+        _, _, b = http_get(f"https://html.duckduckgo.com/html/?{q}", timeout=20)
+        urls = [urllib.parse.unquote(u) for u in re.findall(r"uddg=([^&\"']+)", b)]
+        seen = []
+        for u in urls:
+            h = urllib.parse.urlparse(u).hostname
+            if h and registrable(h) not in seen:
+                seen.append(registrable(h))
+        for i, d in enumerate(seen[:8]):
+            bump(d, 4 - min(i, 3))              # 4,3,2,1,1...
+    except Exception:
+        pass
+    # 2) App Store seller websites
+    try:
+        j = get_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+            {"term": " ".join(toks), "entity": "software", "limit": 10}))
+        for app in j.get("results", []):
+            su = app.get("sellerUrl") or ""
+            h = urllib.parse.urlparse(su).hostname
+            nm = re.sub(r"[^a-z0-9]", "", (app.get("trackName", "") + app.get("sellerName", "")).lower())
+            if h and any(t in nm for t in toks if len(t) >= 4):
+                bump(h, 3)
+    except Exception:
+        pass
+    # 3) guessed domains from the name
+    joined = "".join(toks)
+    labels = {joined, "-".join(toks), toks[-1], toks[0]}
+    if len(toks) >= 2:
+        labels.add("".join(toks[-2:]))
+    labels = {l for l in labels if len(l) >= 4}
+    guesses = [f"{l}.{t}" for l in labels for t in ("com", "net", "io", "app", "co", "az", "org", "shop")]
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        for d, ok in zip(guesses, ex.map(_resolves, guesses)):
+            if ok:
+                bump(d, 1)
+    if not cand:
+        return None, "uyğun sayt tapılmadı"
+    # name similarity of the domain itself
+    for d in list(cand):
+        lbl = d.split(".")[0].replace("-", "")
+        if lbl == joined:
+            cand[d] += 4
+        elif any(len(t) >= 4 and t in lbl for t in toks):
+            cand[d] += 2
+    # confirm top candidates by page title
+    top = sorted(cand, key=lambda d: -cand[d])[:4]
+
+    def title_hit(d):
+        try:
+            _, _, b = http_get(f"https://{d}/", timeout=15)
+            t = (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S) or [None, ""])[1].lower()
+            t = re.sub(r"[^a-z0-9]", "", t)
+            return sum(1 for x in toks if len(x) >= 3 and x in t)
+        except Exception:
+            return 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for d, hits in zip(top, ex.map(title_hit, top)):
+            cand[d] += 2 * hits
+    best = max(cand, key=lambda d: cand[d])
+    if cand[best] < 5:
+        return None, "inamlı uyğunluq tapılmadı"
+    return best, f"ada görə tapıldı (uyğunluq: {cand[best]})"
+
+
+STEP_NAMES = {
+    "find_domain": "merchant adı → domen axtarışı", "normalize": "target normalize", "rdap": "WHOIS / RDAP lookup",
+    "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
+    "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
+    "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
+    "feeds": "phishing bazaları (OpenPhish, Phishing.Database)", "hosting": "hosting / ASN / registrar",
+    "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
+    "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "Wayback tarixçəsi",
+    "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
+    "subscription": "abunəlik və aylıq qiymətlər",
+    "payment_flow": "ödəniş sistemi və əməliyyat axını",
+}
+
+
+def analyze(raw, deep=True, render=None, on_step=None):
+    """Runs all checks and returns the Check object (no file is written). None if no domain.
+    If the input has no domain, the site is first found by the merchant name.
+    render=True opens the page in headless Edge (JavaScript + screenshot); default from config.json."""
+    if render is None:
+        render = load_config().get("render", True)
+    step_cb = on_step or (lambda name: None)
+    c = Check(raw)
+    if not c.domain:
+        step_cb("find_domain")
+        found, note = find_domain(raw)
+        if not found:
+            return None
+        c.domain = found
+        c.found_by_name = note
+        c.notes.append(f"Sayt ada görə tapıldı: \"{raw}\" → {found}. Düzgün sayt olduğunu yoxlayın.")
+    if not c.domain:
+        return None
+    # Checks run in waves; the checks inside one wave do not depend on each other and run in parallel.
+    waves = [
+        [c.normalize],
+        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds],
+        [c.crtsh, c.hosting] + ([c.render] if render else []) + ([c.wayback, c.appstore] if deep else []),
+        [c.brand_content, c.fakeshop] + ([c.payment_and_tracking, c.company] if deep else []),
+        [c.subscription],
+        [c.payment_flow],
+    ]
+
+    def run_step(step):
+        try:
+            step_cb(step.__name__)
+        except Exception:
+            pass
+        try:
+            step()
+        except Exception as e:
+            c.failed.append(f"{step.__name__}: {e}")
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for wave in waves:
+            list(pool.map(run_step, wave))
+    c.score()
+    return c
+
+
+def run(raw, deep, out_dir):
+    print(f"[*] {raw} yoxlanır{' (deep)' if deep else ''}...")
+    c = analyze(raw, deep)
+    if c is None:
+        print(f"[!] '{raw}' üçün sayt tapılmadı — keçildi.")
+        return None
+    md = c.report(deep)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{c.domain}_{dt.datetime.now():%Y%m%d_%H%M}.md"
+    path.write_text(md, encoding="utf-8")
+    print(f"    {c.verdict} | score {c.total} | report: {path}")
+    return c, path
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    ap = argparse.ArgumentParser(description="Anti-fraud merchant / website check → Markdown report")
+    ap.add_argument("targets", nargs="*", help="domen, URL və ya descriptor (məs. \"ENGLISH LOLASPEAK.COM\")")
+    ap.add_argument("--file", help="hər sətirdə bir domen olan fayl")
+    ap.add_argument("--out", default="reports", help="report qovluğu (default: reports)")
+    ap.add_argument("--quick", action="store_true", help="yalnız əsas yoxlamalar (deep olmadan)")
+    a = ap.parse_args()
+    targets = list(a.targets)
+    if a.file:
+        targets += [l.strip() for l in Path(a.file).read_text(encoding="utf-8").splitlines()
+                    if l.strip() and not l.startswith("#")]
+    if not targets:
+        ap.print_help()
+        return 1
+    out = Path(a.out)
+    results = [r for r in (run(t, not a.quick, out) for t in targets) if r]
+    if len(results) > 1:
+        lines = ["# Merchant Check — xülasə", f"Tarix: {dt.datetime.now():%Y-%m-%d %H:%M}\n",
+                 "| Domen | Nəticə | Score | Report |", "|---|---|---|---|"]
+        lines += [f"| {c.domain} | {c.verdict} | {c.total} | {p.name} |" for c, p in results]
+        sp = out / f"summary_{dt.datetime.now():%Y%m%d_%H%M}.md"
+        sp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"[*] Xülasə: {sp}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
