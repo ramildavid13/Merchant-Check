@@ -1493,6 +1493,63 @@ def tile_values(c):
 
 
 # ---------------------------------------------------------------- actions
+SKEL = {"on": False, "pos": 0.0, "bars": []}
+
+
+def _skel_shape(cv, x0, y0, x1, y1, r):
+    if r <= 0 or IBM:
+        return cv.create_rectangle(x0, y0, x1, y1, width=0)
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1, x0, y1,
+           x0, y1 - r, x0, y0 + r, x0, y0]
+    return cv.create_polygon(pts, smooth=True, width=0)
+
+
+def skeleton_start():
+    """88: grey bars where the reasons will appear, and in the four fact tiles; a soft light wave runs over them."""
+    bg = res_body.cget("bg")
+    skel.configure(bg=bg)
+    skel.delete("all")
+    SKEL["bars"] = []
+    w = max(skel.winfo_width(), 420)
+    SKEL["bars"].append((_skel_shape(skel, 0, 12, 92, 20, 4), 0))
+    for i, frac in enumerate((0.92, 0.74, 0.83)):
+        y = 34 + i * 28
+        SKEL["bars"].append((_skel_shape(skel, 0, y, 34, y + 16, 5), 0))
+        SKEL["bars"].append((_skel_shape(skel, 44, y + 2, 44 + (w - 60) * frac, y + 14, 6), 44))
+    skel.pack(fill="x", pady=(2, 0))
+    for tl in tiles:
+        tl["val"].config(text="▬▬▬▬")
+        tl["sub"].config(text="▬▬▬▬▬▬▬▬")
+    if not SKEL["on"]:
+        SKEL.update(on=True, pos=-0.3)
+        _skel_tick()
+
+
+def _skel_tick():
+    if not SKEL["on"]:
+        return
+    bg = skel.cget("bg")
+    base, hi = blend(INK, bg, 0.07), blend(INK, bg, 0.16)
+    SKEL["pos"] = SKEL["pos"] + 0.035 if SKEL["pos"] < 1.3 else -0.3
+    w = max(skel.winfo_width(), 1)
+    import math
+    for item, x in SKEL["bars"]:
+        k = max(0.0, 1 - abs(x / w - SKEL["pos"]) / 0.35)
+        skel.itemconfigure(item, fill=blend(hi, base, 0.5 - 0.5 * math.cos(math.pi * k)))
+    k = 0.5 - 0.5 * math.cos(math.pi * 2 * SKEL["pos"])
+    tcol = blend(hi, base, k)
+    for tl in tiles:
+        if tl["val"].cget("text").startswith("▬"):
+            tl["val"].config(fg=tcol)
+            tl["sub"].config(fg=tcol)
+    root.after(45, _skel_tick)
+
+
+def skeleton_stop():
+    SKEL["on"] = False
+    skel.pack_forget()
+
+
 def start(event=None):
     raw = entry.get().strip()
     if not raw or ph["on"]:
@@ -1540,6 +1597,7 @@ def start(event=None):
     gauge.start_spin()
     set_tiles([(n, "…", MUTED) for n, _, _ in tile_values_empty()])
     details.pack_forget()
+    root.after_idle(skeleton_start)
     progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
     progress.start(12)
     tick(state["scan"])
@@ -1728,10 +1786,13 @@ def new_search(event=None):
     state.update(check=None, busy=False, raw="", prev=[], scan=state["scan"] + 1, cancel=None, t0=None)
     progress.stop()
     progress.pack_forget()
+    undo_note(entry)
     entry.delete(0, "end")
+    undo_note(entry)                             # Ctrl+Z brings the cleared text back
     entry.config(fg=INK)
     ph["on"] = False
     entry.focus_set()
+    skeleton_stop()
     set_result(LINE, CARD, "Hazırdır", "Saytı və ya adı yazıb Enter basın")
     verdict_lbl.config(fg=ABB)
     sr_box.pack_forget()
@@ -1758,8 +1819,9 @@ def show_reasons(c, tint):
     """Top findings as a short list inside the result card: +40 card + OTP form, −30 official site…"""
     for w in reasons_box.winfo_children():
         w.destroy()
-    pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])[:5]
-    items = pos or sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])[:3]
+    pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])[:4]
+    neg = sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])[:2 if pos else 3]
+    items = pos + neg                            # risks first, then what speaks for the merchant
     if not items:
         reasons_box.pack_forget()
         return
@@ -1848,6 +1910,7 @@ def show(c, err, scan=None, record=True):
     else:
         steps_wrap.pack_forget()
     timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
+    skeleton_stop()
     if c is None:
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
                    err[:90] if err else "Ada uyğun sayt tapılmadı — domeni özünüz yazın")
@@ -2051,6 +2114,9 @@ def build_history(win):
     fill()
     q.focus_set()
     win._refresh = lambda: (data.update(recs=history.load()), fill(), q.focus_set())
+    win._search = q
+    win._export = export
+    win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
 
 
 # ---------------------------------------------------------------- watchlist + updates
@@ -2301,7 +2367,7 @@ def show_net(c):
         net_rows["linked"].config(text=(c.deep.get("Bağlı saytlar (şəbəkə)") or ("tapılmadı",))[0][:160]
                                   if "linked" in d else "yoxlanmadı", fg=INK)
     draw_link_map(c.domain, lk or [])
-    for key, name in (("payid", "Ödəniş hesabları (ID)"), ("hist", "Wayback tarixçəsi"), ("addr", "Ünvan (OpenStreetMap)"),
+    for key, name in (("mcc", "MCC uyğunluğu"), ("payid", "Ödəniş hesabları (ID)"), ("hist", "Wayback tarixçəsi"), ("addr", "Ünvan (OpenStreetMap)"),
                       ("pages", "Saytın səhifələri")):
         v = c.deep.get(name)
         net_rows[key].config(text=v[0][:260] if v else "yoxlanmadı", fg=RED if v and v[1] > 0 else (INK if v else MUTED))
@@ -2528,7 +2594,7 @@ def show_details(c):
     """Details card with two tabs: payment system / subscription."""
     p = (c.data.get("payment") if c else None) or None
     s = (c.data.get("subscription") if c else None) or {}
-    net_info = c is not None and any(k in c.data for k in ("kit", "linked", "sinkhole"))
+    net_info = c is not None and any(k in c.data for k in ("kit", "linked", "sinkhole", "mcc"))
     if not p and not s.get("detected") and not net_info:
         details.pack_forget()
         return
@@ -2809,7 +2875,7 @@ search_box.bind("<Configure>", lambda e: (check_btn.set_height(e.height), clear_
 Tooltip(check_btn, "Yoxla  ·  Enter")
 Tooltip(clear_btn, "Təmizlə, yeni yoxlama  ·  Esc")
 
-PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak"
+PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816"
 ph = {"on": True}
 entry.insert(0, PLACEHOLDER)
 entry.config(fg=MUTED)
@@ -2909,24 +2975,231 @@ def pdf_shortcut():
         make_pdf()
 
 
-SHORTCUTS = {76: focus_search, 80: pdf_shortcut, 72: lambda: show_page("history"),
-             78: lambda: (show_page("check"), new_search()),
-             49: lambda: show_page("check"), 50: lambda: show_page("history"),
-             51: lambda: show_page("watch"), 52: lambda: show_page("settings")}
+# ---------------------------------------------------------------- keyboard shortcuts (any keyboard layout)
+UNDO = {}                                       # Entry -> {"last": text, "back": [...], "fwd": [...]}
+
+
+def _undo_state(w):
+    return UNDO.setdefault(str(w), {"last": "" if (w is entry and ph["on"]) else w.get(), "back": [], "fwd": []})
+
+
+def undo_note(w):
+    """Remember the text of an input field after a change, so Ctrl+Z / Ctrl+Y can walk back and forward."""
+    try:
+        cur = "" if (w is entry and ph["on"]) else w.get()
+    except tk.TclError:
+        return
+    s = _undo_state(w)
+    if cur != s["last"]:
+        s["back"].append(s["last"])
+        del s["back"][:-100]
+        s["fwd"].clear()
+        s["last"] = cur
+
+
+def _entry_set(w, text):
+    if w is entry:
+        ph_in(None)
+    w.delete(0, "end")
+    w.insert(0, text)
+    w.icursor("end")
+    _undo_state(w)["last"] = text
+    w.event_generate("<<UndoMoved>>")
+
+
+def entry_undo(w, redo=False):
+    s = _undo_state(w)
+    undo_note(w)
+    src, dst = (s["fwd"], s["back"]) if redo else (s["back"], s["fwd"])
+    if not src:
+        return
+    dst.append(s["last"])
+    _entry_set(w, src.pop())
+
+
+root.bind_class("Entry", "<KeyPress>", lambda e: root.after_idle(undo_note, e.widget), add="+")
+root.bind_class("Entry", "<<Paste>>", lambda e: root.after_idle(undo_note, e.widget), add="+")
+root.bind_class("Entry", "<<Cut>>", lambda e: root.after_idle(undo_note, e.widget), add="+")
+root.bind_class("Entry", "<FocusIn>", lambda e: _undo_state(e.widget), add="+")
+
+
+def entry_del_word(e):
+    """Ctrl+Backspace: delete the word before the cursor (like Word / browsers)."""
+    w = e.widget
+    i = w.index("insert")
+    s = w.get()[:i]
+    j = len(s.rstrip())
+    while j and not s[j - 1].isspace() and s[j - 1] not in "./-:@":
+        j -= 1
+    if j == i and i:
+        j = i - 1
+    w.delete(j, i)
+    root.after_idle(undo_note, w)
+    return "break"
+
+
+root.bind_class("Entry", "<Control-BackSpace>", entry_del_word)
+
+NAV_HIST = {"back": [], "fwd": [], "moving": False}
+
+
+def nav_go(back=True):
+    """Alt+← / Alt+→ (and Ctrl+Z outside a text field): previous / next page, like a browser."""
+    src, dst = (NAV_HIST["back"], NAV_HIST["fwd"]) if back else (NAV_HIST["fwd"], NAV_HIST["back"])
+    if not src:
+        return
+    dst.append(page_state["current"])
+    NAV_HIST["moving"] = True
+    try:
+        show_page(src.pop())
+    finally:
+        NAV_HIST["moving"] = False
+
+
+def focus_find():
+    """Ctrl+F: the search box of the page you are on (History filter, or the main search)."""
+    f = PAGES.get(page_state["current"])
+    if page_state["current"] != "check" and f is not None and getattr(f, "_search", None):
+        f._search.focus_set()
+        f._search.select_range(0, "end")
+    else:
+        focus_search()
+
+
+def paste_and_check():
+    """Ctrl+Shift+V: put the clipboard in the search box and check it at once."""
+    try:
+        s = root.clipboard_get().strip()
+    except tk.TclError:
+        return
+    if not s:
+        return
+    show_page("check")
+    _entry_set(entry, s.splitlines()[0][:300])
+    start()
+
+
+def export_shortcut():
+    show_page("history")
+    f = PAGES.get("history")
+    if f is not None and getattr(f, "_export", None):
+        f._export()
+
+
+def cycle_tab(step):
+    keys = [k for k in ("pay", "sub", "net")]
+    cur = next((k for k in keys if tabs[k][1].winfo_ismapped()), None)
+    if cur is None or not details.winfo_ismapped():
+        return
+    select_tab(keys[(keys.index(cur) + step) % len(keys)])
+
+
+def scroll_edge(top):
+    sf = main_sf
+    sf._target = 0.0 if top else 1.0
+    sf.canvas.yview_moveto(sf._target)
+
+
+def toggle_zoom():
+    root.state("normal" if root.state() == "zoomed" else "zoomed")
+
+
+def when_check(fn):
+    return lambda: (state["check"] and not state["busy"]) and (show_page("check"), fn())
+
+
+def recheck():
+    if state["check"] and not state["busy"]:
+        show_page("check")
+        rerun(state["check"].domain)
+
+
+# (key, shift, function, text for the F1 list). Windows key codes: the same physical key in every layout.
+SHORTCUT_LIST = [
+    ("Ctrl+L / Ctrl+K", "Axtarış qutusuna keç", None),
+    ("Ctrl+F", "Bu səhifədə axtar (Tarixçədə filtr)", None),
+    ("Enter", "Yoxla", None),
+    ("Ctrl+Shift+V", "Buferdəki mətni yapışdır və dərhal yoxla", None),
+    ("Esc", "Təmizlə, yeni yoxlama", None),
+    ("Ctrl+Z / Ctrl+Y", "Yazını geri qaytar / təkrarla (yazı sahəsində); sahədən kənarda: əvvəlki səhifə", None),
+    ("Ctrl+Shift+Z", "Təkrarla (Ctrl+Y kimi)", None),
+    ("Ctrl+Backspace", "Əvvəlki sözü sil", None),
+    ("Ctrl+A / C / V / X", "Hamısını seç / kopyala / yapışdır / kəs (rus klaviaturasında da)", None),
+    ("F5 / Ctrl+R", "Eyni saytı yenidən yoxla", None),
+    ("Ctrl+P / Ctrl+S", "PDF hesabat", None),
+    ("Ctrl+M", "Scheme cavabı (Mastercard / Visa)", None),
+    ("Ctrl+D", "Nəzarətə al / nəzarətdən çıxar", None),
+    ("Ctrl+Shift+C", "Bütün nəticəni kopyala (ticket üçün)", None),
+    ("Ctrl+E", "Tarixçəni Excel-ə çıxar", None),
+    ("Ctrl+Tab / Ctrl+Shift+Tab", "Ödəniş / Abunəlik / Şəbəkə tabları arasında keç", None),
+    ("Ctrl+1 … 4", "Yoxla / Tarixçə / Nəzarət / Ayarlar", None),
+    ("Ctrl+H / Ctrl+B / Ctrl+,", "Tarixçə / Bulk check / Ayarlar", None),
+    ("Alt+← / Alt+→", "Əvvəlki / növbəti səhifə", None),
+    ("Ctrl+N", "Yeni yoxlama", None),
+    ("Ctrl+Home / Ctrl+End", "Səhifənin əvvəlinə / sonuna", None),
+    ("PgUp / PgDn", "Səhifəni sürüşdür", None),
+    ("Ctrl+T", "Tünd / açıq tema", None),
+    ("F11", "Tam ekran / normal pəncərə", None),
+    ("Ctrl+W", "Pəncərəni gizlət (tray-də işləməyə davam edir)", None),
+    ("Ctrl+Q", "Proqramdan çıx", None),
+    ("F1 / Ctrl+/", "Bu siyahı", None),
+]
+
+
+def show_shortcuts():
+    win = dialog("Klaviatura qısa yolları", 640, 640)
+    box = tk.Frame(win, bg=BG)
+    box.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+    for i, (k, what, _) in enumerate(SHORTCUT_LIST):
+        tk.Label(box, text=k, bg=BG, fg=ABB_LIGHT, font=(MONO, 9, "bold"), anchor="w").grid(row=i, column=0, sticky="w",
+                                                                                         pady=2, padx=(0, 18))
+        tk.Label(box, text=what, bg=BG, fg=INK, font=(FM, 10), anchor="w").grid(row=i, column=1, sticky="w", pady=2)
+    win.focus_set()
+
+
+SHORTCUTS = {                                    # Ctrl + key (no Shift)
+    76: focus_search, 75: focus_search, 70: focus_find, 80: pdf_shortcut, 83: pdf_shortcut,
+    72: lambda: show_page("history"), 66: lambda: show_page("bulk"), 188: lambda: show_page("settings"),
+    78: lambda: (show_page("check"), new_search()),
+    49: lambda: show_page("check"), 50: lambda: show_page("history"),
+    51: lambda: show_page("watch"), 52: lambda: show_page("settings"),
+    82: recheck, 77: when_check(lambda: open_scheme_reply()), 68: when_check(lambda: toggle_watch()), 69: export_shortcut,
+    84: lambda: toggle_theme(), 81: lambda: quit_app(), 87: lambda: on_close(), 191: show_shortcuts,
+    36: lambda: scroll_edge(True), 35: lambda: scroll_edge(False),
+}
 
 
 def ctrl_any_layout(e):
-    if e.keycode == 67 and e.state & 0x1:               # Ctrl+Shift+C: whole result for a ticket
+    w = e.widget
+    shift = bool(e.state & 0x1)
+    if e.keycode == 67 and shift:                       # Ctrl+Shift+C: whole result for a ticket
         if state["check"]:
             copy_text(result_text())
         return "break"
-    if e.keycode in SHORTCUTS:
+    if e.keycode == 86 and shift:                       # Ctrl+Shift+V: paste and check
+        paste_and_check()
+        return "break"
+    if e.keycode in (90, 89):                           # Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
+        redo = e.keycode == 89 or shift
+        if isinstance(w, tk.Entry):
+            entry_undo(w, redo)
+        elif isinstance(w, tk.Text) and not isinstance(w, SelLabel):
+            if (e.keysym or "").lower() not in ("z", "y"):     # Latin layout: the Text widget already did it
+                try:
+                    w.edit_redo() if redo else w.edit_undo()
+                except tk.TclError:
+                    pass
+        else:
+            nav_go(back=not redo)
+        return "break"
+    if e.keycode in SHORTCUTS and not shift:
+        if e.keycode == 72 and isinstance(w, tk.Entry):
+            pass                                        # Ctrl+H in a field is handled by its own binding
         SHORTCUTS[e.keycode]()
         return "break"
     action = VK_EVENTS.get(e.keycode)
     if not action or (e.keysym or "").lower() in ("c", "v", "x", "a"):
         return                                   # Latin layout: the normal bindings already did it
-    w = e.widget
     if isinstance(w, SelLabel):
         if action == "<<Copy>>":
             return w._copy_sel()
@@ -2946,7 +3219,17 @@ def ctrl_any_layout(e):
 
 root.bind_all("<Control-KeyPress>", ctrl_any_layout)
 root.bind_class("Entry", "<Control-h>", lambda e: (show_page("history"), "break")[1])   # not backspace
-root.bind_all("<F5>", lambda e: state["check"] and not state["busy"] and rerun(state["check"].domain))
+root.bind_all("<F5>", lambda e: recheck())
+root.bind_all("<F1>", lambda e: show_shortcuts())
+root.bind_all("<F11>", lambda e: toggle_zoom())
+root.bind_all("<Alt-Left>", lambda e: (nav_go(True), "break")[1])
+root.bind_all("<Alt-Right>", lambda e: (nav_go(False), "break")[1])
+root.bind_all("<Control-Tab>", lambda e: (cycle_tab(1), "break")[1])
+for _seq in ("<Control-Shift-Tab>", "<Control-ISO_Left_Tab>"):
+    try:
+        root.bind_all(_seq, lambda e: (cycle_tab(-1), "break")[1])
+    except tk.TclError:
+        pass
 
 
 def clear_selections(e):
@@ -3008,6 +3291,7 @@ sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font
                    anchor="w", justify="left", wraplength=470)
 sub_lbl.pack(anchor="w", pady=(4, 0))
 reasons_box = tk.Frame(res_body, bg=CARD)
+skel = tk.Canvas(res_body, bg=CARD, height=118, highlightthickness=0, bd=0)   # 88: placeholder while a check runs
 sr_box = tk.Frame(result.body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
 steps_head = tk.Frame(steps_wrap, bg=CARD, cursor="hand2")      # like Claude's "Thought for 9s ›": one line, click opens
@@ -3233,7 +3517,7 @@ sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 10, "bold"),
 sub_warn.pack(anchor="w")
 
 net_rows = {}
-for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("payid", "Ödəniş hesabları"),
+for key, title in (("mcc", "MCC / məzmun"), ("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("payid", "Ödəniş hesabları"),
                    ("hist", "Domen tarixçəsi"), ("cf", "Cloudflare"), ("intel", "Təhdid bazaları / IP"),
                    ("reg", "Şirkət reyestrləri"), ("addr", "Ünvan (xəritə)"), ("contact", "Əlaqə məlumatları"),
                    ("pages", "Oxunan səhifələr"), ("rev", "Rəylərdə şikayətlər")):
@@ -3291,7 +3575,7 @@ watch_btn.pack(side="left", padx=(8, 0))
 Tooltip(watch_btn, "Merchant-ı hər 24 saatdan bir avtomatik yoxla")
 list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
                        padx=10, command=open_watchlist)
-tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  Ctrl+Shift+C nəticəni kopyala",
+tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  F1 bütün qısa yollar",
          bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
 cf_btn = RoundButton(bottom, text="Cloudflare", icon="cloud", kind="ghost", size=9, bold=False, padx=10,
                      command=open_cf_settings)
@@ -3442,6 +3726,33 @@ def feed_menu(e, domain):
         m.grab_release()
 
 
+def feed_hover(card, acts, time_lbl, on):
+    """86: quick actions on a Recent checks card while the mouse is over it."""
+    def apply():
+        try:
+            x, y = card.winfo_pointerxy()
+            inside = card.winfo_rootx() <= x < card.winfo_rootx() + card.winfo_width() and \
+                card.winfo_rooty() <= y < card.winfo_rooty() + card.winfo_height()
+        except tk.TclError:
+            return
+        if inside and not acts.winfo_ismapped():
+            card.set_colors(border=ABB)
+            time_lbl.pack_forget()
+            acts.pack(side="right")
+        elif not inside and acts.winfo_ismapped():
+            card.set_colors(border=LINE)
+            acts.pack_forget()
+            time_lbl.pack(side="right")
+    card.after(15 if on else 40, apply)          # moving between the card's parts must not flicker
+
+
+def history_find(text):
+    show_page("history")
+    f = PAGES.get("history")
+    if f is not None and getattr(f, "_find", None):
+        f._find(text)
+
+
 FEED_MAX = 12                                             # cards in "Recent checks"; every card is ~9 widgets
 
 
@@ -3501,7 +3812,19 @@ def refresh_side():
             hhmm = dt.datetime.fromisoformat(r["ts"]).strftime("%H:%M" if r["ts"].startswith(today) else "%d.%m")
         except Exception:
             hhmm = ""
-        tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=(MONO, 8)).pack(side="right")
+        tl_ = tk.Label(top, text=hhmm, bg=CARD, fg=MUTED, font=(MONO, 8))
+        tl_.pack(side="right")
+        acts = tk.Frame(top, bg=CARD)                     # 86: shown instead of the time while the mouse is on the card
+        dom_ = r.get("domain") or r.get("input") or ""
+        for ic, tip, cmd in (("refresh", "Yenidən yoxla", lambda d=dom_: rerun(d)),
+                             ("copy", "Domeni kopyala", lambda d=dom_: copy_text(d)),
+                             ("history", "Tarixçədə göstər", lambda d=dom_: history_find(d))):
+            b_ = tk.Label(acts, text=ICONS[ic], font=(ICON_FONT, 10), bg=CARD, fg=TEXT2, cursor="hand2", padx=3)
+            b_.pack(side="left")
+            b_.bind("<Button-1>", lambda e, c_=cmd: (c_(), "break")[1])
+            b_.bind("<Enter>", lambda e, w_=b_: w_.config(fg=ABB_LIGHT), add="+")
+            b_.bind("<Leave>", lambda e, w_=b_: w_.config(fg=TEXT2), add="+")
+            Tooltip(b_, tip)
         tk.Label(inner, text=(r.get("domain") or r.get("input") or "")[:30], bg=CARD, fg=INK, font=(F, 10, "bold"),
                  anchor="w").pack(fill="x", pady=(4, 0))
         ws = [row_, row_.body, inner, top, badge, badge.body, *inner.winfo_children(), *top.winfo_children(),
@@ -3509,8 +3832,11 @@ def refresh_side():
         for w in ws:
             w.bind("<Button-1>", lambda e, d=r.get("domain") or r.get("input"): rerun(d))
             w.bind("<Button-3>", lambda e, d=r.get("domain") or r.get("input"): feed_menu(e, d))
-            w.bind("<Enter>", lambda e, f=row_: f.set_colors(border=ABB))
-            w.bind("<Leave>", lambda e, f=row_: f.set_colors(border=LINE))
+            w.bind("<Enter>", lambda e, f=row_, a=acts, h=tl_: feed_hover(f, a, h, True))
+            w.bind("<Leave>", lambda e, f=row_, a=acts, h=tl_: feed_hover(f, a, h, False))
+        for w in acts.winfo_children():
+            w.bind("<Enter>", lambda e, f=row_, a=acts, h=tl_: feed_hover(f, a, h, True), add="+")
+            w.bind("<Leave>", lambda e, f=row_, a=acts, h=tl_: feed_hover(f, a, h, False), add="+")
     if len(recs) > FEED_MAX:                              # the rest lives on the History page (fewer widgets = no lag)
         more = tk.Label(feed, text=f"Bütün tarixçə ({len(recs)})  ›", bg=BG, fg=ABB_LIGHT, font=(F, 9, "bold"),
                         cursor="hand2", anchor="w")
@@ -3973,7 +4299,7 @@ def open_scheme_reply():
     ref_box, ref = field(row2, icon="key")
     ana_box, ana = field(row2, icon="info")
     ana.insert(0, UI.get("analyst", ""))
-    txt = tk.Text(win, bg=CARD2, fg=INK, insertbackground=INK, relief="flat", font=(FM, 10), wrap="word",
+    txt = tk.Text(win, undo=True, maxundo=200, bg=CARD2, fg=INK, insertbackground=INK, relief="flat", font=(FM, 10), wrap="word",
                   highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB, padx=12, pady=10)
 
     def regen(*_):
@@ -4383,6 +4709,10 @@ def page_reveal(cv):
 
 def show_page(key, sub=None):
     PopupMenu.close_open()
+    if not NAV_HIST["moving"] and page_state.get("current") != key:
+        NAV_HIST["back"].append(page_state.get("current", "check"))
+        del NAV_HIST["back"][:-30]
+        NAV_HIST["fwd"].clear()
     cover = page_cover(content)
     body.pack_forget()
     for f in PAGES.values():                    # pages are kept, only hidden: coming back is instant
@@ -4413,7 +4743,8 @@ def show_page(key, sub=None):
             builder(inner, sub)
         else:
             builder(inner)
-        f._refresh = getattr(inner, "_refresh", None)
+        for k_ in ("_refresh", "_search", "_export", "_find"):
+            setattr(f, k_, getattr(inner, k_, None))
         compactify(f)
         f.pack(fill="both", expand=True)
     page_reveal(cover)

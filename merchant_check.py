@@ -910,6 +910,53 @@ def clean_descriptor(text):
     return re.sub(r"\s+", " ", t).strip(" *#-") or (text or "").strip()
 
 
+# ---- 10: MCC vs site content (transaction laundering: a "shop" MCC in front of gambling / adult / crypto…)
+MCC_CATS = {
+    "games": ("Rəqəmsal oyunlar", r"\bgames?\b|gaming|play now|in-game|coins?\b|gems?\b|top[- ]?up|skins?\b"),
+    "media": ("Rəqəmsal media (kitab, film, musiqi)", r"\bmovies?\b|\bfilms?\b|streaming|watch online|music|e-?books?|audiobooks?|podcast"),
+    "software": ("Proqram / tətbiq / SaaS", r"\bsoftware\b|\bapp\b|\bsaas\b|download (?:the )?app|\bplugin\b|\bai\b|vpn\b|antivirus"),
+    "education": ("Təhsil / kurslar", r"\bcourses?\b|\blessons?\b|online learning|\btutors?\b|academy|certificat|students?\b"),
+    "fitness": ("Fitness / sağlamlıq proqramı", r"workout|fitness|\bdiet\b|weight loss|meal plan|yoga|calorie|muscle"),
+    "dating": ("Tanışlıq / video-chat", r"\bdating\b|singles|meet (?:new )?(?:people|girls|women|men)|video ?chat|soulmate|flirt|hookup"),
+    "adult": ("Adult məzmun", r"\badult\b|\bporn|\bxxx\b|nsfw|\bsex(?:y|ual)?\b|webcam (?:girls|models)|onlyfans|escort|18\+"),
+    "gambling": ("Qumar / kazino / bahis", r"casino|\bslots?\b|jackpot|\bbet(?:ting|s)?\b|sportsbook|poker|roulette|bookmaker|free spins|lottery"),
+    "crypto": ("Kripto / forex / investisiya", r"crypto|bitcoin|\bbtc\b|\busdt\b|blockchain|\bforex\b|trading platform|invest(?:ment)? plan|exchange rate|\bwallet\b|\btoken\b"),
+    "pharma": ("Dərman / qida əlavəsi", r"pharmacy|prescription|\bpills?\b|viagra|cialis|\bcbd\b|\brx\b|tramadol|xanax|without prescription"),
+    "vape": ("Tütün / vape", r"\bvape\b|e-?cig|tobacco|nicotine|e-?liquid"),
+    "taxi": ("Taksi / nəqliyyat / çatdırılma", r"\btaxi\b|\bride\b|\brides\b|driver|courier|delivery|scooter"),
+    "travel": ("Səyahət / hotel / aviabilet", r"\bflights?\b|airline|\bhotels?\b|booking|travel|tours?\b|vacation|airport"),
+    "food": ("Restoran / yemək", r"restaurant|\bmenu\b|\bfood\b|pizza|burger|groceries|order food"),
+    "retail": ("Mağaza (geyim, elektronika, ümumi)", r"add to cart|\bcart\b|\bshop\b|free shipping|\bsale\b|clothing|dress|shoes|electronics|smartphone"),
+    "money": ("Pul köçürməsi / maliyyə", r"money transfer|send money|remittance|\bloan\b|credit card|\bbank\b|payday"),
+    "telecom": ("Telekom / internet", r"mobile plan|\bsim\b|e-?sim|data plan|internet provider|top up your phone"),
+    "charity": ("Xeyriyyə", r"\bdonat(?:e|ion)|charity|non-?profit|fundrais"),
+}
+MCC_MAP = {
+    "5815": ["media"], "5816": ["games"], "5817": ["software", "media", "games"], "5818": ["media", "games", "software"],
+    "5734": ["software"], "7372": ["software"], "8299": ["education"], "8220": ["education"], "8211": ["education"],
+    "7997": ["fitness"], "7298": ["fitness"], "7273": ["dating"], "5967": ["adult", "dating"], "7841": ["media", "adult"],
+    "7995": ["gambling"], "7800": ["gambling"], "7801": ["gambling"], "7802": ["gambling"], "6051": ["crypto", "money"],
+    "6211": ["crypto", "money"], "6012": ["money"], "4829": ["money"], "5122": ["pharma"], "5912": ["pharma"],
+    "5499": ["food", "pharma", "retail"], "5993": ["vape"], "4121": ["taxi"], "4111": ["taxi"], "4215": ["taxi"],
+    "4722": ["travel"], "4511": ["travel"], "7011": ["travel"], "3000": ["travel"], "5812": ["food"],
+    "5814": ["food"], "5411": ["food", "retail"], "5311": ["retail"], "5399": ["retail"], "5651": ["retail"],
+    "5691": ["retail"], "5699": ["retail"], "5732": ["retail"], "5945": ["retail", "games"], "5999": ["retail"],
+    "5964": ["retail"], "5969": ["retail"], "5968": ["software", "media", "fitness", "dating", "education", "retail"],
+    "4814": ["telecom"], "4899": ["media", "telecom"], "8398": ["charity"], "5966": ["retail", "money"],
+}
+MCC_NAMES = {"5815": "digital media", "5816": "digital games", "5817": "digital apps", "5818": "digital goods (large)",
+             "5734": "software store", "7372": "programming / IT", "8299": "schools, education", "7997": "clubs / fitness",
+             "7273": "dating services", "5967": "inbound teleservices (adult)", "7995": "betting / casino",
+             "6051": "quasi-cash / crypto", "6211": "securities brokers", "4829": "money transfer",
+             "5122": "drugs", "5912": "pharmacy", "5993": "tobacco", "4121": "taxi / rideshare", "4722": "travel agency",
+             "7011": "hotels", "5812": "restaurants", "5814": "fast food", "5411": "grocery", "5311": "department store",
+             "5691": "clothing", "5699": "apparel", "5732": "electronics", "5999": "misc retail", "5964": "catalog merchant",
+             "5968": "subscription / continuity", "4814": "telecom", "4899": "cable / streaming", "8398": "charity",
+             "5966": "outbound telemarketing", "5499": "misc food / supplements"}
+HIGH_RISK_CATS = {"adult", "gambling", "crypto", "pharma", "dating"}
+MCC_IN_TEXT = re.compile(r"\bmcc\s*[:=#-]?\s*(\d{4})\b|(?<![\d*])(\d{4})(?![\d*])\s*$", re.I)
+
+
 def extract_domain(text):
     """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped."""
     t = text.strip().lower()
@@ -931,6 +978,10 @@ class Check:
 
     def __init__(self, raw):
         self.raw = raw
+        mm = MCC_IN_TEXT.search(raw or "")
+        self.mcc = (mm.group(1) or (mm.group(2) if mm.group(2) in MCC_MAP else None)) if mm else None
+        if self.mcc:
+            raw = MCC_IN_TEXT.sub(" ", raw).strip()
         self.domain = extract_domain(raw)
         self.findings = []          # (points, text)
         self.rows = {}              # table rows: name -> (result, points)
@@ -2785,6 +2836,51 @@ class Check:
             notes.append("başqa ünvanlar: " + " | ".join(x[:60] for x in addrs[1:3]))
         self.deep["Ünvan (OpenStreetMap)"] = ("; ".join([txt] + notes), pts)
 
+    def mcc_match(self):
+        """10 What the site really sells, by its text, against the MCC the analyst typed (e.g. "site.com mcc 5816").
+        Hidden gambling / adult / crypto / pharma content is shown even without an MCC."""
+        d = self.data
+        text = " ".join([d.get("title", ""), d.get("all_text") or "", re.sub(r"<[^>]+>", " ", d.get("dom") or "")])[:600_000]
+        low = text.lower()
+        hits = {}
+        for k, (_, rx) in MCC_CATS.items():
+            n = len(re.findall(rx, low))
+            if n:
+                hits[k] = n
+        top = sorted(hits.items(), key=lambda x: -x[1])
+        cats = [k for k, n in top if n >= 3][:4] or [k for k, _ in top[:2]]
+        d["content_cats"] = cats
+        names = ", ".join(f"{MCC_CATS[k][0]} ({hits[k]})" for k in cats) or "müəyyən olunmadı"
+        risky = [k for k in cats if k in HIGH_RISK_CATS and hits[k] >= 5]
+        pts, parts = 0, [f"saytın məzmunu: {names}"]
+        if self.mcc:
+            want = MCC_MAP.get(self.mcc)
+            label = f"MCC {self.mcc}" + (f" ({MCC_NAMES[self.mcc]})" if self.mcc in MCC_NAMES else "")
+            if not want:
+                parts.insert(0, f"{label}: bu MCC üçün qayda yoxdur, məzmunu özünüz müqayisə edin")
+            elif any(k in cats[:3] for k in want):
+                parts.insert(0, f"{label}: məzmun uyğundur")
+                hidden = [k for k in risky if k not in want]
+                if hidden:
+                    pts += 20
+                    self.add(20, f"{label} uyğundur, amma saytda {', '.join(MCC_CATS[k][0] for k in hidden)} məzmunu da var "
+                                 f"(transaction laundering ola bilər)")
+            else:
+                hidden = [k for k in risky if k not in want]
+                pts += 25 if hidden else 15
+                what = ", ".join(MCC_CATS[k][0] for k in (hidden or cats[:2])) or "başqa məzmun"
+                self.add(pts, f"{label} saytın məzmunu ilə uyğun deyil: saytda {what}" +
+                         (" — transaction laundering əlaməti" if hidden else ""))
+                parts.insert(0, f"{label}: UYĞUN DEYİL")
+                self.dispute_signals.append(f"MCC {self.mcc} məzmunla uyğun deyil (BRAM / VDMP riski)")
+        elif risky:
+            parts.append("yüksək riskli məzmun: " + ", ".join(MCC_CATS[k][0] for k in risky) +
+                         " — merchant-ın MCC-si ilə müqayisə edin (BRAM)")
+        else:
+            parts.append("MCC yazılmayıb (məs.: domen.com mcc 5816)")
+        d["mcc"] = {"mcc": self.mcc, "cats": cats, "risky": risky}
+        self.deep["MCC uyğunluğu"] = ("; ".join(parts), pts)
+
     def pay_accounts(self):
         """#8 Payment account IDs in the site code (Stripe pk_live / acct_, PayPal client-id, Paddle, Adyen…).
         The same account on two sites = the same merchant behind them."""
@@ -3348,6 +3444,7 @@ STEP_NAMES = {
     "contacts": "əlaqə: birdəfəlik e-poçt + telefon ölkəsi",
     "vat_check": "VAT nömrəsi (EU VIES)",
     "lei": "şirkət LEI reyestri (GLEIF)",
+    "mcc_match": "MCC ilə saytın məzmunu (transaction laundering)",
     "crawl": "saytın daxili səhifələri (About, Contact, Refund…)",
     "address": "ünvan xəritədə (OpenStreetMap)",
     "pay_accounts": "ödəniş hesabı ID-ləri (Stripe, PayPal, Paddle…)",
@@ -3393,7 +3490,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription, c.kit, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
         [c.payment_flow] + ([c.address] if deep else []),
-        [c.pay_accounts],
+        [c.pay_accounts, c.mcc_match],
     ]
 
     def run_step(step):
