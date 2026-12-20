@@ -2,6 +2,8 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    'aşağı': 'низкий',
+    'yüksək': 'высокий',
     'Şüşə görünüş': 'Стеклянный вид',
     'Kartlarda şüşə kənarı; proqram yenidən açılır': 'Стеклянные края карточек; перезапуск',
     'Künclər': 'Углы',

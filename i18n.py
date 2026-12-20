@@ -3,6 +3,8 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    'aşağı': 'low',
+    'yüksək': 'high',
     'Şüşə görünüş': 'Glass look',
     'Kartlarda şüşə kənarı; proqram yenidən açılır': 'Glass edges on cards; the app restarts',
     'Künclər': 'Corners',

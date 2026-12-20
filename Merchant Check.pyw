@@ -950,43 +950,63 @@ class Switch(tk.Canvas):
 
 
 class Gauge(tk.Canvas):
-    """Half-circle risk meter: 0–29 green, 30–59 amber, 60+ red. The value arc and the number count up."""
-    W, H, R, TH = 176, 106, 66, 11
+    """Risk score: a big coloured number and a thin green→amber→red bar with a dot at the score.
+    0–29 green, 30–59 amber, 60+ red. The number counts up and the dot slides in."""
+    W, H, BW, BH = 168, 92, 148, 6
 
     def __init__(self, master, bg=CARD):
         super().__init__(master, width=self.W, height=self.H, bg=bg, highlightthickness=0, bd=0)
         self.score, self.color, self.shown, self._spin, self._t = None, MUTED, 1.0, None, 0.0
         self.redraw()
 
+    def _bar(self, dim):
+        """The gradient bar as a picture (soft rounded ends), cached per background."""
+        bg = self.cget("bg")
+        key = ("gbar", bg, dim, GREEN, AMBER, RED)
+        if key not in _RR:
+            w, h = self.BW, self.BH
+            img = tk.PhotoImage(width=w, height=h)
+            rows = []
+            for py in range(h):
+                row = []
+                for px in range(w):
+                    f = px / (w - 1)
+                    c = blend(AMBER, GREEN, f / 0.5) if f < 0.5 else blend(RED, AMBER, (f - 0.5) / 0.5)
+                    if dim:
+                        c = blend(c, bg, 0.28)
+                    a = _cov(px, py, 0, 0, w, h, h / 2)
+                    row.append(c if a >= 1 else blend(c, bg, a))
+                rows.append("{" + " ".join(row) + "}")
+            img.put(" ".join(rows))
+            _RR[key] = img
+        return _RR[key]
+
     def redraw(self, shown=None, sweep=None):
         if shown is not None:
             self.shown = shown
         self.delete("all")
         bg = self.cget("bg")
-        cx, cy, r, th = self.W / 2, self.H - 18, self.R, self.TH
-        box = (cx - r, cy - r, cx + r, cy + r)
-        for a, b, col in ((0, .3, GREEN), (.3, .6, AMBER), (.6, 1.0, RED)):
-            gap = 2 if b < 1 else 0
-            self.create_arc(*box, start=180 - 180 * a, extent=-(180 * (b - a) - gap), style="arc", width=th,
-                            outline=blend(col, bg, 0.22))
-        if sweep is not None:                                  # still checking: a blue segment sweeps along
-            p = (math.sin(sweep) + 1) / 2 * 0.8
-            self.create_arc(*box, start=180 - 180 * p, extent=-36, style="arc", width=th, outline=ABB)
-            self.create_text(cx, cy - 20, text="…", font=(FD, 20, "bold"), fill=ABB_LIGHT)
-        elif self.score is not None:
+        x0 = (self.W - self.BW) / 2
+        by = 60
+        known = self.score is not None and sweep is None
+        self.create_image(x0, by, image=self._bar(dim=not known), anchor="nw")
+        cy = by + self.BH / 2
+        if sweep is not None:                                  # still checking: a dot glides along the bar
+            f = (math.sin(sweep) + 1) / 2
+            x = x0 + 3 + f * (self.BW - 6)
+            self.create_oval(x - 6, cy - 6, x + 6, cy + 6, fill=ABB, outline=bg, width=2)
+            self.create_text(self.W / 2, 22, text="…", font=(FD, 24, "bold"), fill=ABB_LIGHT)
+        elif known:
             f = max(0.0, min(1.0, self.score / 100.0)) * self.shown
-            if f > 0.005:
-                self.create_arc(*box, start=180, extent=-180 * f, style="arc", width=th, outline=self.color)
-            a = math.pi * (1 - f)
-            x, y = cx + r * math.cos(a), cy - r * math.sin(a)
-            self.create_oval(x - 8, y - 8, x + 8, y + 8, fill=self.color, outline=bg, width=3)
-            self.create_text(cx, cy - 20, text=str(round(self.score * self.shown)), font=(FD, 22, "bold"),
+            x = x0 + 3 + f * (self.BW - 6)
+            self.create_oval(x - 7, cy - 7, x + 7, cy + 7, fill="#FFFFFF", outline=self.color, width=3)
+            self.create_text(self.W / 2, 22, text=str(round(self.score * self.shown)), font=(FD, 28, "bold"),
                              fill=self.color)
         else:
-            self.create_text(cx, cy - 20, text="—", font=(FD, 20, "bold"), fill=MUTED)
-        self.create_text(cx, cy + 5, text="risk score", font=(FM, 8), fill=MUTED)
-        self.create_text(cx - r, cy + 12, text="0", font=(FM, 8), fill=MUTED)
-        self.create_text(cx + r, cy + 12, text="100+", font=(FM, 8), fill=MUTED)
+            self.create_text(self.W / 2, 22, text="—", font=(FD, 24, "bold"), fill=MUTED)
+        self.create_text(self.W / 2, 45, text="risk score", font=(FM, 8), fill=MUTED)
+        self.create_text(x0, by + 20, text="aşağı", font=(FM, 8), fill=MUTED, anchor="w")
+        self.create_text(x0 + self.BW, by + 20, text="yüksək", font=(FM, 8), fill=MUTED, anchor="e")
 
     def show(self, score, color):
         self.stop_spin()
@@ -3611,9 +3631,13 @@ def build_settings(win, sub=None):
             ln.config(bg=ABB if on else BG)
         for w in holder.winfo_children():
             w.destroy()
+        cover = page_cover(holder)
         sf = ScrollFrame(holder)
         sf.pack(fill="both", expand=True)
         {"general": build_general, "cf": build_cf, "api": build_api}[k](sf.inner)
+        if cover is not None:
+            cover.tk.call("raise", cover._w)
+        page_reveal(cover)
 
     for k, text, ic in items:
         col = tk.Frame(bar, bg=BG, cursor="hand2")
@@ -4090,20 +4114,36 @@ PAGE_INFO = {
 }
 
 
-def slide_in(w):
-    """44: the new page slides up a little into place (like Windows 11 / macOS apps)."""
+def page_cover(parent):
+    """Neat page change: a sheet in the page colour covers the area while the new page is built
+    (so nothing is seen half-drawn), then it is wiped away. The content itself never moves."""
     if not UI.get("anim", True) or page_state.get("current") is None:
+        return None
+    cv = tk.Canvas(parent, bg=parent_bg(parent), highlightthickness=0, bd=0)
+    cv.place(x=0, rely=0, relwidth=1, relheight=1)
+    cv.tk.call("raise", cv._w)
+    return cv
+
+
+def page_reveal(cv):
+    if cv is None:
         return
+    cv.tk.call("raise", cv._w)                   # widgets made after the sheet would sit on top of it
+    cv.update_idletasks()
 
     def step(t):
-        if w.winfo_exists() and w.winfo_manager() == "pack":
-            w.pack_configure(pady=(round(26 * (1 - t)), 0))
-    step(0)
-    animate("page_slide", 12, step, ms=15)
+        if not cv.winfo_exists():
+            return
+        if t >= 1:
+            cv.destroy()
+        else:
+            cv.place_configure(rely=t, relheight=1 - t)
+    animate(("page_wipe", id(cv)), 9, step, ms=14)
 
 
 def show_page(key, sub=None):
     PopupMenu.close_open()
+    cover = page_cover(content)
     body.pack_forget()
     for f in PAGES.values():
         f.destroy()
@@ -4126,7 +4166,7 @@ def show_page(key, sub=None):
             builder(inner)
         compactify(f)
         f.pack(fill="both", expand=True)
-    slide_in(body if key == "check" else PAGES[key])
+    page_reveal(cover)
     page_state["current"] = key
     for k, it in NAV.items():
         it._set(active=(k == key))
