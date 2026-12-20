@@ -39,7 +39,8 @@ try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
-for _ttf in ("Rubik-Regular.ttf", "Rubik-Medium.ttf", "Rubik-Bold.ttf"):
+for _ttf in ("Rubik-Regular.ttf", "Rubik-Medium.ttf", "Rubik-Bold.ttf",
+             "IBMPlexSans-Regular.ttf", "IBMPlexSans-Medium.ttf", "IBMPlexSans-SemiBold.ttf", "IBMPlexMono-Regular.ttf"):
     try:                                # private to this process (FR_PRIVATE): no install, no admin rights
         ctypes.windll.gdi32.AddFontResourceExW(str(Path(__file__).resolve().parent / _ttf), 0x10, 0)
     except Exception:
@@ -165,6 +166,23 @@ GLASS = bool(UI.get("glass", True))                    # 41: frosted-glass cards
 if GLASS:
     CARD, CARD2, LINE = "#1D1C2A", "#272637", "#2C2B3A"
 RADIUS_K = {"sharp": 0.35, "normal": 1.0, "round": 1.6}.get(UI.get("corners", "normal"), 1.0)   # 56: corner style
+IBM = UI.get("style") == "ibm"          # IBM Carbon design: square corners, flat layers, IBM Blue 60, Gray 100 theme
+IBM_DARK = dict(
+    ABB="#0F62FE", ABB2="#0F62FF", ABB_DARK="#0353E9", ABB_DEEP="#002D9C", ABB_LIGHT="#78A9FF", ABB_TINT="#1C2A40",
+    HEAD="#171717", BG="#161616", CARD="#262626", CARD2="#393939",
+    INK="#F4F4F4", TEXT2="#C6C6C6", MUTED="#8D8D8D", LINE="#333333", LINE2="#525252",
+    GREEN="#42BE65", AMBER="#F1C21B", RED="#FA4D56", TINT_G="#122A1A", TINT_A="#2E2A10", TINT_R="#3A1416",
+    PURPLE="#A56EFF", PURPLE_TINT="#2A1E40", CYAN="#33B1FF", CYAN_TINT="#0B2438")
+IBM_LIGHT = dict(
+    ABB="#0F62FD", ABB2="#0F62FC", ABB_DARK="#0050E6", ABB_DEEP="#002D9B", ABB_LIGHT="#0043CE", ABB_TINT="#EDF5FF",
+    HEAD="#FFFFFD", BG="#F4F4F4", CARD="#FFFFFF", CARD2="#F2F2F2",
+    INK="#161616", TEXT2="#525252", MUTED="#6F6F6F", LINE="#E0E0E0", LINE2="#C6C6C6",
+    GREEN="#24A148", AMBER="#8E6A00", RED="#DA1E28", TINT_G="#DEFBE6", TINT_A="#FCF4D6", TINT_R="#FFF1F1",
+    PURPLE="#8A3FFC", PURPLE_TINT="#F6F2FF", CYAN="#0072C3", CYAN_TINT="#E5F6FF")
+if IBM:
+    GLASS = False
+    RADIUS_K = 0
+    globals().update(IBM_DARK)
 PAL_DARK = {k: globals()[k] for k in PAL_NAMES}
 PAL_LIGHT = dict(                           # light palette for day shifts (every value unique: the live switch maps them)
     ABB="#5B4BFF", ABB2="#3B7BFF", ABB_DARK="#4A3AE6", ABB_DEEP="#2E2399", ABB_LIGHT="#4A3AD9", ABB_TINT="#EEEBFF",
@@ -172,6 +190,8 @@ PAL_LIGHT = dict(                           # light palette for day shifts (ever
     INK="#111118", TEXT2="#5E5E6E", MUTED="#9292A0", LINE="#EAEAF0", LINE2="#DCDCE4",
     GREEN="#12A36B", AMBER="#D98A00", RED="#E5484D", TINT_G="#E4F7EE", TINT_A="#FFF4E0", TINT_R="#FDECEC",
     PURPLE="#7C3AED", PURPLE_TINT="#F1EBFE", CYAN="#0891B2", CYAN_TINT="#E0F7FB")
+if IBM:
+    PAL_LIGHT = IBM_LIGHT
 LIGHT = UI.get("theme") == "light"
 if LIGHT:
     globals().update(PAL_LIGHT)
@@ -319,7 +339,9 @@ class Card(tk.Canvas):
     def __init__(self, master, fill=CARD, border=LINE, radius=16, fit_width=False, cursor="", **kw):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, height=8, width=8,
                          cursor=cursor, **kw)
-        if radius >= 8:
+        if IBM:
+            radius = 0                               # Carbon: square tiles and buttons
+        elif radius >= 8:
             radius = max(3, round(radius * RADIUS_K))
         self.fill, self.border, self.radius, self.fit_width = fill, border, radius, fit_width
         self.inset = int(radius * 0.3) + 2           # keeps the body off the rounded corners
@@ -409,7 +431,9 @@ class RoundButton(tk.Canvas):
     def __init__(self, master, text="", icon=None, kind="secondary", command=None, size=10, bold=True,
                  padx=16, pady=8, radius=12, state="normal"):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, cursor="hand2")
-        if radius >= 8:
+        if IBM:
+            radius = 0                               # Carbon: square tiles and buttons
+        elif radius >= 8:
             radius = max(3, round(radius * RADIUS_K))
         self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
         self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
@@ -1064,8 +1088,12 @@ class NavItem(tk.Canvas):
         fill = ABB_TINT if self.active else (CARD2 if self.hover else HEAD)
         col = ABB_LIGHT if self.active else (INK if self.hover else TEXT2)
         self.configure(bg=HEAD)
-        self._img = rr_image(self.W, self.H, 12, fill, None, HEAD) if fill != HEAD else ""
+        self._img = rr_image(self.W, self.H, 0 if IBM else 12, fill, None, HEAD) if fill != HEAD else ""
         self.itemconfigure(self.shape, image=self._img)
+        if IBM:                                    # Carbon side nav: 3 px blue bar on the selected item
+            self.delete("bar")
+            if self.active:
+                self.create_rectangle(0, 0, 3, self.H, fill=ABB, width=0, tags="bar")
         self.itemconfigure(self.ic, fill=col)
         self.itemconfigure(self.lb, fill=col)
 
@@ -1379,6 +1407,8 @@ def set_result(color, tint, title, sub):
 
 def tint_header(color=None):
     """42: the header takes a soft shade of the verdict (red / amber / green), back to normal on a new search."""
+    if IBM:
+        color = None                               # Carbon: the shell header stays neutral
     target = blend(color, HEAD, 0.11) if color else HEAD
     line_to = blend(color, HEAD, 0.8) if color else LINE
     start, line_from = head.cget("bg"), accent.cget("bg")
@@ -2536,7 +2566,16 @@ if "Rubik" in _fams:                                # one modern font for everyt
         root.tk.call("tk", "scaling", float(root.tk.call("tk", "scaling")) * 1.1)
 if "Cascadia Mono" in _fams:
     MONO = "Cascadia Mono"
-if F == "Rubik":                                    # the user wants a single font: numbers / clock too
+if IBM:                                             # Carbon type: IBM Plex when shipped, else the Windows UI font
+    if "IBM Plex Sans" in _fams:
+        F = FD = "IBM Plex Sans SemiBold" if "IBM Plex Sans SemiBold" in _fams else "IBM Plex Sans"
+        FM = "IBM Plex Sans Medium" if "IBM Plex Sans Medium" in _fams else "IBM Plex Sans"
+        MONO = "IBM Plex Mono" if "IBM Plex Mono" in _fams else MONO
+    else:
+        F = FD = "Segoe UI Semibold" if "Segoe UI Semibold" in _fams else F
+        FM = "Segoe UI"
+        MONO = "Consolas" if "Consolas" in _fams else MONO
+elif F == "Rubik":                                    # the user wants a single font: numbers / clock too
     MONO = F
 if "Segoe Fluent Icons" in _fams:
     ICON_FONT = "Segoe Fluent Icons"
@@ -2641,9 +2680,11 @@ _bt.pack(anchor="w")
 tk.Label(_bt, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left")
 _bs = tk.Frame(brand, bg=HEAD)
 _bs.pack(anchor="w", pady=(1, 0))
-_pill = Card(_bs, fill=PURPLE_TINT, border=blend(PURPLE, HEAD, 0.45), radius=6, fit_width=True)
+_pill = Card(_bs, fill=ABB_TINT if IBM else PURPLE_TINT, border=blend(ABB if IBM else PURPLE, HEAD, 0.45), radius=6,
+             fit_width=True)
 _pill.pack(side="left")
-tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=PURPLE_TINT, fg=PURPLE, font=(F, 8, "bold")).pack(padx=7)
+tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=_pill.fill, fg=ABB_LIGHT if IBM else PURPLE,
+         font=(F, 8, "bold")).pack(padx=7)
 tk.Label(_bs, text="Merchant & website check", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
 clock_box = Card(head, fill=CYAN_TINT, border=blend(CYAN, CYAN_TINT, 0.45), radius=10, fit_width=True)
 clock_box.pack(side="right", padx=(10, 22))
@@ -3676,6 +3717,19 @@ def build_general(win):
                         command=(lambda: None) if on else pick).pack(side="left", padx=(4, 0))
         return f
 
+    def style_buttons(r):
+        f = tk.Frame(r, bg=CARD)
+        for key, text in (("standard", "Standart"), ("ibm", "IBM")):
+            on = (key == "ibm") == IBM
+
+            def pick(k=key):
+                UI["style"] = k
+                save_ui()
+                restart_app()
+            RoundButton(f, text=text, kind="primary" if on else "secondary", size=9, padx=10,
+                        command=(lambda: None) if on else pick).pack(side="left", padx=(4, 0))
+        return f
+
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
         for key, text, ic in (("dark", "Dark", "moon"), ("light", "Light", "sun")):
@@ -3683,7 +3737,8 @@ def build_general(win):
             RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=10,
                         command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(4, 0))
         return f
-    rows = [(PURPLE, "Tema", "Gecə tünd, gündüz işıqlı", theme_buttons),
+    rows = [(ABB, "Dizayn", "Standart və ya IBM Carbon üslubu; proqram yenidən açılır", style_buttons),
+            (PURPLE, "Tema", "Gecə tünd, gündüz işıqlı", theme_buttons),
             (CYAN, "Animasiyalar", "Risk şkalası, nəticə kartı, yükləmə",
              lambda r: Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))),
             (AMBER, "Yığcam görünüş", "Noutbuk üçün; proqram yenidən açılır", lambda r: Switch(r, COMPACT, toggle_compact)),
