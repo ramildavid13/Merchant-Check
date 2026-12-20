@@ -1897,6 +1897,52 @@ def open_history():
     show_page("history")
 
 
+def _sort_key(v):
+    """Sort key for a table cell: date, then number, then text; empty cells always go last."""
+    s = str(v).strip()
+    if s in ("", "—", "None"):
+        return (1, 0, "")
+    for fmt in ("%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return (0, dt.datetime.strptime(s, fmt).timestamp(), "")
+        except ValueError:
+            pass
+    try:
+        return (0, float(s.replace(",", ".").replace("+", "")), "")
+    except ValueError:
+        return (0, 0, s.lower().lstrip("✅❌⚠️ "))
+
+
+def sortable(tree):
+    """Click a column header: sort by it (▼ newest / largest first), click again: reverse (▲)."""
+    tree._sort = None
+    names = {c: tree.heading(c, "text") for c in tree["columns"]}
+
+    def apply(col, desc):
+        items = [(_sort_key(tree.set(i, col)), i) for i in tree.get_children("")]
+        empty = [i for k, i in items if k[0] == 1]
+        full = sorted((x for x in items if x[0][0] == 0), key=lambda x: x[0], reverse=desc)
+        for n, i in enumerate([i for _, i in full] + empty):
+            tree.move(i, "", n)
+        for c in tree["columns"]:
+            tree.heading(c, text=names[c] + ("   ▼" if desc else "   ▲") * (c == col))
+        tree._sort = (col, desc)
+
+    def click(col):
+        cur = tree._sort
+        if cur and cur[0] == col:
+            apply(col, not cur[1])
+            return
+        keys = [_sort_key(tree.set(i, col)) for i in tree.get_children("")[:50]]
+        is_text = any(k[0] == 0 and k[2] for k in keys)
+        apply(col, not is_text)              # text: A→Z first; dates and numbers: newest / largest first
+
+    for c in tree["columns"]:
+        tree.heading(c, command=lambda c=c: click(c))
+    tree._resort = lambda: tree._sort and apply(*tree._sort)
+    return tree
+
+
 def build_history(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
@@ -1917,6 +1963,7 @@ def build_history(win):
         tree.column(col, width=w, anchor="w")
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
+    sortable(tree)
     sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     data = {"recs": [], "shown": []}
@@ -1930,6 +1977,7 @@ def build_history(win):
                         values=(history.when(r), r.get("domain") or r.get("input"), v, r.get("score"),
                                 r.get("psp", ""), r.get("user", "")))
         info.config(text=f"{len(data['shown'])} yoxlama · fayl: {history.history_file()}")
+        tree._resort()
 
     def rerun(_=None):
         sel = tree.selection()
@@ -2104,6 +2152,7 @@ def build_watchlist(win):
         tree.heading(col, text=col)
         tree.column(col, width=w, anchor="w")
     tree.tag_configure("changed", background=TINT_A)
+    sortable(tree)
     for key, (color, _, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.pack(fill="both", expand=True, padx=12)
@@ -2128,6 +2177,7 @@ def build_watchlist(win):
                                 (i["changes"][-1] if i.get("changes") else "—"), i.get("by", "")))
         running = " · yoxlanır…" if watch_state["running"] else ""
         detail.config(text=f"{len(data['items'])} merchant · fayl: {watch.watch_file()}{running}")
+        tree._resort()
 
     def selected():
         sel = tree.selection()
@@ -4086,6 +4136,7 @@ def build_bulk(win):
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.tag_configure("run", foreground=ABB_LIGHT)
+    sortable(tree)
     sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     sb.pack(side="right", fill="y", padx=(0, 12))
