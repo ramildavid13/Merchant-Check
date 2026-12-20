@@ -7,6 +7,7 @@ Yalnız domen / ad yoxlanır — PAN / MID / müştəri məlumatı yazmayın.
 import base64
 import ctypes
 import datetime as dt
+import inspect
 import json
 import math
 import os
@@ -80,30 +81,39 @@ def save_ui():
         pass
 
 
+PURPLE, PURPLE_TINT = "#A78BFA", "#1F1836"           # header badges (Live 24/7, ABB ANTI-FRAUD)
+CYAN, CYAN_TINT = "#22D3EE", "#0C2329"                # header clock
+PAL_NAMES = ("ABB", "ABB_DARK", "ABB_DEEP", "ABB_LIGHT", "ABB_TINT", "HEAD", "BG", "CARD", "CARD2", "INK", "TEXT2",
+             "MUTED", "LINE", "LINE2", "GREEN", "AMBER", "RED", "TINT_G", "TINT_A", "TINT_R",
+             "PURPLE", "PURPLE_TINT", "CYAN", "CYAN_TINT")
+PAL_DARK = {k: globals()[k] for k in PAL_NAMES}
+PAL_LIGHT = dict(                           # light palette for day shifts (every value unique: the live switch maps them)
+    ABB="#2F80ED", ABB_DARK="#286FD6", ABB_DEEP="#1E4F94", ABB_LIGHT="#1D63C9", ABB_TINT="#E7F0FD",
+    HEAD="#FFFFFF", BG="#F2F4F7", CARD="#FFFFFE", CARD2="#F6F8FA",
+    INK="#16202B", TEXT2="#4E5A69", MUTED="#8691A0", LINE="#E2E7EE", LINE2="#CFD7E1",
+    GREEN="#1E9A57", AMBER="#C27F12", RED="#D6453E", TINT_G="#E6F5ED", TINT_A="#FBF2E1", TINT_R="#FCEAE9",
+    PURPLE="#7C3AED", PURPLE_TINT="#F1EBFE", CYAN="#0891B2", CYAN_TINT="#E0F7FB")
 LIGHT = UI.get("theme") == "light"
-if LIGHT:                                   # light palette for day shifts
-    ABB, ABB_DARK, ABB_DEEP, ABB_LIGHT, ABB_TINT = "#2F80ED", "#286FD6", "#1E4F94", "#1D63C9", "#E7F0FD"
-    HEAD, BG, CARD, CARD2 = "#FFFFFF", "#F2F4F7", "#FFFFFF", "#F6F8FA"
-    INK, TEXT2, MUTED, LINE, LINE2 = "#16202B", "#4E5A69", "#8691A0", "#E2E7EE", "#CFD7E1"
-    GREEN, AMBER, RED = "#1E9A57", "#C27F12", "#D6453E"
-    TINT_G, TINT_A, TINT_R = "#E6F5ED", "#FBF2E1", "#FCEAE9"
-THEME = {  # color, tint, label, word
-    "✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
-    "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
-    "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
-}
-PURPLE = "#7C3AED" if LIGHT else "#A78BFA"            # header badges (Live 24/7, ABB ANTI-FRAUD)
-PURPLE_TINT = "#F1EBFE" if LIGHT else "#1F1836"
-CYAN = "#0891B2" if LIGHT else "#22D3EE"                # header clock
-CYAN_TINT = "#E0F7FB" if LIGHT else "#0C2329"
+if LIGHT:
+    globals().update(PAL_LIGHT)
+
+
+def make_theme():  # color, tint, label, word
+    return {"✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
+            "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
+            "❌": (RED, TINT_R, "PHISHING", "yüksək risk")}
+
+
+THEME = make_theme()
 F = FD = "Segoe UI"     # text / headings; set to the Windows 11 fonts below when installed
 MONO = "Consolas"
 state = {"check": None, "busy": False, "raw": "", "prev": [], "scan": 0, "cancel": None, "t0": None}
 
 
 def hover(btn, normal, over):
-    btn.bind("<Enter>", lambda e: btn["state"] != "disabled" and btn.config(bg=over))
-    btn.bind("<Leave>", lambda e: btn["state"] != "disabled" and btn.config(bg=normal))
+    btn._hv = (normal, over)
+    btn.bind("<Enter>", lambda e: btn["state"] != "disabled" and btn.config(bg=btn._hv[1]))
+    btn.bind("<Leave>", lambda e: btn["state"] != "disabled" and btn.config(bg=btn._hv[0]))
 
 
 # ---------------------------------------------------------------- modern widgets: rounded cards, buttons, icons
@@ -118,11 +128,16 @@ ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE89
          "play": "\uE768"}
 
 
+_BLENDS = {}
+
+
 def blend(c1, c2, a):
     """Mix two #rrggbb colours: a=1 → c1, a=0 → c2."""
     x = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     y = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(p * a + q * (1 - a)):02x}" for p, q in zip(x, y))
+    r = "#" + "".join(f"{round(p * a + q * (1 - a)):02x}" for p, q in zip(x, y))
+    _BLENDS.setdefault(r.lower(), (c1, c2, a))        # remembered so a live theme switch can redo the mix
+    return r
 
 
 def round_pts(x1, y1, x2, y2, r):
@@ -181,14 +196,18 @@ class Card(tk.Canvas):
         self._fit()
 
 
-BTN_KINDS = {  # fill, hover fill, text, border
-    "primary": (ABB, ABB_DARK, "#FFFFFF", None),
-    "secondary": (CARD2, LINE2, INK, LINE2),
-    "ghost": (None, CARD2, TEXT2, None),
-    "danger": (None, TINT_R, RED, LINE2),
-    "success": (GREEN, blend(GREEN, "#000000", 0.85), "#08140E", None),
-    "warning": (AMBER, blend(AMBER, "#000000", 0.85), "#1A1306", None),
-}
+def make_btn_kinds():  # fill, hover fill, text, border
+    return {
+        "primary": (ABB, ABB_DARK, "white", None),
+        "secondary": (CARD2, LINE2, INK, LINE2),
+        "ghost": (None, CARD2, TEXT2, None),
+        "danger": (None, TINT_R, RED, LINE2),
+        "success": (GREEN, blend(GREEN, "#000000", 0.85), "#08140E", None),
+        "warning": (AMBER, blend(AMBER, "#000000", 0.85), "#1A1306", None),
+    }
+
+
+BTN_KINDS = make_btn_kinds()
 
 
 class RoundButton(tk.Canvas):
@@ -428,10 +447,10 @@ def animate(key, frames, fn, ms=16):
 
 def hover_card(card, over=None):
     """Card border lights up under the mouse."""
-    over = over or LINE2
+    card._hover_over = over
 
     def bind_all_children(w):
-        w.bind("<Enter>", lambda e: card.set_colors(border=over), add="+")
+        w.bind("<Enter>", lambda e: card.set_colors(border=card._hover_over or LINE2), add="+")
         w.bind("<Leave>", lambda e: card.set_colors(border=LINE), add="+")
         for ch in w.winfo_children():
             bind_all_children(ch)
@@ -1816,16 +1835,20 @@ root.geometry("1120x780" if COMPACT else "1260x900")
 root.minsize(*((960, 640) if COMPACT else (1100, 740)))
 
 # header
-root.option_add("*Entry.Background", CARD2)
-root.option_add("*Entry.Foreground", INK)
-root.option_add("*Entry.insertBackground", INK)
-root.option_add("*Entry.selectBackground", ABB)
+def setup_options():
+    root.option_add("*Entry.Background", CARD2)
+    root.option_add("*Entry.Foreground", INK)
+    root.option_add("*Entry.insertBackground", INK)
+    root.option_add("*Entry.selectBackground", ABB)
+
+
+setup_options()
 head = tk.Frame(root, bg=HEAD)            # height follows the text (works at 125 % / 150 % Windows scaling)
 head.pack(fill="x")
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-logo.create_polygon(round_pts(1, 1, 35, 35, 0), smooth=True, splinesteps=24, fill="#141A22", outline="#3A4656")
-logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF3")   # pixels: same size at any scaling
-for _i, _c in enumerate(("#3FB97A", "#E3A93A", "#F0605A")):       # green / amber / red risk line
+logo.create_polygon(round_pts(1, 1, 35, 35, 0), smooth=True, splinesteps=24, fill="#141A23", outline="#3A4656")
+logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF4")   # pixels: same size at any scaling
+for _i, _c in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):       # green / amber / red risk line
     logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
 logo.pack(side="left", padx=(22, 12))
 brand = tk.Frame(head, bg=HEAD)
@@ -2057,18 +2080,22 @@ root.bind_all("<Button-1>", clear_selections, add="+")
 # progress
 style = ttk.Style()
 style.theme_use("clam")
-style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=CARD,
-                lightcolor=CARD, darkcolor=CARD, borderwidth=0, rowheight=32, font=(F, 10))
-style.configure("Treeview.Heading", background=CARD2, foreground=TEXT2, bordercolor=LINE, lightcolor=CARD2,
-                darkcolor=CARD2, relief="flat", font=(F, 10, "bold"), padding=(8, 7))
-style.map("Treeview", background=[("selected", ABB_TINT)], foreground=[("selected", INK)])
-style.map("Treeview.Heading", background=[("active", LINE2)])
-style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])     # no outer border
-style.configure("Vertical.TScrollbar", background=LINE2, troughcolor=CARD, bordercolor=CARD, arrowcolor=TEXT2,
-                lightcolor=LINE2, darkcolor=LINE2, gripcount=0, arrowsize=12)
-style.map("Vertical.TScrollbar", background=[("active", MUTED)])
-style.configure("ABB.Horizontal.TProgressbar", troughcolor=BG, background=ABB, bordercolor=BG,
-                lightcolor=ABB, darkcolor=ABB, thickness=3)
+def setup_style():
+    style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK, bordercolor=CARD,
+                    lightcolor=CARD, darkcolor=CARD, borderwidth=0, rowheight=32, font=(F, 10))
+    style.configure("Treeview.Heading", background=CARD2, foreground=TEXT2, bordercolor=LINE, lightcolor=CARD2,
+                    darkcolor=CARD2, relief="flat", font=(F, 10, "bold"), padding=(8, 7))
+    style.map("Treeview", background=[("selected", ABB_TINT)], foreground=[("selected", INK)])
+    style.map("Treeview.Heading", background=[("active", LINE2)])
+    style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])     # no outer border
+    style.configure("Vertical.TScrollbar", background=LINE2, troughcolor=CARD, bordercolor=CARD, arrowcolor=TEXT2,
+                    lightcolor=LINE2, darkcolor=LINE2, gripcount=0, arrowsize=12)
+    style.map("Vertical.TScrollbar", background=[("active", MUTED)])
+    style.configure("ABB.Horizontal.TProgressbar", troughcolor=BG, background=ABB, bordercolor=BG,
+                    lightcolor=ABB, darkcolor=ABB, thickness=3)
+
+
+setup_style()
 progress = ttk.Progressbar(main, mode="indeterminate", style="ABB.Horizontal.TProgressbar")
 
 # result card with colored left strip
@@ -2445,17 +2472,112 @@ PAGES = {}
 page_state = {"current": "check"}
 
 
+COLOR_OPTS = ("bg", "fg", "highlightbackground", "highlightcolor", "activebackground", "activeforeground",
+              "insertbackground", "selectbackground", "selectforeground", "disabledforeground", "troughcolor",
+              "readonlybackground", "disabledbackground", "inactiveselectbackground")
+
+
 def toggle_theme():
-    if state["busy"]:
-        status.config(text="Tema yoxlama bitəndən sonra dəyişəcək", fg=AMBER)
-        return
-    UI["theme"] = "dark" if LIGHT else "light"
+    """Switch dark <-> light in place, like other apps: every colour is mapped to its twin in the other palette."""
+    global LIGHT
+    old, new = (PAL_LIGHT, PAL_DARK) if LIGHT else (PAL_DARK, PAL_LIGHT)
+    cmap = {old[k].lower(): new[k] for k in PAL_NAMES}
+    cache = {}
+
+    def m(c):
+        if not isinstance(c, str) or not c.startswith("#"):
+            return c
+        k = c.lower()
+        if k not in cache:
+            r = cmap.get(k)
+            if r is None and k in _BLENDS:
+                c1, c2, a = _BLENDS[k]
+                r = blend(m(c1), m(c2), a)
+            cache[k] = r or c
+        return cache[k]
+
+    def mv(v):
+        if isinstance(v, tuple):
+            return tuple(mv(x) for x in v)
+        if isinstance(v, list):
+            return [mv(x) for x in v]
+        return m(v)
+
+    globals().update(new)
+    LIGHT = not LIGHT
+    UI["theme"] = "light" if LIGHT else "dark"
     save_ui()
-    try:                                                # reopen the app in the new colours
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=str(Path(__file__).resolve().parent))
-    except Exception:
-        return
-    root.destroy()
+    THEME.clear(); THEME.update(make_theme())
+    BTN_KINDS.clear(); BTN_KINDS.update(make_btn_kinds())
+    setup_options()
+    setup_style()
+    for obj in list(globals().values()):         # default arguments such as bg=BG were fixed at definition time
+        fns = [obj] if inspect.isfunction(obj) else (
+            [f for f in vars(obj).values() if inspect.isfunction(f)]
+            if inspect.isclass(obj) and obj.__module__ == __name__ else [])
+        for f in fns:
+            if f.__defaults__:
+                f.__defaults__ = mv(f.__defaults__)
+            if f.__kwdefaults__:
+                f.__kwdefaults__ = {k: mv(v) for k, v in f.__kwdefaults__.items()}
+    own = (Card, RoundButton, Switch, Gauge, NavItem)
+
+    def walk(w):
+        try:
+            keys = w.keys()
+        except Exception:
+            keys = []
+        for o in COLOR_OPTS:
+            if o in keys:
+                try:
+                    v = str(w.cget(o))
+                    n = m(v)
+                    if n != v:
+                        w.tk.call(w._w, "configure", "-" + o, n)
+                except tk.TclError:
+                    pass
+        if isinstance(w, tk.Canvas):
+            for it in w.find_all():
+                for o in ("fill", "outline", "activefill"):
+                    try:
+                        v = w.itemcget(it, o)
+                        if v and m(v) != v:
+                            w.itemconfigure(it, **{o: m(v)})
+                    except tk.TclError:
+                        pass
+        if isinstance(w, tk.Text):
+            for tag in w.tag_names():
+                for o in ("foreground", "background"):
+                    v = w.tag_cget(tag, o)
+                    if v and m(str(v)) != str(v):
+                        w.tag_configure(tag, **{o: m(str(v))})
+        for k, v in list(vars(w).items()):
+            if isinstance(v, (str, tuple)) and not k.startswith("_w") and k not in ("_name", "widgetName"):
+                nv = mv(v)
+                if nv != v:
+                    setattr(w, k, nv)
+        if isinstance(w, own):
+            for meth in ("_redraw", "draw", "_paint", "_set"):
+                fn = getattr(w, meth, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+        for ch in w.winfo_children():
+            walk(ch)
+
+    walk(root)
+    theme_btn.set_icon("sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd")
+    theme_tip.text = "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç"
+    for fn in ("refresh_side", "draw_week"):
+        try:
+            globals()[fn]()
+        except Exception:
+            pass
+    cur = next((k for k, it in NAV.items() if it.active), "check")
+    if cur != "check":
+        show_page(cur)
 
 
 def _shrink_pad(v, k=0.6):
@@ -2616,7 +2738,7 @@ def build_general(win):
     at, ab = _tile(win)
     at.pack(fill="x", padx=18, pady=(0, 12))
     ver = updater.installed_version() or "dev"
-    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF3", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
+    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF4", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
     tx = tk.Frame(ab, bg=CARD)
     tx.pack(side="left", fill="x", expand=True)
     tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
@@ -2710,7 +2832,7 @@ for _grp, _k, _ic, _lb, _tip in (("ANALİZ", "check", "search", "Yoxlama", "Yoxl
     Tooltip(NAV[_k], _tip)
 theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd", toggle_theme)
 theme_btn.pack(side="bottom", pady=(0, 12))
-Tooltip(theme_btn, "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç")
+theme_tip = Tooltip(theme_btn, "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç")
 NAV["check"]._set(active=True)
 
 
