@@ -223,7 +223,7 @@ ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE89
          "shield": "\uEA18", "refresh": "\uE72C", "excel": "\uE9F9", "save": "\uE74E", "delete": "\uE74D",
          "copy": "\uE8C8", "clock": "\uE823", "globe": "\uE774", "warn": "\uE7BA", "alarm": "\uEA8F",
          "remove": "\uE738", "done": "\uE930", "chart": "\uE9D2",
-         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3",
+         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3", "undo": "\uE7A7", "redo": "\uE7A6",
          "moon": "\uE708", "sun": "\uE706", "keyboard": "\uE765", "info": "\uE946", "bell": "\uEA8F",
          "play": "\uE768"}
 
@@ -2905,14 +2905,17 @@ root.bind("<Escape>", new_search)
 
 # ---------------------------------------------------------------- copy / paste everywhere
 def entry_menu(e):
-    """Right click in any input field: cut / copy / paste / select all."""
+    """Right click in any input field (one line or a text box): undo / cut / copy / paste / select all."""
     w = e.widget
+    if isinstance(w, SelLabel):
+        return
+    is_text = isinstance(w, tk.Text)
     if w is entry:
         ph_in(None)
     w.focus_set()
-    secret = bool(w.cget("show"))
+    secret = False if is_text else bool(w.cget("show"))
     try:
-        has_sel = w.selection_present()
+        has_sel = bool(w.tag_ranges("sel")) if is_text else w.selection_present()
     except tk.TclError:
         has_sel = False
     try:
@@ -2920,24 +2923,63 @@ def entry_menu(e):
     except tk.TclError:
         has_clip = False
     m = PopupMenu(w)
-    m.add_command(label="Kəs", icon="cut", state="normal" if has_sel and not secret else "disabled",
-                  command=lambda: w.event_generate("<<Cut>>"))
-    m.add_command(label="Kopyala", icon="copy", state="normal" if has_sel and not secret else "disabled",
-                  command=lambda: w.event_generate("<<Copy>>"))
-    m.add_command(label="Yapışdır", icon="paste", state="normal" if has_clip else "disabled",
-                  command=lambda: w.event_generate("<<Paste>>"))
-    if w is entry and has_clip:
-        def paste_and_check():
-            entry.delete(0, "end")
-            entry.event_generate("<<Paste>>")
-            start()
-        m.add_command(label="Yapışdır və yoxla", icon="search", command=paste_and_check)
+    if is_text:
+        m.add_command(label="Geri qaytar", icon="undo", command=lambda: _text_undo(w, False))
+        m.add_command(label="Təkrarla", icon="redo", command=lambda: _text_undo(w, True))
+    else:
+        s = _undo_state(w)
+        undo_note(w)
+        m.add_command(label="Geri qaytar", icon="undo", state="normal" if s["back"] else "disabled",
+                      command=lambda: entry_undo(w))
+        m.add_command(label="Təkrarla", icon="redo", state="normal" if s["fwd"] else "disabled",
+                      command=lambda: entry_undo(w, True))
     m.add_separator()
-    m.add_command(label="Hamısını seç", icon="selectall", command=lambda: (w.select_range(0, "end"), w.icursor("end")))
+    m.add_command(label="Kəs", icon="cut", state="normal" if has_sel and not secret else "disabled",
+                  command=lambda: clip_action(w, "<<Cut>>"))
+    m.add_command(label="Kopyala", icon="copy", state="normal" if has_sel and not secret else "disabled",
+                  command=lambda: clip_action(w, "<<Copy>>"))
+    m.add_command(label="Yapışdır", icon="paste", state="normal" if has_clip else "disabled",
+                  command=lambda: clip_action(w, "<<Paste>>"))
+    if w is entry and has_clip:
+        m.add_command(label="Yapışdır və yoxla", icon="search", command=lambda: paste_and_check())
+    m.add_separator()
+    m.add_command(label="Hamısını seç", icon="selectall", command=lambda: clip_action(w, "select"))
     m.tk_popup(e.x_root, e.y_root)
 
 
+def _text_undo(w, redo):
+    try:
+        w.edit_redo() if redo else w.edit_undo()
+    except tk.TclError:
+        pass
+
+
+def clip_action(w, action):
+    """Cut / copy / paste / select all in an Entry or a Text box (the same for every keyboard layout)."""
+    if isinstance(w, tk.Text):
+        if action == "select":
+            w.tag_add("sel", "1.0", "end-1c")
+            w.mark_set("insert", "end-1c")
+            return
+        if action == "<<Paste>>":
+            try:
+                w.edit_separator()
+            except tk.TclError:
+                pass
+        w.event_generate(action)
+        return
+    if action == "select":
+        w.select_range(0, "end")
+        w.icursor("end")
+        return
+    if w is entry and action == "<<Paste>>":
+        ph_in(None)
+    w.event_generate(action)
+    root.after_idle(undo_note, w)
+
+
 root.bind_class("Entry", "<Button-3>", entry_menu)
+root.bind_class("Text", "<Button-3>", entry_menu)
 
 
 def paste_clean(e):
@@ -3079,6 +3121,27 @@ def paste_and_check():
     start()
 
 
+def paste_anywhere():
+    """Ctrl+V while no input field has the cursor (after a click on the result, a list…): the text goes into the
+    search box of the page you are on, like in other apps. It is not checked until you press Enter."""
+    try:
+        s = " ".join(root.clipboard_get().split())
+    except tk.TclError:
+        return
+    if not s:
+        return
+    f = PAGES.get(page_state["current"])
+    target = f._search if page_state["current"] != "check" and f is not None and getattr(f, "_search", None) else None
+    if target is None:
+        show_page("check")
+        target = entry
+    undo_note(target)
+    _entry_set(target, s[:300])
+    target.focus_set()
+    if target is not entry:
+        target.event_generate("<KeyRelease>")             # the History filter updates while typing
+
+
 def export_shortcut():
     show_page("history")
     f = PAGES.get("history")
@@ -3119,6 +3182,7 @@ SHORTCUT_LIST = [
     ("Ctrl+L / Ctrl+K", "Axtarış qutusuna keç", None),
     ("Ctrl+F", "Bu səhifədə axtar (Tarixçədə filtr)", None),
     ("Enter", "Yoxla", None),
+    ("Ctrl+V", "Yapışdır; yazı sahəsindən kənarda basılsa: səhifənin axtarış qutusuna", None),
     ("Ctrl+Shift+V", "Buferdəki mətni yapışdır və dərhal yoxla", None),
     ("Esc", "Təmizlə, yeni yoxlama", None),
     ("Ctrl+Z / Ctrl+Y", "Yazını geri qaytar / təkrarla (yazı sahəsində); sahədən kənarda: əvvəlki səhifə", None),
@@ -3192,6 +3256,9 @@ def ctrl_any_layout(e):
         else:
             nav_go(back=not redo)
         return "break"
+    if e.keycode == 86 and not shift and (not isinstance(w, (tk.Entry, tk.Text)) or isinstance(w, SelLabel)):
+        paste_anywhere()                                 # Ctrl+V outside a field: into the page's search box
+        return "break"
     if e.keycode in SHORTCUTS and not shift:
         if e.keycode == 72 and isinstance(w, tk.Entry):
             pass                                        # Ctrl+H in a field is handled by its own binding
@@ -3206,14 +3273,8 @@ def ctrl_any_layout(e):
         if action == "select":
             w.tag_add("sel", "1.0", "end-1c")
         return "break"
-    if isinstance(w, tk.Entry):
-        if action == "select":
-            w.select_range(0, "end")
-            w.icursor("end")
-        else:
-            if w is entry and action == "<<Paste>>":
-                ph_in(None)
-            w.event_generate(action)
+    if isinstance(w, (tk.Entry, tk.Text)):
+        clip_action(w, action)
         return "break"
 
 
