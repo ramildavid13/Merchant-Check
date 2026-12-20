@@ -63,6 +63,11 @@ def add(c, raw):
         "subscription": s.get("sub_text") or "",
         "reasons": [t for _, t in sorted(c.findings, key=lambda x: -abs(x[0]))[:3]],
     }
+    try:                                         # IP / tracking IDs / e-mails / company: links between merchants
+        from tools import fingerprint
+        rec.update(fingerprint(c))
+    except Exception:
+        pass
     with open(history_file(), "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec

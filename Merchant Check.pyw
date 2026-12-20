@@ -32,6 +32,8 @@ except Exception:
     pass
 import updater  # noqa: E402
 import watch  # noqa: E402
+import tools  # noqa: E402
+import pdf_report  # noqa: E402
 
 try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -46,6 +48,16 @@ try:                                    # own taskbar button and icon (not the P
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ABB.AntiFraud.MerchantCheck")
 except Exception:
     pass
+if os.name == "nt" and not os.environ.get("MC_MULTI") and not os.environ.pop("MC_RELAUNCH", None):
+    try:                                # already running (maybe hidden in the tray): show it instead of a 2nd copy
+        _other = ctypes.windll.user32.FindWindowW("MerchantCheckTray", None)
+        if _other:
+            ctypes.windll.user32.PostMessageW(ctypes.c_void_p(_other), 0x0400 + 20, 0, 0x0202)
+            sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception:
+        pass
 
 # Modern dark palette (neutral surfaces, ABB blue as the only accent) — easy on the eyes for 24/7 monitoring
 ABB = "#6E5BFF"          # accent (violet → blue gradient, fintech style)
@@ -780,7 +792,9 @@ class NavItem(tk.Canvas):
         if n:
             s = str(n) if n < 100 else "99+"
             w = 10 + 7 * len(s)
-            x1, y = self.W - 8, self.H / 2
+            y = self.H / 2
+            bb = self.bbox(self.lb)
+            x1 = min(self.W - 4, (bb[2] + 8 + w) if bb else self.W - 8)   # right after the label, never on it
             self._bimg = rr_image(w, 16, 8, ABB, None, self.cget("bg"))
             self.create_image(x1 - w, y - 8, image=self._bimg, anchor="nw", tags="badge")
             self.create_text(x1 - w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
@@ -1087,6 +1101,7 @@ def start(event=None):
     show_prev(prev, None)
     apps_lbl.config(text="")
     pdf_btn.config(state="disabled")
+    scheme_btn.config(state="disabled")
     update_watch_btn(None)
     status.config(text="")
     set_result(ABB, ABB_TINT, "Yoxlanır…", "Analiz təxminən 10 saniyə çəkir")
@@ -1178,6 +1193,7 @@ def new_search(event=None):
     prev_lbl.config(text="")
     apps_lbl.config(text="")
     pdf_btn.config(state="disabled")
+    scheme_btn.config(state="disabled")
     update_watch_btn(None)
     status.config(text="")
     timer_lbl.config(text="")
@@ -1256,7 +1272,7 @@ def work(raw, scan, cancel):
         root.after(0, show, c, err, scan)
 
 
-def show(c, err, scan=None):
+def show(c, err, scan=None, record=True):
     if scan is not None and scan != state["scan"]:
         return                                   # result of an old, cancelled search
     state["busy"] = False
@@ -1286,13 +1302,26 @@ def show(c, err, scan=None):
     show_details(c)
     notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
     prev = state["prev"] or history.find(c.domain)
-    try:
-        history.add(c, state["raw"])
-    except Exception as e:
-        status.config(text=f"Tarixçəyə yazılmadı: {str(e)[:60]}", fg=AMBER)
+    if record:
+        try:
+            with BULK_LOCK:
+                history.add(c, state["raw"])
+        except Exception as e:
+            status.config(text=f"Tarixçəyə yazılmadı: {str(e)[:60]}", fg=AMBER)
     show_prev(prev, c)
     show_apps(c)
+    lt, bad = team_links_text(c)
+    if lt:
+        apps_lbl.config(text=(apps_lbl.cget("text") + "\n" if apps_lbl.cget("text") else "") + lt,
+                        fg=RED if bad else TEXT2)
+    try:
+        if auto_watch(c, state["raw"]):
+            status.config(text="⚠ Şübhəli sayt nəzarətə alındı: 7 gün sonra avtomatik yenidən yoxlanacaq", fg=AMBER)
+            update_watch_count()
+    except Exception:
+        pass
     pdf_btn.config(state="normal")
+    scheme_btn.config(state="normal")
     try:
         if watch.is_watched(c.domain):
             changes = watch.record(c.domain, c)
@@ -1347,6 +1376,8 @@ def build_history(win):
     tk.Label(top, text="Axtar:", bg=BG, fg=TEXT2, font=(F, 10)).pack(side="left")
     q_box, q = field(top, icon="search")
     q_box.pack(side="left", fill="x", expand=True, padx=(6, 8))
+    RoundButton(top, text="Növbə hesabatı", icon="chart", kind="primary", size=9,
+                command=open_shift_report).pack(side="right")
     foot_bar = tk.Frame(win, bg=BG)
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(F, 9), anchor="w")
@@ -1487,7 +1518,9 @@ def recheck_due(force=False):
             try:
                 c = analyze(i["domain"], deep=True)
                 if c is not None:
-                    watch.record(i["domain"], c)
+                    ch = watch.record(i["domain"], c)
+                    if ch:
+                        root.after(0, notify, f"Merchant Check: {i['domain']} dəyişib", "; ".join(map(str, ch))[:150])
                     history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
             except Exception:
                 pass
@@ -1497,9 +1530,13 @@ def recheck_due(force=False):
     threading.Thread(target=job, daemon=True).start()
 
 
-def check_update():
+def check_update(manual=None):
     def job():
         ver = updater.available()
+        if manual is not None:
+            root.after(0, lambda: manual.winfo_exists() and manual.config(
+                text=f"⬆ Yeni versiya var: {ver} — yuxarıdakı “Yenilə” düyməsinə basın" if ver else
+                "✓ Ən son versiya quraşdırılıb", fg=AMBER if ver else GREEN))
         if ver:
             root.after(0, lambda: show_bar(update_bar, update_lbl, update_bar_btn,
                                            f"⬆  Yeni versiya var: {ver} (sizdə: {updater.installed_version() or '—'})",
@@ -1885,6 +1922,7 @@ def done(path, err):
 
 # ---------------------------------------------------------------- layout
 root = tk.Tk()
+root.withdraw()                         # shown when everything is built; a splash covers the wait
 _fams = set(tkfont.families(root))
 # semibold cuts: the regular Segoe weights look too thin on a dark background
 if "Segoe UI Variable Text Semibold" in _fams:        # Windows 11
@@ -1935,6 +1973,38 @@ def _load_icon():
 
 
 _load_icon()
+
+
+def _make_splash():
+    key = "#010203"
+    s = tk.Toplevel(root, bg=key)
+    s.overrideredirect(True)
+    try:
+        s.attributes("-transparentcolor", key)
+    except tk.TclError:
+        pass
+    w, h = 380, 214
+    s.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 3}")
+    cv = tk.Canvas(s, width=w, height=h, bg=key, highlightthickness=0)
+    cv.pack()
+    s._imgs = [rr_image(w, h, 20, CARD, LINE2, "#0B0B10"), rr_image(60, 60, 16, "#141A23", None, CARD),
+               rr_image(220, 5, 2, ABB, None, CARD, ABB2)]
+    cv.create_image(0, 0, image=s._imgs[0], anchor="nw")
+    cv.create_image(w // 2 - 30, 30, image=s._imgs[1], anchor="nw")
+    cv.create_text(w // 2, 55, text="MC", font=(F, -22, "bold"), fill="#E8EDF4")
+    for i, col in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):
+        cv.create_rectangle(w // 2 - 17 + i * 12, 72, w // 2 - 7 + i * 12, 76, fill=col, outline="")
+    cv.create_text(w // 2, 120, text="Merchant Check", font=(FD, -22, "bold"), fill=INK)
+    cv.create_text(w // 2, 148, text="ABB ANTI-FRAUD  ·  yüklənir…", font=(F, -12, "bold"), fill=PURPLE)
+    cv.create_image(w // 2 - 110, 176, image=s._imgs[2], anchor="nw")
+    s.update()
+    return s
+
+
+try:
+    _splash = _make_splash()
+except Exception:
+    _splash = None
 root.configure(bg=BG)
 COMPACT = bool(UI.get("compact"))
 root.geometry("1120x780" if COMPACT else "1260x900")
@@ -1996,7 +2066,7 @@ foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
 shell = tk.Frame(root, bg=BG)
 shell.pack(fill="both", expand=True)
-NAV_W = 150 if COMPACT else 168
+NAV_W = 170 if COMPACT else 188
 nav = tk.Frame(shell, bg=HEAD, width=NAV_W)
 nav.pack(side="left", fill="y")
 nav.pack_propagate(False)
@@ -2349,6 +2419,9 @@ bottom = tk.Frame(main, bg=BG)
 bottom.pack(fill="x", padx=24, pady=(14, 0))
 pdf_btn = RoundButton(bottom, text="PDF report", icon="pdf", kind="primary", state="disabled", command=make_pdf)
 pdf_btn.pack(side="left")
+scheme_btn = RoundButton(bottom, text="Scheme cavabı", icon="copy", kind="secondary", state="disabled",
+                         command=lambda: open_scheme_reply())
+scheme_btn.pack(side="left", padx=(8, 0))
 hist_btn = RoundButton(bottom, text="Tarixçə", icon="history", kind="secondary", command=open_history)
 Tooltip(pdf_btn, "PDF report yarat  ·  Ctrl+P")
 watch_btn = RoundButton(bottom, text="Nəzarətə al", icon="eye", kind="secondary", state="disabled", command=toggle_watch)
@@ -2719,7 +2792,9 @@ def toggle_compact(v):
         return
     UI["compact"] = bool(v)
     save_ui()
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve())])
+    if TRAY["icon"]:
+        TRAY["icon"].stop()
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve())], env=dict(os.environ, MC_RELAUNCH="1"))
     root.destroy()
 
 
@@ -2813,7 +2888,9 @@ def build_general(win):
              lambda r: Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))),
             (AMBER, "Yığcam görünüş", "Noutbuk üçün; proqram yenidən açılır", lambda r: Switch(r, COMPACT, toggle_compact)),
             (GREEN, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə",
-             lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui())))]
+             lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
+            (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır, nəzarət yoxlanır",
+             lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui())))]
     for i, (acc, title, sub, fn) in enumerate(rows):
         t, b = _tile(sg, accent=acc)
         t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
@@ -2850,6 +2927,10 @@ def build_general(win):
     tx.pack(side="left", fill="x", expand=True)
     tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
     SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
+    up_lbl = tk.Label(tx, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w")
+    up_lbl.pack(fill="x")
+    RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
+                command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right")
 
 
 def build_settings(win, sub=None):
@@ -2889,8 +2970,455 @@ def build_settings(win, sub=None):
     pick(sub if sub in ("general", "cf", "api") else "general")
 
 
+# ---------------------------------------------------------------- suspicious merchants: automatic re-check in 7 days
+
+AUTO_WATCH_HOURS = 168
+BULK_LOCK = threading.Lock()
+
+
+def auto_watch(c, raw):
+    """A ⚠️ result is put on the watch list by itself and checked again after 7 days."""
+    if not c.verdict.startswith("⚠"):
+        return False
+    with BULK_LOCK:
+        if watch.is_watched(c.domain):
+            return False
+        watch.add(c, raw, every_h=AUTO_WATCH_HOURS, auto=True)
+    return True
+
+
+def team_links_text(c):
+    """One line about other merchants in the team history with the same IP / tracking code / e-mail / company."""
+    try:
+        rows = tools.team_links(c)
+    except Exception:
+        return "", False
+    if not rows:
+        return "", False
+    bad = any(r["verdict"].startswith("❌") for r in rows)
+    parts = [f"{r['domain']} ({', '.join(r['why'])}; {(r['verdict'] or '?').split(' ', 1)[-1][:18]})" for r in rows[:4]]
+    more = f" və daha {len(rows) - 4}" if len(rows) > 4 else ""
+    return "🔗  Komanda tarixçəsində bağlı saytlar: " + "  ·  ".join(parts) + more, bad
+
+
+# ---------------------------------------------------------------- 2: reply text for Mastercard / Visa
+
+def dialog(title, w=720, h=560):
+    win = tk.Toplevel(root)
+    win.title(title)
+    win.configure(bg=BG)
+    win.transient(root)
+    x = root.winfo_rootx() + max(0, (root.winfo_width() - w) // 2)
+    y = root.winfo_rooty() + max(0, (root.winfo_height() - h) // 3)
+    win.geometry(f"{w}x{h}+{x}+{y}")
+    win.bind("<Escape>", lambda e: win.destroy())
+    tk.Label(win, text=title, bg=BG, fg=INK, font=(FD, 15, "bold")).pack(anchor="w", padx=20, pady=(16, 8))
+    return win
+
+
+def segmented(parent, options, value, on_change):
+    """Row of buttons, one selected (like a tab switch)."""
+    f = tk.Frame(parent, bg=parent_bg(parent))
+    btns = {}
+
+    def pick(k):
+        value[0] = k
+        for kk, b in btns.items():
+            b.config(kind="primary" if kk == k else "secondary")
+        on_change(k)
+    for k, text in options:
+        b = RoundButton(f, text=text, kind="primary" if k == value[0] else "secondary", size=9, padx=12,
+                        command=lambda k=k: pick(k))
+        b.pack(side="left", padx=(0, 6))
+        btns[k] = b
+    return f
+
+
+def open_scheme_reply():
+    c = state.get("check")
+    if c is None:
+        return
+    win = dialog("Scheme-ə cavab mətni", 760, 640)
+    top = tk.Frame(win, bg=BG)
+    top.pack(fill="x", padx=20)
+    row2 = tk.Frame(win, bg=BG)
+    row2.pack(fill="x", padx=20, pady=(8, 0))
+    scheme = [UI.get("scheme", "Mastercard")]
+    ref_box, ref = field(row2, icon="key")
+    ana_box, ana = field(row2, icon="info")
+    ana.insert(0, UI.get("analyst", ""))
+    txt = tk.Text(win, bg=CARD2, fg=INK, insertbackground=INK, relief="flat", font=(F, 10), wrap="word",
+                  highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB, padx=12, pady=10)
+
+    def regen(*_):
+        r, pans = tools.mask_pans(ref.get())
+        if pans:                                          # never keep a card number in the reply
+            ref.delete(0, "end")
+            ref.insert(0, r.strip())
+        UI.update(scheme=scheme[0], analyst=ana.get().strip())
+        txt.delete("1.0", "end")
+        txt.insert("1.0", tools.scheme_reply(c, scheme[0], ref.get().strip(), ana.get().strip()))
+    segmented(top, (("Mastercard", "Mastercard"), ("Visa", "Visa")), scheme, regen).pack(side="left")
+    tk.Label(row2, text="Case / ref:", bg=BG, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(0, 6))
+    ref_box.pack(side="left", fill="x", expand=True)
+    tk.Label(row2, text="Analitik:", bg=BG, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(12, 6))
+    ana_box.pack(side="left", fill="x", expand=True)
+    for w_ in (ref, ana):
+        w_.bind("<KeyRelease>", regen)
+    bar = tk.Frame(win, bg=BG)
+    bar.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+    txt.pack(fill="both", expand=True, padx=20, pady=12)
+    tk.Label(bar, text="Mətni dəyişə bilərsiniz. Kart nömrəsi yazmayın.", bg=BG, fg=MUTED, font=(F, 9)).pack(side="left")
+    RoundButton(bar, text="Bağla", kind="secondary", size=10, command=win.destroy).pack(side="right")
+    RoundButton(bar, text="Kopyala", icon="copy", kind="primary", size=10,
+                command=lambda: (copy_text(txt.get("1.0", "end").strip()), save_ui())).pack(side="right", padx=(0, 8))
+    regen()
+
+
+# ---------------------------------------------------------------- 3: shift report
+
+def open_shift_report():
+    win = dialog("Növbə hesabatı", 640, 330)
+    period = ["12h"]
+    info = tk.Label(win, text="", bg=BG, fg=TEXT2, font=(F, 11, "bold"), justify="left", anchor="w")
+
+    def upd(*_):
+        start_, end_, recs = tools.period_records(period[0])
+        n = {k: sum(1 for r in recs if (r.get("verdict") or "").startswith(k)) for k in ("❌", "⚠", "✅")}
+        info.config(text=f"{start_:%d.%m %H:%M} — {end_:%d.%m %H:%M}\n{len(recs)} yoxlama  ·  ❌ phishing {n['❌']}"
+                         f"  ·  ⚠ şübhəli {n['⚠']}  ·  ✅ real {n['✅']}")
+    segmented(win, tools.PERIODS, period, upd).pack(anchor="w", padx=20)
+    info.pack(fill="x", padx=20, pady=16)
+    msg = tk.Label(win, text="", bg=BG, fg=MUTED, font=(F, 9))
+    bar = tk.Frame(win, bg=BG)
+    bar.pack(fill="x", padx=20)
+
+    def pdf():
+        msg.config(text="PDF hazırlanır…", fg=MUTED)
+
+        def job():
+            try:
+                page, _ = tools.shift_html(period[0])
+                folder = pdf_report.reports_dir()
+                path = pdf_report.render_pdf(page, folder / f"MerchantCheck_novbe_{dt.datetime.now():%Y%m%d_%H%M}")
+                root.after(0, lambda: (msg.config(text=f"✓ {path}", fg=GREEN), os.startfile(path)))
+            except Exception as e:
+                root.after(0, lambda: msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED))
+        threading.Thread(target=job, daemon=True).start()
+
+    def csv_():
+        try:
+            path = history.export_csv(tools.period_records(period[0])[2])
+            msg.config(text=f"✓ {path}", fg=GREEN)
+            os.startfile(path)
+        except Exception as e:
+            msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED)
+    RoundButton(bar, text="PDF hesabat", icon="pdf", kind="primary", size=10, command=pdf).pack(side="left")
+    RoundButton(bar, text="Excel (CSV)", icon="excel", kind="secondary", size=10, command=csv_).pack(side="left", padx=8)
+    msg.pack(fill="x", padx=20, pady=12)
+    upd()
+
+
+# ---------------------------------------------------------------- 1 + 19: bulk check
+
+BULK = {"text": "", "items": [], "rows": [], "running": False, "cancel": None, "deep": True, "tree": None,
+        "info": None, "found": None}
+
+
+def bulk_values(i, r):
+    c = r.get("c")
+    if c is None:
+        return (i + 1, r["item"], {"wait": "gözləyir", "run": "yoxlanır…"}.get(r["status"], r["status"]), "", "", "", "")
+    key = (c.verdict.split() or ["?"])[0]
+    label = THEME.get(key, (0, 0, c.verdict, ""))[2]
+    name = c.domain if c.domain.lower() == r["item"].lower() else f"{r['item']}  →  {c.domain}"
+    comp = ", ".join((c.data.get("companies") or [])[:1])
+    pay = c.data.get("payment") or {}
+    psp = ", ".join(n.replace(" (JS kodunda)", "") for n, _, _ in pay.get("psps", []))[:40]
+    links = r.get("links") or []
+    lk = (f"{len(links)}" + (" (phishing!)" if any(x["verdict"].startswith("❌") for x in links) else "")) if links else ""
+    return (i + 1, name, f"{key} {label}", c.total, comp, psp, lk)
+
+
+def bulk_row(i):
+    tree = BULK["tree"]
+    if not tree or not tree.winfo_exists() or i >= len(BULK["rows"]):
+        return
+    r = BULK["rows"][i]
+    c = r.get("c")
+    tag = (c.verdict.split() or [""])[0] if c else ("run" if r["status"] == "run" else "")
+    if tree.exists(str(i)):
+        tree.item(str(i), values=bulk_values(i, r), tags=(tag,))
+    else:
+        tree.insert("", "end", iid=str(i), values=bulk_values(i, r), tags=(tag,))
+
+
+def bulk_info():
+    rows = BULK["rows"]
+    done = sum(1 for r in rows if r["status"] not in ("wait", "run"))
+    n = {k: sum(1 for r in rows if r.get("c") and r["c"].verdict.startswith(k)) for k in ("❌", "⚠", "✅")}
+    txt = (f"{done} / {len(rows)} yoxlanıb  ·  ❌ {n['❌']}  ·  ⚠ {n['⚠']}  ·  ✅ {n['✅']}" if rows else
+           "Nəticələr burada görünəcək. İki dəfə klikləyin: tam nəticəni açır")
+    if BULK["info"] and BULK["info"].winfo_exists():
+        BULK["info"].config(text=txt + ("   ·   yoxlanır…" if BULK["running"] else ""))
+    NAV["bulk"].set_badge(len(rows) - done if BULK["running"] else 0)
+    return n
+
+
+def bulk_parse(*_):
+    box = BULK.get("text_w")
+    if not box or not box.winfo_exists():
+        return
+    text = box.get("1.0", "end")
+    items, pans = tools.items_from_text(text)
+    if pans:                                              # card numbers are removed from the box at once
+        clean, _ = tools.mask_pans(text)
+        box.delete("1.0", "end")
+        box.insert("1.0", clean.rstrip("\n"))
+        text = clean
+    BULK.update(text=text, items=items)
+    lbl = BULK["found"]
+    if lbl and lbl.winfo_exists():
+        s = f"{len(items)} merchant tapıldı" if items else "Merchant tapılmadı"
+        if items:
+            s += ": " + ", ".join(items[:5]) + (" …" if len(items) > 5 else "")
+        if pans:
+            s += f"   ·   ⚠ {pans} kart nömrəsi silindi"
+        lbl.config(text=s, fg=AMBER if pans else (ABB_LIGHT if items else MUTED))
+
+
+def bulk_run():
+    if BULK["running"]:
+        return
+    bulk_parse()
+    items = BULK["items"][:100]
+    if not items:
+        return
+    ev = threading.Event()
+    rows = [{"item": it, "status": "wait"} for it in items]
+    BULK.update(rows=rows, running=True, cancel=ev)
+    if BULK["tree"] and BULK["tree"].winfo_exists():
+        BULK["tree"].delete(*BULK["tree"].get_children())
+    for i in range(len(rows)):
+        bulk_row(i)
+    bulk_info()
+    deep = BULK["deep"]
+
+    def one(i):
+        r = rows[i]
+        if ev.is_set():
+            r["status"] = "dayandırıldı"
+            root.after(0, bulk_row, i)
+            return
+        r["status"] = "run"
+        root.after(0, bulk_row, i)
+        try:
+            c = analyze(r["item"], deep=deep, cancel=ev)
+            if c is None:
+                r["status"] = "dayandırıldı" if ev.is_set() else "sayt tapılmadı"
+            else:
+                with BULK_LOCK:
+                    r["rec"] = history.add(c, "[toplu] " + r["item"])
+                r["links"] = tools.team_links(c)
+                auto_watch(c, r["item"])
+                r["c"], r["status"] = c, "done"
+        except Exception as e:
+            r["status"] = "xəta: " + str(e)[:40]
+        root.after(0, bulk_row, i)
+        root.after(0, bulk_info)
+
+    def job():
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(one, range(len(rows))))
+        BULK["running"] = False
+
+        def fin():
+            n = bulk_info()
+            refresh_side()
+            update_watch_count()
+            notify("Merchant Check: toplu yoxlama bitdi",
+                   f"{len(rows)} merchant · ❌ {n['❌']} · ⚠ {n['⚠']} · ✅ {n['✅']}")
+        root.after(0, fin)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def bulk_stop():
+    if BULK["cancel"] is not None:
+        BULK["cancel"].set()
+
+
+def bulk_open(e=None):
+    tree = BULK["tree"]
+    sel = tree.selection() if tree else ()
+    if not sel:
+        return
+    r = BULK["rows"][int(sel[0])]
+    if r.get("c") is None:
+        return
+    show_page("check")
+    state.update(raw=r["item"], prev=[], t0=None, busy=False, scan=state["scan"] + 1)
+    show(r["c"], None, record=False)
+
+
+def bulk_export():
+    recs = [r["rec"] for r in BULK["rows"] if r.get("rec")]
+    if not recs:
+        return
+    try:
+        path = history.export_csv(recs)
+        os.startfile(path)
+    except Exception as e:
+        if BULK["info"]:
+            BULK["info"].config(text=f"Excel alınmadı: {str(e)[:70]}")
+
+
+def bulk_load_file():
+    from tkinter import filedialog
+    path = filedialog.askopenfilename(parent=root, title="Merchant siyahısı",
+                                      filetypes=[("Excel / CSV / TXT", "*.xlsx *.xlsm *.csv *.txt"), ("Bütün fayllar", "*.*")])
+    if not path:
+        return
+    try:
+        text = tools.read_file(path)
+    except Exception as e:
+        BULK["found"].config(text=f"Fayl oxunmadı: {str(e)[:90]}", fg=RED)
+        return
+    box = BULK["text_w"]
+    box.delete("1.0", "end")
+    box.insert("1.0", text[:300000])
+    bulk_parse()
+
+
+def build_bulk(win):
+    top = Card(win, radius=16)
+    top.pack(fill="x", padx=12, pady=(4, 10))
+    tk.Label(top.body, text="Domenləri, kart descriptor-larını, Excel siyahısını və ya bütöv email / ticket mətnini "
+                            "yapışdırın: merchant-lar avtomatik tapılır", bg=CARD, fg=ABB_LIGHT,
+             font=(F, 9, "bold"), anchor="w", justify="left").pack(fill="x", padx=12, pady=(10, 6))
+    box = tk.Text(top.body, height=6, bg=CARD2, fg=INK, insertbackground=INK, relief="flat", font=(F, 10), wrap="word",
+                  highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB, padx=10, pady=8, undo=True)
+    box.pack(fill="x", padx=12)
+    if BULK["text"].strip():
+        box.insert("1.0", BULK["text"].rstrip("\n"))
+    BULK["text_w"] = box
+    job_ = {"id": None}
+
+    def later(e=None):
+        if job_["id"]:
+            root.after_cancel(job_["id"])
+        job_["id"] = root.after(400, bulk_parse)
+    box.bind("<KeyRelease>", later)
+    box.bind("<<Paste>>", lambda e: root.after(50, bulk_parse))
+    bar = tk.Frame(top.body, bg=CARD)
+    bar.pack(fill="x", padx=12, pady=(10, 4))
+    RoundButton(bar, text="Hamısını yoxla", icon="play", kind="primary", size=10, command=bulk_run).pack(side="left")
+    RoundButton(bar, text="Dayandır", icon="close", kind="secondary", size=10, command=bulk_stop).pack(side="left", padx=8)
+    RoundButton(bar, text="Fayldan yüklə", icon="excel", kind="secondary", size=10,
+                command=bulk_load_file).pack(side="left")
+    sw = Switch(bar, BULK["deep"], lambda v: BULK.update(deep=v))
+    sw.pack(side="right")
+    tk.Label(bar, text="Dərin yoxlama (API, tətbiqlər)", bg=CARD, fg=TEXT2, font=(F, 9, "bold")).pack(side="right", padx=8)
+    BULK["found"] = tk.Label(top.body, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w", justify="left",
+                             wraplength=900)
+    BULK["found"].pack(fill="x", padx=12, pady=(2, 10))
+    foot_ = tk.Frame(win, bg=BG)
+    foot_.pack(side="bottom", fill="x", padx=12, pady=(4, 6))
+    BULK["info"] = tk.Label(foot_, text="", bg=BG, fg=TEXT2, font=(F, 9, "bold"), anchor="w")
+    BULK["info"].pack(side="left")
+    RoundButton(foot_, text="Excel-ə çıxar", icon="excel", kind="secondary", size=9, command=bulk_export).pack(side="right")
+    cols = ("#", "Merchant", "Nəticə", "Bal", "Şirkət", "PSP", "Bağlı")
+    tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
+    for col, w in zip(cols, (40, 280, 150, 50, 170, 150, 90)):
+        tree.heading(col, text=col)
+        tree.column(col, width=w, anchor="w", stretch=col in ("Merchant", "Şirkət"))
+    for key, (color, tint, _, _) in THEME.items():
+        tree.tag_configure(key, foreground=color)
+    tree.tag_configure("run", foreground=ABB_LIGHT)
+    sb = ttk.Scrollbar(win, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y", padx=(0, 12))
+    tree.pack(fill="both", expand=True, padx=(12, 0))
+    tree.bind("<Double-1>", bulk_open)
+    tree.bind("<Return>", bulk_open)
+    BULK["tree"] = tree
+    for i in range(len(BULK["rows"])):
+        bulk_row(i)
+    bulk_info()
+    if BULK["text"].strip():
+        bulk_parse()
+    box.focus_set()
+
+
+# ---------------------------------------------------------------- 9: system tray
+
+TRAY = {"icon": None}
+
+
+def show_window():
+    root.deiconify()
+    if root.state() == "iconic":
+        root.state("normal")
+    root.lift()
+    root.attributes("-topmost", True)
+    root.after(200, lambda: root.attributes("-topmost", False))
+    root.focus_force()
+
+
+def quit_app():
+    try:
+        if TRAY["icon"]:
+            TRAY["icon"].stop()
+    except Exception:
+        pass
+    root.destroy()
+
+
+def on_close():
+    t = TRAY["icon"]
+    if UI.get("tray", True) and t is not None and getattr(t, "ok", False):
+        root.withdraw()
+        if not UI.get("tray_hint"):
+            UI["tray_hint"] = True
+            save_ui()
+            notify("Merchant Check arxa planda işləyir",
+                   "Saatın yanındakı MC ikonuna klikləyin. Tam bağlamaq: sağ klik → Çıx")
+    else:
+        quit_app()
+
+
+def poll_tray():
+    t = TRAY["icon"]
+    while t is not None and not t.events.empty():
+        ev = t.events.get()
+        if ev == "open":
+            show_window()
+        elif ev == "watch":
+            recheck_due(force=True)
+            notify("Merchant Check", "Nəzarət siyahısı yoxlanır…")
+        elif ev == "quit":
+            quit_app()
+            return
+    root.after(300, poll_tray)
+
+
+def start_tray():
+    if os.environ.get("MC_MULTI"):
+        return
+    try:
+        TRAY["icon"] = tools.Tray(Path(__file__).resolve().parent / "merchant_check.ico", "Merchant Check — ABB Anti-Fraud",
+                                  (("open", "Merchant Check-i aç"), ("watch", "Nəzarət siyahısını indi yoxla"),
+                                   ("sep", "-"), ("quit", "Çıx")))
+    except Exception:
+        TRAY["icon"] = None
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    poll_tray()
+
+
 PAGE_INFO = {
     "history": ("Tarixçə", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
+    "bulk": ("Toplu yoxlama", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
+             build_bulk),
     "watch": ("Nəzarət siyahısı", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
     "settings": ("Ayarlar", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
 }
@@ -2930,6 +3458,7 @@ def show_page(key, sub=None):
 NAV = {}
 for _grp, _k, _ic, _lb, _tip in (("ANALİZ", "check", "search", "Yoxlama", "Yoxlama  ·  Ctrl+1"),
                                  (None, "watch", "eye", "Nəzarət", "Nəzarət siyahısı  ·  Ctrl+3"),
+                                 (None, "bulk", "list", "Toplu yoxlama", "Bir neçə merchant birdən: siyahı, Excel, email"),
                                  ("QEYDLƏR", "history", "history", "Tarixçə", "Tarixçə  ·  Ctrl+H"),
                                  ("SİSTEM", "settings", "settings", "Ayarlar", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
     if _grp:
@@ -2957,4 +3486,8 @@ entry.focus_set()
 update_watch_count()
 refresh_watch_notice()
 root.after(2000, periodic)              # updates + due watchlist checks, then every hour
+start_tray()
+root.deiconify()
+if _splash is not None:
+    _splash.destroy()
 root.mainloop()

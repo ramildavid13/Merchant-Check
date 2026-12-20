@@ -56,9 +56,9 @@ def snapshot(c):
     }
 
 
-def add(c, raw):
+def add(c, raw, every_h=None, auto=False):
     items = [i for i in load() if i.get("domain") != c.domain]
-    items.append({"domain": c.domain, "input": (raw or "").strip()[:120],
+    items.append({"domain": c.domain, "input": (raw or "").strip()[:120], "every_h": every_h, "auto": auto,
                   "added": dt.datetime.now().isoformat(timespec="seconds"), "by": getpass.getuser(),
                   "last": snapshot(c), "changes": [], "changed_at": None})
     save(items)
@@ -77,7 +77,7 @@ def due(items=None):
             last = dt.datetime.fromisoformat((i.get("last") or {}).get("ts"))
         except (TypeError, ValueError):
             last = None
-        if last is None or (now - last).total_seconds() >= RECHECK_HOURS * 3600:
+        if last is None or (now - last).total_seconds() >= (i.get("every_h") or RECHECK_HOURS) * 3600:
             out.append(i)
     return out
 

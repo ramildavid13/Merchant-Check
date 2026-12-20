@@ -24,7 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TEAM_SETUP = "Merchant Check Setup (komanda).cmd"     # contains keys: never commit (see .gitignore)
-FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw",
+FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "tools.py",
+         "Merchant Check.pyw",
          "README.md", "TELIMAT.md", "merchant_check.ico",
          "Rubik-Regular.ttf", "Rubik-Bold.ttf", "Rubik-OFL.txt"]
 
@@ -149,6 +150,8 @@ def build(shared="", out=None, keys=None):
     if keys and out.name == "Merchant Check Setup.cmd":
         raise SystemExit("Açarlı Setup bu adla saxlanmaz: bu fayl GitHub-a gedir.")
     out.write_bytes((CMD_HEAD + "##PS-START\r\n" + script.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8"))
+    if not keys and out.parent == HERE:
+        (HERE / "version.txt").write_text(version, encoding="utf-8")    # read by updater.py from GitHub
     return out, version
 
 

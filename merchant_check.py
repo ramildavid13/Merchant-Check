@@ -665,17 +665,39 @@ def levenshtein(a, b):
     return prev[-1]
 
 
+# Card statement descriptors start with the payment company, not the merchant: "PAYPAL *SHOP", "PADDLE.NET* APP"
+DESCRIPTOR_PREFIX = re.compile(
+    r"^\s*(?:paypal|pp|sq|sp|tst|fs|in|dlo|dlocal|py|ezi|izi|sumup|zettle|clp|sms|ec|lsp|bt|pg|"
+    r"google|goog|apple\.com/bill|apple\.com|itunes\.com/bill|amzn\s*mktp\s*\w*|amazon\s*\w*|"
+    r"paddle\.net|paddle|2co\.com|2checkout|fastspring|fsprg|xsolla|digitalriver|dri|"
+    r"stripe|steam\s*purchase|steamgames\.com|microsoft|msft|patreon|wl|wpy|nyx|ppro)\s*[*#]\s*", re.I)
+PSP_HOSTS = {"paddle.net", "2co.com", "apple.com", "itunes.com", "g.co", "paypal.com", "steamgames.com",
+             "fastspring.com", "xsolla.com", "sq.com", "squareup.com", "stripe.com", "google.com"}
+
+
+def clean_descriptor(text):
+    """'PADDLE.NET* LOLASPEAK 800-123-4567 CY' -> 'LOLASPEAK' (payment company prefix, phone and country removed)."""
+    t = (text or "").strip()
+    for _ in range(2):                                         # "PAYPAL *GOOGLE *APP" has two prefixes
+        t = DESCRIPTOR_PREFIX.sub("", t)
+    t = re.sub(r"\b(?:g\.co/helppay#?|apple\.com/bill|itunes\.com/bill)\S*", " ", t, flags=re.I)
+    t = re.sub(r"\+?\d[\d\s().-]{6,}\d", " ", t)                # phone numbers
+    t = re.sub(r"\s+(?:[A-Z]{2}|[A-Z]{3})\s*$", "", t.strip())    # trailing country code: CY, GBR
+    return re.sub(r"\s+", " ", t).strip(" *#-") or (text or "").strip()
+
+
 def extract_domain(text):
-    """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'"""
+    """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped."""
     t = text.strip().lower()
+    if not re.match(r"^[a-z]+://", t):
+        t = clean_descriptor(text).lower()
     t = re.sub(r"^[a-z]+://", "", t)
     m = re.findall(r"((?:[a-z0-9-]+\.)+[a-z]{2,24})", t)
     if not m:
         return None
-    host = m[0].strip(".")
-    if host.startswith("www."):
-        host = host[4:]
-    return host
+    hosts = [h.strip(".")[4:] if h.strip(".").startswith("www.") else h.strip(".") for h in m]
+    hosts = [h for h in hosts if h not in PSP_HOSTS] or ([] if DESCRIPTOR_PREFIX.match(text) else hosts)
+    return hosts[0] if hosts else None
 
 
 # ---------------------------------------------------------------- checks
@@ -2516,7 +2538,7 @@ NAME_STOP = {"llc", "ltd", "limited", "inc", "corp", "gmbh", "mmc", "asc", "the"
 
 
 def _name_tokens(name):
-    t = re.sub(r"^(paypal|sq|sp|google|apple\.com/bill|amzn|fs|pp|in)\s*\*\s*", "", name.strip(), flags=re.I)
+    t = clean_descriptor(name)
     toks = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", t)]
     return [w for w in toks if w not in NAME_STOP and len(w) > 1]
 

@@ -247,6 +247,11 @@ def save_pdf(summary, out_dir=None):
     safe = re.sub(r"[^A-Za-z0-9.\-]", "_", summary["domain"])
     base = out_dir / f"MerchantCheck_{safe}_{dt.datetime.now():%Y%m%d_%H%M}"
     page = build_html(summary)
+    return render_pdf(page, base)
+
+
+def render_pdf(page, base):
+    """HTML page -> base.pdf with headless Edge (base.html when Edge is missing)."""
     edge = next((p for p in EDGE_PATHS if os.path.exists(p)), None)
     if not edge:
         path = Path(str(base) + ".html")
