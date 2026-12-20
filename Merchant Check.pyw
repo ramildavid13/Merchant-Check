@@ -94,6 +94,68 @@ def save_ui():
         pass
 
 
+# ---------------------------------------------------------------- 2: language (AZ / EN)
+LANG = UI.get("lang", "az")
+
+
+def T(s):
+    return s
+
+
+if LANG == "en":
+    try:
+        import i18n
+        T = i18n.tr
+
+        def _tr_opts(d):
+            if d:
+                for k in ("text", "label"):
+                    if isinstance(d.get(k), str):
+                        d[k] = T(d[k])
+            return d
+        _base_init = tk.BaseWidget.__init__
+
+        def _bw_init(self, master, widgetName, cnf={}, kw={}, extra=()):
+            _base_init(self, master, widgetName, _tr_opts(dict(cnf)) if cnf else cnf, _tr_opts(dict(kw)) if kw else kw, extra)
+        tk.BaseWidget.__init__ = _bw_init
+        _misc_conf = tk.Misc.configure
+
+        def _conf(self, cnf=None, **kw):
+            return _misc_conf(self, _tr_opts(dict(cnf)) if isinstance(cnf, dict) else cnf, **_tr_opts(kw))
+        tk.Misc.configure = tk.Misc.config = _conf
+        _i18n_ct, _i18n_ic = tk.Canvas.create_text, tk.Canvas.itemconfigure
+
+        def _create_text(self, *a, **kw):
+            return _i18n_ct(self, *a, **_tr_opts(kw))
+
+        def _itemconf(self, tag, cnf=None, **kw):
+            return _i18n_ic(self, tag, cnf, **_tr_opts(kw))
+        tk.Canvas.create_text = _create_text
+        tk.Canvas.itemconfigure = tk.Canvas.itemconfig = _itemconf
+        _title = tk.Wm.title
+        tk.Wm.title = tk.Wm.wm_title = lambda self, s=None: _title(self, T(s) if s else s)
+        _heading = ttk.Treeview.heading
+        ttk.Treeview.heading = lambda self, col, option=None, **kw: _heading(self, col, option, **_tr_opts(kw))
+        _tv_ins, _tv_item = ttk.Treeview.insert, ttk.Treeview.item
+
+        def _vals(kw):
+            if isinstance(kw.get("values"), (list, tuple)):
+                kw["values"] = [T(v) if isinstance(v, str) else v for v in kw["values"]]
+            return kw
+        ttk.Treeview.insert = lambda self, parent, index, iid=None, **kw: _tv_ins(self, parent, index, iid, **_vals(kw))
+        ttk.Treeview.item = lambda self, item, option=None, **kw: _tv_item(self, item, option, **_vals(kw))
+    except Exception:
+        LANG = "en-failed"
+
+
+def set_lang(v):
+    if v == UI.get("lang", "az"):
+        return
+    UI["lang"] = v
+    save_ui()
+    restart_app()
+
+
 PURPLE, PURPLE_TINT = "#B79CFF", "#221B38"           # header badges (Live 24/7, ABB ANTI-FRAUD)
 CYAN, CYAN_TINT = "#22D3EE", "#0C2329"                # header clock
 PAL_NAMES = ("ABB", "ABB2", "ABB_DARK", "ABB_DEEP", "ABB_LIGHT", "ABB_TINT", "HEAD", "BG", "CARD", "CARD2", "INK", "TEXT2",
@@ -150,7 +212,8 @@ def blend(c1, c2, a):
     x = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     y = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
     r = "#" + "".join(f"{round(p * a + q * (1 - a)):02x}" for p, q in zip(x, y))
-    _BLENDS.setdefault(r.lower(), (c1, c2, a))        # remembered so a live theme switch can redo the mix
+    if r.lower() not in (c1.lower(), c2.lower()):     # (a mix equal to one of its inputs would point at itself)
+        _BLENDS.setdefault(r.lower(), (c1, c2, a))    # remembered so a live theme switch can redo the mix
     return r
 
 
@@ -327,6 +390,7 @@ class RoundButton(tk.Canvas):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, cursor="hand2")
         self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
         self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
+        self._ht = 0.0                     # 0 = normal … 1 = hover colour (animated)
         self.font = tkfont.Font(root=master, family=F if bold else FM, size=size, weight="bold" if bold else "normal")
         self.ifont = tkfont.Font(root=master, family=ICON_FONT, size=size)
         self._shape = self.create_image(0, 0, anchor="nw")
@@ -339,7 +403,14 @@ class RoundButton(tk.Canvas):
 
     def _set_hover(self, on):
         self._hover = on
-        self._paint()
+        start = self._ht
+
+        def step(x):
+            if not self.winfo_exists():
+                return
+            self._ht = start + ((1.0 if on else 0.0) - start) * x
+            self._paint()
+        animate(("btn", id(self)), 6, step)
 
     def _click(self, e):
         if self._state != "disabled" and self._cmd and 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
@@ -350,6 +421,7 @@ class RoundButton(tk.Canvas):
             self._cmd()
 
     def _layout(self):
+        self._text = T(self._text)
         ic = ICONS.get(self._icon, self._icon or "")
         tw = self.font.measure(self._text) if self._text else 0
         iw = self.ifont.measure(ic) if ic else 0
@@ -372,14 +444,16 @@ class RoundButton(tk.Canvas):
             f, o, c = (CARD2 if fill else bg), (LINE if (fill or border) else bg), MUTED
             super().configure(cursor="arrow")
         else:
-            f = (hov if self._hover else fill) or bg
-            o, c = (border or f), (INK if (self._hover and self._kind == "ghost") else fg)
+            t_ = max(0.0, min(1.0, self._ht))
+            f = blend(hov or bg, fill or bg, t_) if t_ > 0 else (fill or bg)
+            o, c = (border or f), (blend(INK, fg, t_) if self._kind == "ghost" and t_ > 0 else fg)
             super().configure(cursor="hand2")
         w, h = getattr(self, "_wh", (0, 0))
         if w > 4 and (f != bg or o != bg):
             f2 = None
             if self._kind == "primary" and self._state != "disabled":
-                f, f2 = (blend(ABB, "#FFFFFF", 0.86), blend(ABB2, "#FFFFFF", 0.86)) if self._hover else (ABB, ABB2)
+                t_ = max(0.0, min(1.0, self._ht))
+                f, f2 = blend(blend(ABB, "#FFFFFF", 0.86), ABB, t_), blend(blend(ABB2, "#FFFFFF", 0.86), ABB2, t_)
                 o = f
             self._img = rr_image(w, h, self._radius, f, o if o != f else None, bg, f2)
             self.itemconfigure(self._shape, image=self._img)
@@ -443,7 +517,7 @@ class PopupMenu:
         self.master, self.items = master, []
 
     def add_command(self, label, command=None, state="normal", icon=None):
-        self.items.append((label, command, state, icon))
+        self.items.append((T(label), command, state, icon))
 
     def add_separator(self):
         self.items.append(None)
@@ -563,15 +637,56 @@ def animate(key, frames, fn, ms=16):
     step(1)
 
 
-def hover_card(card, over=None):
-    """Card border lights up under the mouse."""
+def hover_card(card, over=None, lift=True):
+    """Under the mouse the card glows: the border fades to the accent colour and the fill gets a touch lighter."""
     card._hover_over = over
+    card._hov = None                      # (fill, border) before the hover
+
+    def inside():
+        try:
+            w = card.winfo_containing(*card.winfo_pointerxy())
+        except (tk.TclError, KeyError):
+            return False
+        while w is not None:
+            if w is card:
+                return True
+            w = getattr(w, "master", None)
+        return False
+
+    def fade(on):
+        if on and card._hov is None:
+            card._hov = (card.fill, card.border)
+        if card._hov is None:
+            return
+        f0, b0 = card._hov
+        b0 = b0 or f0
+        b1 = card._hover_over or blend(ABB, b0 if b0.startswith("#") else LINE, 0.55)
+        f1 = blend(INK, f0, 0.045) if lift and f0.startswith("#") else f0
+
+        def step(x):
+            if not card.winfo_exists():
+                return
+            k = x if on else 1 - x
+            fill = blend(f1, f0, k) if f1 != f0 else f0
+            card.set_colors(fill=fill, border=blend(b1, b0, k) if b0.startswith("#") else b1)
+            if f1 != f0:
+                paint_bg(card.body, fill)
+            if not on and x >= 1:
+                card.set_colors(fill=f0, border=b0)
+                if f1 != f0:
+                    paint_bg(card.body, f0)
+                card._hov = None
+        animate(("hc", id(card)), 7, step)
+
+    def leave(e):
+        root.after(15, lambda: (not inside()) and fade(False))
 
     def bind_all_children(w):
-        w.bind("<Enter>", lambda e: card.set_colors(border=card._hover_over or LINE2), add="+")
-        w.bind("<Leave>", lambda e: card.set_colors(border=LINE), add="+")
+        w.bind("<Enter>", lambda e: fade(True), add="+")
+        w.bind("<Leave>", leave, add="+")
         for ch in w.winfo_children():
-            bind_all_children(ch)
+            if not isinstance(ch, RoundButton):
+                bind_all_children(ch)
     bind_all_children(card)
 
 
@@ -829,11 +944,60 @@ def section_title(parent, text, bg=BG, icon=None):
 
 
 # ---------------------------------------------------------------- selectable text (copy with mouse / Ctrl+C)
+TOASTS = []
+
+
+def toast(text, kind="ok", ms=2800):
+    """Small notice sliding in at the bottom right of the window ("PDF hazırdır", "Kopyalandı")."""
+    col, ic = {"ok": (GREEN, "done"), "info": (ABB, "info"), "warn": (AMBER, "warn"), "err": (RED, "close")}[kind]
+    if len(TOASTS) >= 3:
+        try:
+            TOASTS[0].destroy()
+        except tk.TclError:
+            pass
+        TOASTS.pop(0)
+    tc = Card(root, fill=CARD2, border=blend(col, CARD2, 0.55), radius=14, fit_width=True)
+    row_ = tk.Frame(tc.body, bg=CARD2)
+    row_.pack(padx=14, pady=10)
+    badge = Card(row_, fill=blend(col, CARD2, 0.2), border=None, radius=11, fit_width=True)
+    badge.pack(side="left")
+    tk.Label(badge.body, text=ICONS.get(ic, "✓"), font=(ICON_FONT, 10), bg=blend(col, CARD2, 0.2), fg=col).pack(padx=6, pady=5)
+    tk.Label(row_, text=text, bg=CARD2, fg=INK, font=(F, 10, "bold"), justify="left", wraplength=360).pack(side="left", padx=(10, 4))
+    TOASTS.append(tc)
+
+    def layout():
+        y = -42
+        for w in reversed(TOASTS):
+            try:
+                w.update_idletasks()
+                w.place_configure(y=y)
+                y -= w.winfo_reqheight() + 8
+            except tk.TclError:
+                pass
+    tc.place(relx=1.0, rely=1.0, x=-22, y=-20, anchor="se")
+    tc.tk.call("raise", tc._w)
+    layout()
+    animate(("toast", id(tc)), 10, lambda x: tc.winfo_exists() and tc.place_configure(x=-22 + int(40 * (1 - x))))
+
+    def close():
+        def step(x):
+            if tc.winfo_exists():
+                tc.place_configure(x=-22 + int(60 * x))
+                if x >= 1:
+                    tc.destroy()
+                    if tc in TOASTS:
+                        TOASTS.remove(tc)
+                    layout()
+        animate(("toast", id(tc)), 8, step)
+    for w in (tc, tc.body, row_):
+        w.bind("<Button-1>", lambda e: close())
+    root.after(ms, close)
+
+
 def copy_text(s):
     root.clipboard_clear()
     root.clipboard_append(s)
-    status.config(text="✓ Kopyalandı", fg=GREEN)
-    root.after(2500, lambda: status.cget("text") == "✓ Kopyalandı" and status.config(text=""))
+    toast("Kopyalandı")
 
 
 def result_text():
@@ -876,6 +1040,7 @@ class SelLabel(tk.Text):
         self._set(text)
 
     def _set(self, text):
+        text = T(text)
         self._text = "" if text is None else str(text)
         super().configure(state="normal")
         self.delete("1.0", "end")
@@ -993,6 +1158,7 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 
 def notify(title, body):
     """Windows toast (bottom right) + blinking taskbar button when the window is not in front."""
+    title, body = T(title), T(body)
     try:
         if not UI.get("notify", True):
             raise RuntimeError("toast off")
@@ -1301,7 +1467,10 @@ def show(c, err, scan=None, record=True):
     show_reasons(c, tint)
     show_shot(c)
     show_details(c)
-    notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
+    show_geo(c)
+    if record:
+        notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
+        tab_add(c, state["raw"])
     prev = state["prev"] or history.find(c.domain)
     if record:
         try:
@@ -1317,14 +1486,14 @@ def show(c, err, scan=None, record=True):
                         fg=RED if bad else TEXT2)
     try:
         if auto_watch(c, state["raw"]):
-            status.config(text="⚠ Şübhəli sayt nəzarətə alındı: 7 gün sonra avtomatik yenidən yoxlanacaq", fg=AMBER)
+            toast("Şübhəli sayt nəzarətə alındı · 7 gün sonra yenidən yoxlanacaq", "warn", 4200)
             update_watch_count()
     except Exception:
         pass
     pdf_btn.config(state="normal")
     scheme_btn.config(state="normal")
     try:
-        if watch.is_watched(c.domain):
+        if record and watch.is_watched(c.domain):
             changes = watch.record(c.domain, c)
             if changes:
                 refresh_watch_notice()
@@ -1418,7 +1587,7 @@ def build_history(win):
 
     def export():
         path = history.export_csv(data["shown"])
-        info.config(text=f"✓ Excel faylı: Downloads\\Merchant Reports\\{path.name}")
+        toast(f"Excel faylı hazırdır: {path.name}")
         try:
             os.startfile(path)
         except Exception:
@@ -1455,10 +1624,10 @@ def toggle_watch():
     try:
         if watch.is_watched(c.domain):
             watch.remove(c.domain)
-            status.config(text=f"{c.domain} nəzarətdən çıxarıldı", fg=TEXT2)
+            toast(f"{c.domain} nəzarətdən çıxarıldı", "info")
         else:
             watch.add(c, state["raw"])
-            status.config(text=f"👁 {c.domain} nəzarətə alındı: hər 24 saatdan bir avtomatik yoxlanacaq", fg=ABB)
+            toast(f"{c.domain} nəzarətə alındı · hər 24 saatdan bir yoxlanacaq", "info")
     except Exception as e:
         status.config(text=f"Nəzarət siyahısına yazılmadı: {str(e)[:60]}", fg=RED)
     update_watch_btn(c)
@@ -1912,9 +2081,11 @@ def make_pdf():
 def done(path, err):
     pdf_btn.config(state="normal")
     if err:
-        status.config(text=f"PDF alınmadı: {err[:70]}", fg=RED)
+        status.config(text="")
+        toast(f"PDF alınmadı: {err[:70]}", "err")
         return
-    status.config(text=f"✓ Saxlanıldı: Downloads\\Merchant Reports\\{path.name}", fg=GREEN)
+    status.config(text="")
+    toast(f"PDF hazırdır: {path.name}")
     try:
         os.startfile(path)
     except Exception:
@@ -2314,6 +2485,129 @@ prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(FM, 10), anchor="w", j
 prev_lbl.pack(fill="x", padx=28, pady=(8, 0))
 apps_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(FM, 10), anchor="w", justify="left", wraplength=660)
 apps_lbl.pack(fill="x", padx=28, pady=(2, 0))
+geo_row = tk.Frame(main, bg=BG)
+tabstrip = tk.Frame(main, bg=BG)
+
+# ---------------------------------------------------------------- 23: country flags  ·  18: result tabs
+
+FLAG_CODES = "ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et eu fi fj fk fm fo fr ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug um us uy uz va vc ve vg vi vn vu wf ws xk ye yt za zm zw".split()
+FLAG_NAMES = {"cyprus": "cy", "united kingdom": "gb", "estonia": "ee", "united states": "us", "uae": "ae",
+              "azerbaijan": "az", "lithuania": "lt", "latvia": "lv", "ireland": "ie", "netherlands": "nl"}
+_FLAGS = {}
+
+
+def flag_img(code):
+    """30×20 flag picture from flags.png (one sheet, 16 per row). None when unknown."""
+    code = (code or "").strip().lower()
+    code = FLAG_NAMES.get(code, code)
+    if code == "uk":
+        code = "gb"
+    if code not in FLAG_CODES:
+        return None
+    if code not in _FLAGS:
+        try:
+            if "sheet" not in _FLAGS:
+                _FLAGS["sheet"] = tk.PhotoImage(file=str(Path(sys.modules["merchant_check"].__file__).resolve().parent
+                                                          / "flags.png"))
+            i = FLAG_CODES.index(code)
+            x, y = (i % 16) * 40, (i // 16) * 30
+            img = tk.PhotoImage(width=30, height=20)
+            img.tk.call(img, "copy", _FLAGS["sheet"], "-from", x, y, x + 30, y + 20, "-to", 0, 0)
+            _FLAGS[code] = img
+        except Exception:
+            return None
+    return _FLAGS[code]
+
+
+def geo_items(c):
+    """[(flag code, label, value)] for the hosting and company country."""
+    d = c.data
+    out = []
+    net = d.get("network") or {}
+    if net.get("country"):
+        out.append((net["country"], "Hosting", f"{net.get('org') or net.get('name') or ''}  ·  {net['country'].upper()}"))
+    for name in (d.get("countries") or [])[:2]:
+        out.append((name, "Şirkət", name))
+    return out
+
+
+def show_geo(c):
+    for w in geo_row.winfo_children():
+        w.destroy()
+    items = [x for x in (geo_items(c) if c is not None else []) if flag_img(x[0])]
+    if not items:
+        geo_row.pack_forget()
+        return
+    for code, label, value in items:
+        chip = Card(geo_row, fill=CARD2, border=LINE2, radius=10, fit_width=True)
+        chip.pack(side="left", padx=(0, 8))
+        tk.Label(chip.body, image=flag_img(code), bg=CARD2, bd=0).pack(side="left", padx=(8, 8), pady=5)
+        tk.Label(chip.body, text=label, bg=CARD2, fg=MUTED, font=(F, 9, "bold")).pack(side="left")
+        tk.Label(chip.body, text=value[:48], bg=CARD2, fg=INK, font=(F, 10, "bold")).pack(side="left", padx=(6, 10))
+    geo_row.pack(fill="x", padx=28, pady=(8, 0), before=prev_lbl)
+
+
+TABS = {"list": [], "active": None}
+
+
+def tab_add(c, raw):
+    lst = [x for x in TABS["list"] if x["c"].domain != c.domain]
+    lst.append({"c": c, "raw": raw})
+    TABS["list"] = lst[-8:]
+    TABS["active"] = c.domain
+    draw_tabs()
+
+
+def tab_open(i):
+    if state["busy"] or i >= len(TABS["list"]):
+        return
+    tb = TABS["list"][i]
+    TABS["active"] = tb["c"].domain
+    state.update(raw=tb["raw"], prev=[], t0=None, scan=state["scan"] + 1)
+    show(tb["c"], None, record=False)
+    ph_in(None)
+    entry.delete(0, "end")
+    entry.insert(0, tb["raw"])
+    draw_tabs()
+
+
+def tab_close(i):
+    if i < len(TABS["list"]):
+        gone = TABS["list"].pop(i)
+        if gone["c"].domain == TABS["active"] and TABS["list"]:
+            tab_open(len(TABS["list"]) - 1)
+            return
+    draw_tabs()
+
+
+def draw_tabs():
+    for w in tabstrip.winfo_children():
+        w.destroy()
+    if len(TABS["list"]) < 2:
+        tabstrip.pack_forget()
+        return
+    for i, tb in enumerate(TABS["list"]):
+        c = tb["c"]
+        on = c.domain == TABS["active"]
+        key = (c.verdict.split() or ["?"])[0]
+        col = THEME.get(key, (MUTED,))[0]
+        fill = blend(ABB, CARD, 0.22) if on else CARD
+        pill = Card(tabstrip, fill=fill, border=ABB if on else LINE2, radius=12, fit_width=True, cursor="hand2")
+        pill.pack(side="left", padx=(0, 6))
+        dot = tk.Label(pill.body, text="●", bg=fill, fg=col, font=(F, 9), cursor="hand2")
+        dot.pack(side="left", padx=(10, 4), pady=4)
+        name = tk.Label(pill.body, text=c.domain[:24], bg=fill, fg=INK if on else TEXT2, font=(F, 9, "bold"), cursor="hand2")
+        name.pack(side="left")
+        x = tk.Label(pill.body, text=ICONS.get("close", "×"), bg=fill, fg=MUTED, font=(ICON_FONT, 7), cursor="hand2")
+        x.pack(side="left", padx=(8, 10))
+        for w in (pill, pill.body, dot, name):
+            w.bind("<Button-1>", lambda e, i=i: tab_open(i))
+        x.bind("<Button-1>", lambda e, i=i: tab_close(i))
+        x.bind("<Enter>", lambda e, w=x: w.config(fg=RED))
+        x.bind("<Leave>", lambda e, w=x: w.config(fg=MUTED))
+        if not on:
+            hover_card(pill, lift=False)
+    tabstrip.pack(fill="x", padx=24, pady=(0, 10), after=card)
 
 # fact tiles
 grid = tk.Frame(main, bg=BG)
@@ -2334,6 +2628,7 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     sb_ = SelLabel(tcard.body, text="", bg=CARD, fg=MUTED, font=(FM, 8), anchor="w")
     sb_.pack(anchor="w", padx=12, pady=(0, 10))
     tiles.append({"card": tcard, "icon": ic_l, "name": n, "val": v, "sub": sb_})
+    hover_card(tcard)
 
 # details card: payment system / subscription (tabs)
 details = Card(main, radius=14)
@@ -2401,6 +2696,7 @@ for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "sayt, descriptor\
                                        ("play", "2. Enter basın", "analiz təxminən\n10 saniyə çəkir"),
                                        ("done", "3. Nəticəni oxuyun", "nəticə, səbəblər\nvə PDF report"))):
     _s = Card(_steps, fill=CARD2, border=LINE2, radius=12)
+    root.after(0, lambda c_=_s: hover_card(c_))
     _s.grid(row=0, column=_i, sticky="nsew", padx=(0 if _i == 0 else 10, 0))
     _steps.columnconfigure(_i, weight=1, uniform="wsteps")
     tk.Label(_s.body, text=ICONS[_ic], bg=CARD2, fg=ABB_LIGHT, font=(ICON_FONT, 15)).pack(anchor="w", padx=12, pady=(10, 2))
@@ -2671,6 +2967,7 @@ def toggle_theme():
             return c
         k = c.lower()
         if k not in cache:
+            cache[k] = c                              # guard: a loop in _BLENDS ends here
             r = cmap.get(k)
             if r is None and k in _BLENDS:
                 c1, c2, a = _BLENDS[k]
@@ -2794,6 +3091,10 @@ def toggle_compact(v):
         return
     UI["compact"] = bool(v)
     save_ui()
+    restart_app()
+
+
+def restart_app():
     if TRAY["icon"]:
         TRAY["icon"].stop()
     subprocess.Popen([sys.executable, str(Path(__file__).resolve())], env=dict(os.environ, MC_RELAUNCH="1"))
@@ -2828,6 +3129,7 @@ def _tile(parent, accent=None, border=None):
     body.pack(fill="both", expand=True, padx=10, pady=8)
     if accent:
         tk.Label(body, text="●", bg=CARD, fg=accent, font=(FM, 14)).pack(side="left", padx=(0, 10))
+    root.after(50, lambda: t.winfo_exists() and hover_card(t))
     return t, body
 
 
@@ -2878,6 +3180,15 @@ def build_general(win):
     sg.pack(fill="x", padx=18, pady=(0, 16))
     _grid_cols(sg, 2)
 
+    def lang_buttons(r):
+        f = tk.Frame(r, bg=CARD)
+        cur = UI.get("lang", "az")
+        for key in ("az", "en"):
+            on = key == cur
+            RoundButton(f, text=key.upper(), kind="primary" if on else "secondary", size=9, padx=12,
+                        command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))
+        return f
+
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
         for key, text, ic in (("dark", "Dark", "moon"), ("light", "Light", "sun")):
@@ -2892,7 +3203,8 @@ def build_general(win):
             (GREEN, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə",
              lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
             (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır, nəzarət yoxlanır",
-             lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui())))]
+             lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui()))),
+            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons)]
     for i, (acc, title, sub, fn) in enumerate(rows):
         t, b = _tile(sg, accent=acc)
         t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
@@ -3103,7 +3415,7 @@ def open_shift_report():
                 page, _ = tools.shift_html(period[0])
                 folder = pdf_report.reports_dir()
                 path = pdf_report.render_pdf(page, folder / f"MerchantCheck_novbe_{dt.datetime.now():%Y%m%d_%H%M}")
-                root.after(0, lambda: (msg.config(text=f"✓ {path}", fg=GREEN), os.startfile(path)))
+                root.after(0, lambda: (msg.config(text=""), toast("Növbə hesabatı (PDF) hazırdır"), os.startfile(path)))
             except Exception as e:
                 root.after(0, lambda: msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED))
         threading.Thread(target=job, daemon=True).start()
@@ -3111,7 +3423,8 @@ def open_shift_report():
     def csv_():
         try:
             path = history.export_csv(tools.period_records(period[0])[2])
-            msg.config(text=f"✓ {path}", fg=GREEN)
+            msg.config(text="")
+            toast("Növbə hesabatı (Excel) hazırdır")
             os.startfile(path)
         except Exception as e:
             msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED)
@@ -3237,6 +3550,7 @@ def bulk_run():
 
         def fin():
             n = bulk_info()
+            toast(f"Toplu yoxlama bitdi · ❌ {n['❌']}  ⚠ {n['⚠']}  ✅ {n['✅']}", "ok", 4500)
             refresh_side()
             update_watch_count()
             notify("Merchant Check: toplu yoxlama bitdi",
@@ -3261,6 +3575,7 @@ def bulk_open(e=None):
     show_page("check")
     state.update(raw=r["item"], prev=[], t0=None, busy=False, scan=state["scan"] + 1)
     show(r["c"], None, record=False)
+    tab_add(r["c"], r["item"])
 
 
 def bulk_export():

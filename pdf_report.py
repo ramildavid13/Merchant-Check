@@ -69,6 +69,38 @@ def _gauge(score, color):
             f'font-family="MCFont, Verdana" font-size="8" fill="#64748b" letter-spacing=".6">RISK SCORE</text></svg>')
 
 
+def _cover(s, color, icon, label, risk_word, now, rep_no):
+    """First page: big verdict, risk score, date and a QR code with the report summary (not a link to the site)."""
+    e = html.escape
+    defanged = s["domain"].replace(".", "[.]")
+    try:
+        from qrgen import qr_svg
+        qr = qr_svg(f"Merchant Check {rep_no}\n{defanged}\n{label} | score {s['score']} | dispute {s['dispute']}\n{now}",
+                    112)
+        qr_html = f'<div class="cv-qr">{qr}report məlumatı<br>(sayt linki deyil)</div>'
+    except Exception:
+        qr_html = ""
+    big_logo = LOGO.replace('width="38" height="38"', 'width="46" height="46"')
+    return f"""<div class="cover"><div class="cv-strip"></div>
+<div class="cv-top">{big_logo}<div><div class="t">Merchant Check</div><div class="s">ABB ANTI-FRAUD · 24/7</div></div></div>
+<div class="cv-mid">
+  <div class="cv-k">MERCHANT RİSK REPORTU</div>
+  <div class="cv-dom">{e(s["domain"])}</div>
+  <div class="cv-inp">Daxil edilən: {e(s["input"])}</div>
+  <div class="cv-vbox">
+    <div class="cv-vbadge" style="background:{color}">{icon}</div>
+    <div><div class="cv-vlabel" style="color:{color}">{e(label)}</div>
+      <div class="cv-vsub">{e(risk_word)} · dispute riski: {e(s["dispute"])}</div></div>
+    <div class="cv-score"><b style="color:{color}">{e(str(s["score"]))}</b><span>RISK SCORE</span></div>
+  </div>
+</div>
+<div class="cv-bottom">
+  <div class="cv-meta2"><span>Tarix</span><b>{now}</b><span>Report №</span><b>{rep_no}</b>
+    <span>Mənbə</span><b>Merchant Check (avtomatik analiz)</b><span>Məxfilik</span><b>Daxili istifadə üçün</b></div>
+  {qr_html}
+</div></div>"""
+
+
 def build_html(s):
     e = html.escape
     key = s["verdict"].split()[0]
@@ -77,11 +109,13 @@ def build_html(s):
     risk_word = re.search(r"\((.*?)\)", s["verdict"])
     risk_word = risk_word.group(1) if risk_word else ""
     now = dt.datetime.now().strftime("%d.%m.%Y %H:%M")
+    rep_no = f"MC-{dt.datetime.now():%Y%m%d-%H%M%S}"
     found = (f'<div class="found">Sayt ada görə tapıldı: «{e(s["input"])}» → <b>{e(s["domain"])}</b>'
              f' — düzgün sayt olduğunu yoxlayın</div>') if s.get("found_by_name") else ""
     reasons = "".join(f"<li>{e(r)}</li>" for r in s["reasons"])
     facts = "".join(f"<div class='fact'><span>{e(k)}</span><b>{e(str(v))}</b></div>" for k, v in s["facts"])
     dispute_cls = {"Aşağı": "low", "Orta": "mid", "Yüksək": "high"}[s["dispute"]]
+    cover = _cover(s, color, icon, label, risk_word, now, rep_no)
     failed = (f'<div class="muted">Qeyd: {s["failed"]} yoxlama alınmadı (şəbəkə və ya servis cavab vermədi).</div>'
               if s.get("failed") else "")
     analyst = ""
@@ -209,10 +243,35 @@ td:first-child {{ width: 34%; color: #64748b; }}
 .page2 {{ page-break-before: always; padding: 12mm 16mm 0; }}
 .page2 img {{ width: 100%; border: 1px solid #cbd5e1; border-radius: 14px; margin-top: 6px; }}
 .foot {{ margin-top: 14px; color: #94a3b8; font-size: 7.8pt; border-top: 1px solid #e2e8f0; padding-top: 6px; }}
+.cover {{ height: 285mm; page-break-after: always; overflow: hidden; position: relative; color: #F5F5F7;
+  background: radial-gradient(120% 70% at 85% 0%, #2B2466 0%, rgba(43,36,102,0) 60%),
+              radial-gradient(90% 60% at 0% 100%, #142A55 0%, rgba(20,42,85,0) 65%), #0B0B10; }}
+.cover .cv-top {{ display: flex; align-items: center; gap: 12px; padding: 18mm 18mm 0; }}
+.cover .cv-top .t {{ font-size: 15pt; font-weight: 700; }} .cover .cv-top .s {{ color: #A1A1AE; font-size: 8.5pt; letter-spacing: 1.4px; }}
+.cover .cv-mid {{ padding: 46mm 18mm 0; }}
+.cover .cv-k {{ color: #8E86FF; font-size: 9pt; font-weight: 700; letter-spacing: 2.4px; }}
+.cover .cv-dom {{ font-size: 34pt; font-weight: 700; letter-spacing: -.6px; margin: 4mm 0 2mm; word-break: break-all; line-height: 1.1; }}
+.cover .cv-inp {{ color: #A1A1AE; font-size: 10pt; }}
+.cover .cv-vbox {{ margin-top: 14mm; display: flex; align-items: center; gap: 18px; padding: 9mm 10mm; border-radius: 22px;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.10); }}
+.cover .cv-vbadge {{ width: 22mm; height: 22mm; border-radius: 18px; display: flex; align-items: center; justify-content: center;
+  font-size: 30pt; font-weight: 700; color: #fff; }}
+.cover .cv-vlabel {{ font-size: 24pt; font-weight: 700; letter-spacing: .3px; }}
+.cover .cv-vsub {{ color: #C9C9D4; font-size: 10.5pt; margin-top: 1mm; }}
+.cover .cv-score {{ margin-left: auto; text-align: right; }}
+.cover .cv-score b {{ display: block; font-size: 36pt; line-height: 1; }}
+.cover .cv-score span {{ color: #A1A1AE; font-size: 8pt; letter-spacing: 1.6px; }}
+.cover .cv-bottom {{ position: absolute; left: 18mm; right: 18mm; bottom: 16mm; display: flex; align-items: flex-end; gap: 10mm; }}
+.cover .cv-meta2 {{ display: grid; grid-template-columns: auto auto; gap: 2mm 8mm; font-size: 9.5pt; }}
+.cover .cv-meta2 span {{ color: #A1A1AE; }}
+.cover .cv-qr {{ margin-left: auto; text-align: center; color: #A1A1AE; font-size: 7.5pt; }}
+.cover .cv-qr svg {{ display: block; border-radius: 10px; margin-bottom: 2mm; }}
+.cover .cv-strip {{ position: absolute; left: 0; right: 0; top: 0; height: 2.2mm; background: linear-gradient(90deg, #6E5BFF, #3D8BFF); }}
 </style></head><body>
+{cover}
 <div class="band">{LOGO}
   <div><div class="t">Merchant Check</div><div class="s">ABB Anti-Fraud · sayt / merchant yoxlama reportu</div></div>
-  <div class="meta">Tarix: <b>{now}</b><br>Report №: <b>MC-{dt.datetime.now():%Y%m%d-%H%M%S}</b></div>
+  <div class="meta">Tarix: <b>{now}</b><br>Report №: <b>{rep_no}</b></div>
 </div>
 <div class="risk"><i style="background:#3FB97A"></i><i style="background:#E3A93A"></i><i style="background:#F0605A"></i></div>
 <div class="wrap">
