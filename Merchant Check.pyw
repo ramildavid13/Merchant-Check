@@ -236,20 +236,15 @@ def _rgb(c):
 
 
 def _cov(px, py, x1, y1, x2, y2, r):
-    """Share of pixel (px, py) inside a rounded rectangle (3x3 samples = soft edges)."""
-    n = 0
-    for sy in (0.17, 0.5, 0.83):
-        y = py + sy
-        if y < y1 or y > y2:
-            continue
-        for sx in (0.17, 0.5, 0.83):
-            x = px + sx
-            if x < x1 or x > x2:
-                continue
-            cx, cy = min(max(x, x1 + r), x2 - r), min(max(y, y1 + r), y2 - r)
-            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + 1e-9:
-                n += 1
-    return n / 9
+    """Share of pixel (px, py) inside a rounded rectangle: signed distance from the pixel centre,
+    so curves get a smooth 1-pixel edge instead of steps."""
+    x, y = px + 0.5, py + 0.5
+    hw, hh = (x2 - x1) / 2, (y2 - y1) / 2
+    r = min(r, hw, hh)
+    qx = abs(x - (x1 + hw)) - (hw - r)
+    qy = abs(y - (y1 + hh)) - (hh - r)
+    d = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+    return max(0.0, min(1.0, 0.5 - d))
 
 
 def rr_image(w, h, r, fill, border=None, bg=None, fill2=None, knob=None):
@@ -783,8 +778,9 @@ class ScrollFrame(tk.Frame):
         self.canvas.pack(side="left", fill="both", expand=True)
         self.sb.pack(side="right", fill="y")
         self.canvas.configure(yscrollincrement=20)
-        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+        self.inner.bind("<Configure>", lambda e: (self.canvas.configure(scrollregion=self.canvas.bbox("all")),
+                                                  self._auto_sb()))
+        self.canvas.bind("<Configure>", lambda e: (self.canvas.itemconfigure(self._win, width=e.width), self._auto_sb()))
         ScrollFrame.ensure_wheel(self)
 
     @staticmethod
@@ -806,6 +802,16 @@ class ScrollFrame(tk.Frame):
 
     def to_top(self):
         self.canvas.yview_moveto(0)
+
+    def _auto_sb(self):
+        """Scrollbar only when the content is taller than the area."""
+        need = self.inner.winfo_reqheight() > self.canvas.winfo_height() + 1
+        shown = bool(self.sb.winfo_manager())
+        if need and not shown:
+            self.sb.pack(side="right", fill="y", before=self.canvas)
+        elif not need and shown:
+            self.sb.pack_forget()
+            self.canvas.yview_moveto(0)
 
 
 class Switch(tk.Canvas):
@@ -1329,6 +1335,7 @@ def start(event=None):
         return
     sr_box.pack_forget()
     show_gauge()
+    main_sf.to_top()
     try:
         prev = history.find(raw)
     except Exception:
@@ -1371,6 +1378,7 @@ def open_search(raw):
     state.update(check=None, busy=False, raw=raw, prev=[], scan=state["scan"] + 1, cancel=None,
                  t0=time.perf_counter(), sr=None)
     sid = state["scan"]
+    main_sf.to_top()
     prev_lbl.config(text="")
     apps_lbl.config(text="")
     show_geo(None)
@@ -2437,8 +2445,9 @@ body.pack(fill="both", expand=True)
 side = tk.Frame(body, bg=BG, width=300 if COMPACT else 340)
 side.pack(side="right", fill="y", padx=(0, 22), pady=(20, 0))
 side.pack_propagate(False)
-main = tk.Frame(body, bg=BG)
-main.pack(side="left", fill="both", expand=True)
+main_sf = ScrollFrame(body)                    # mouse wheel scrolls the check page when it is taller than the window
+main_sf.pack(side="left", fill="both", expand=True)
+main = main_sf.inner
 
 # input
 card = Card(main, radius=14)
