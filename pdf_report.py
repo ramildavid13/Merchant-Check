@@ -26,21 +26,21 @@ def reports_dir():
 
 
 def _font_css():
-    """Embeds the app font (Plus Jakarta Sans, OFL) so the PDF looks the same on every computer."""
+    """Embeds the app font (DM Sans, OFL) so the PDF looks the same on every computer."""
     import base64
     css = ""
-    for weight, name in ((400, "PlusJakartaSans-Regular.ttf"), (700, "PlusJakartaSans-Bold.ttf")):
+    for weight, name in ((400, "DMSans-Regular.ttf"), (700, "DMSans-Bold.ttf")):
         f = Path(__file__).resolve().parent / name
         if f.exists():
             b64 = base64.b64encode(f.read_bytes()).decode()
-            css += (f"@font-face {{ font-family: 'MCJakarta'; font-weight: {weight}; "
+            css += (f"@font-face {{ font-family: 'MCFont'; font-weight: {weight}; "
                     f"src: url(data:font/ttf;base64,{b64}) format('truetype'); }}\n")
     return css
 
 
 LOGO = ('<svg width="38" height="38" viewBox="0 0 64 64"><rect x="1.5" y="1.5" width="61" height="61" rx="15" '
         'fill="#141A22" stroke="#3A4656" stroke-width="2"/><text x="32" y="36" text-anchor="middle" '
-        'font-family="MCJakarta, Verdana" font-weight="700" font-size="22" fill="#E8EDF3">MC</text>'
+        'font-family="MCFont, Verdana" font-weight="700" font-size="22" fill="#E8EDF3">MC</text>'
         '<rect x="13" y="45" width="10" height="4" fill="#3FB97A"/><rect x="27" y="45" width="10" height="4" '
         'fill="#E3A93A"/><rect x="41" y="45" width="10" height="4" fill="#F0605A"/></svg>')
 
@@ -64,9 +64,9 @@ def _gauge(score, color):
     segs = arc(0, 29.5, "#16a34a", .22) + arc(30.5, 59.5, "#d97706", .22) + arc(60.5, 100, "#dc2626", .22)
     live = arc(0, max(v, 1.5), color, 1) if v > 0 else ""
     return (f'<svg width="140" height="84" viewBox="0 0 140 84">{segs}{live}'
-            f'<text x="{cx}" y="{cy - 6}" text-anchor="middle" font-family="MCJakarta, Verdana" font-weight="700" '
+            f'<text x="{cx}" y="{cy - 6}" text-anchor="middle" font-family="MCFont, Verdana" font-weight="700" '
             f'font-size="24" fill="{color}">{score}</text><text x="{cx}" y="{cy + 12}" text-anchor="middle" '
-            f'font-family="MCJakarta, Verdana" font-size="8" fill="#64748b" letter-spacing=".6">RISK SCORE</text></svg>')
+            f'font-family="MCFont, Verdana" font-size="8" fill="#64748b" letter-spacing=".6">RISK SCORE</text></svg>')
 
 
 def build_html(s):
@@ -155,7 +155,7 @@ def build_html(s):
 {_font_css()}
 @page {{ size: A4; margin: 0 0 12mm; }}
 * {{ box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-body {{ font-family: MCJakarta, "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 9.6pt; margin: 0; line-height: 1.45; }}
+body {{ font-family: MCFont, "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 9.6pt; margin: 0; line-height: 1.45; }}
 .band {{ background: #0F141B; color: #E8EDF3; padding: 14mm 16mm 9mm; display: flex; align-items: center; gap: 12px; }}
 .band .t {{ font-size: 16pt; font-weight: 700; letter-spacing: -.2px; }}
 .band .s {{ color: #9BA7B6; font-size: 8.5pt; }}

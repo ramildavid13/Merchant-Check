@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 TEAM_SETUP = "Merchant Check Setup (komanda).cmd"     # contains keys: never commit (see .gitignore)
 FILES = ["merchant_check.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "Merchant Check.pyw",
          "README.md", "TELIMAT.md", "merchant_check.ico",
-         "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Bold.ttf", "PlusJakartaSans-OFL.txt"]
+         "DMSans-Regular.ttf", "DMSans-Bold.ttf", "DMSans-OFL.txt"]
 
 PS = r'''
 $ErrorActionPreference = "Stop"

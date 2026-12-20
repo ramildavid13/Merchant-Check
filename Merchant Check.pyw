@@ -36,7 +36,7 @@ try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
-for _ttf in ("PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Bold.ttf"):
+for _ttf in ("DMSans-Regular.ttf", "DMSans-Bold.ttf"):
     try:                                # private to this process (FR_PRIVATE): no install, no admin rights
         ctypes.windll.gdi32.AddFontResourceExW(str(Path(__file__).resolve().parent / _ttf), 0x10, 0)
     except Exception:
@@ -1763,12 +1763,14 @@ elif "Segoe UI Semibold" in _fams:                    # Windows 10
     F = FD = "Segoe UI Semibold"
 if "Verdana" in _fams:                                # wide, very readable letters (ə, ş, ç, ğ, ı)
     F = FD = "Verdana"
-if "Plus Jakarta Sans" in _fams:                      # modern app font shipped with the program
-    F = FD = "Plus Jakarta Sans"
-    if not UI.get("compact"):                         # Jakarta looks ~1 pt smaller than Verdana: scale all fonts 10 %
+if "DM Sans" in _fams:                                # one modern font for everything, shipped with the program
+    F = FD = "DM Sans"
+    if not UI.get("compact"):                         # DM Sans looks ~1 pt smaller than Verdana: scale all fonts 10 %
         root.tk.call("tk", "scaling", float(root.tk.call("tk", "scaling")) * 1.1)
 if "Cascadia Mono" in _fams:
     MONO = "Cascadia Mono"
+if F == "DM Sans":                                    # the user wants a single font: numbers / clock too
+    MONO = F
 if "Segoe Fluent Icons" in _fams:
     ICON_FONT = "Segoe Fluent Icons"
 elif "Segoe MDL2 Assets" not in _fams:                 # very old Windows: plain symbols
@@ -1816,7 +1818,7 @@ head = tk.Frame(root, bg=HEAD)            # height follows the text (works at 12
 head.pack(fill="x")
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
 logo.create_polygon(round_pts(1, 1, 35, 35, 0), smooth=True, splinesteps=24, fill="#141A22", outline="#3A4656")
-logo.create_text(18, 15, text="MC", font=("Verdana", -13, "bold"), fill="#E8EDF3")   # pixels: same size at any scaling
+logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF3")   # pixels: same size at any scaling
 for _i, _c in enumerate(("#3FB97A", "#E3A93A", "#F0605A")):       # green / amber / red risk line
     logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
 logo.pack(side="left", padx=(22, 12))
@@ -1834,7 +1836,7 @@ tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=PURPLE_TINT, fg=PURPLE, font=(F, 
 tk.Label(_bs, text="Merchant və sayt yoxlaması", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
 clock_box = Card(head, fill=CYAN_TINT, border=blend(CYAN, CYAN_TINT, 0.45), radius=10, fit_width=True)
 clock_box.pack(side="right", padx=(10, 22))
-clock_lbl = tk.Label(clock_box.body, text="", bg=CYAN_TINT, fg=CYAN, font=(MONO, 10, "bold"))
+clock_lbl = tk.Label(clock_box.body, text="", bg=CYAN_TINT, fg=CYAN, font=(MONO, 10, "bold"), width=19)   # fixed width: no jumping
 clock_lbl.pack(padx=10, pady=1)
 live_box = Card(head, fill=PURPLE_TINT, border=blend(PURPLE, PURPLE_TINT, 0.45), radius=10, fit_width=True)
 live_box.pack(side="right")
@@ -2336,8 +2338,8 @@ def set_filter(k):
 for _k, _name in (("all", "Hamısı"), ("❌", "Phishing"), ("⚠", "Şübhəli"), ("✅", "Real")):
     _c = Card(filter_row, fill=CARD2, border=LINE2, radius=9, fit_width=True, cursor="hand2")
     _c.pack(side="left", padx=(0, 4))
-    _l = tk.Label(_c.body, text=_name, bg=CARD2, fg=TEXT2, font=(F, 8 if COMPACT else 9, "bold"), cursor="hand2")
-    _l.pack(padx=6, pady=2)
+    _l = tk.Label(_c.body, text=_name, bg=CARD2, fg=TEXT2, font=(F, 8, "bold"), cursor="hand2")
+    _l.pack(padx=5, pady=2)
     for _w in (_c, _c.body, _l):
         _w.bind("<Button-1>", lambda e, k=_k: set_filter(k))
     filter_chips[_k] = (_c, _l, _name)
