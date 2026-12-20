@@ -102,10 +102,10 @@ def T(s):
     return s
 
 
-if LANG == "en":
+if LANG in ("en", "ru"):
     try:
         import i18n
-        T = i18n.tr
+        T = (lambda s: i18n.tr(s, "ru")) if LANG == "ru" else i18n.tr
 
         def _tr_opts(d):
             if d:
@@ -145,7 +145,7 @@ if LANG == "en":
         ttk.Treeview.insert = lambda self, parent, index, iid=None, **kw: _tv_ins(self, parent, index, iid, **_vals(kw))
         ttk.Treeview.item = lambda self, item, option=None, **kw: _tv_item(self, item, option, **_vals(kw))
     except Exception:
-        LANG = "en-failed"
+        LANG = LANG + "-failed"
 
 
 def set_lang(v):
@@ -1189,6 +1189,23 @@ def set_result(color, tint, title, sub):
     res_dot.config(fg=color)
     verdict_lbl.config(text=title, fg=color)
     sub_lbl.config(text=sub)
+    root.after_idle(fit_verdict)
+
+
+def fit_verdict(e=None):
+    """Long verdicts (other languages, screenshot shown next to them) get a smaller font instead of being cut."""
+    avail = res_body.winfo_width() - res_dot.winfo_width() - 14
+    if avail < 60:
+        return
+    text = verdict_lbl._text
+    probe = tkfont.Font(family=FD, size=19, weight="bold")
+    size = 19
+    while size > 12 and probe.measure(text) > avail:
+        size -= 1
+        probe.configure(size=size)
+    if int(verdict_lbl._font.cget("size")) != size:
+        verdict_lbl._font.configure(size=size)
+        verdict_lbl._fit()
 
 
 def az_cap(s):
@@ -2205,8 +2222,7 @@ brand = tk.Frame(head, bg=HEAD)
 brand.pack(side="left", pady=(10, 12))
 _bt = tk.Frame(brand, bg=HEAD)
 _bt.pack(anchor="w")
-tk.Label(_bt, text="Merchant", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left")
-tk.Label(_bt, text="Check", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left", padx=(4, 0))
+tk.Label(_bt, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left")
 _bs = tk.Frame(brand, bg=HEAD)
 _bs.pack(anchor="w", pady=(1, 0))
 _pill = Card(_bs, fill=PURPLE_TINT, border=blend(PURPLE, HEAD, 0.45), radius=6, fit_width=True)
@@ -2466,6 +2482,7 @@ res_body = tk.Frame(res_row, bg=CARD)
 res_body.pack(side="left", fill="x", expand=True, anchor="n", padx=16, pady=(12, 14))
 res_head = tk.Frame(res_body, bg=CARD)
 res_head.pack(fill="x")
+res_body.bind("<Configure>", lambda e: root.after_idle(fit_verdict), add="+")
 res_dot = tk.Label(res_head, text="●", font=(FM, 15), bg=CARD, fg=ABB)
 res_dot.pack(side="left", padx=(0, 8))
 verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 19, "bold"), bg=CARD, fg=ABB, anchor="w")
@@ -3183,7 +3200,7 @@ def build_general(win):
     def lang_buttons(r):
         f = tk.Frame(r, bg=CARD)
         cur = UI.get("lang", "az")
-        for key in ("az", "en"):
+        for key in ("az", "en", "ru"):
             on = key == cur
             RoundButton(f, text=key.upper(), kind="primary" if on else "secondary", size=9, padx=12,
                         command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))

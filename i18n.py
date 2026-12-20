@@ -288,18 +288,51 @@ PARTS = {
     "  ·  ✅ real ": "  ·  ✅ real ",
     " yoxlama": " checks",
     " hazırdır": " done",
-    "Hamısı ": "All ",
-    "Şübhəli ": "Suspicious ",
 }
 _PARTS = sorted(PARTS.items(), key=lambda kv: -len(kv[0]))
 
 
 import re as _re
 
-_RULES = [(_re.compile(r"^(\d+(?:\.\d+)?) il$"), r"\1 yrs"), (_re.compile(r"^(\d+) gün$"), r"\1 days")]
+_RULES = [(_re.compile(r"^(\d+(?:\.\d+)?) il$"), r"\1 yrs"), (_re.compile(r"^(\d+) gün$"), r"\1 days"),
+          (_re.compile(r"^Hamısı (\d+)$"), r"All \1"), (_re.compile(r"^Şübhəli (\d+)$"), r"Suspicious \1")]
 
 
-def tr(s):
+_RU = None
+
+
+def _ru():
+    global _RU
+    if _RU is None:
+        import i18n_ru as r
+        parts = dict(r.PARTS)
+        parts.update(r.EN_SOURCE_PARTS)
+        _RU = (r.EXACT, r.EN_SOURCE, sorted(parts.items(), key=lambda kv: -len(kv[0])),
+               [(_re.compile(r"^(\d+(?:\.\d+)?) il$"), r"\1 г."), (_re.compile(r"^(\d+) gün$"), r"\1 дн."),
+                (_re.compile(r"^Hamısı (\d+)$"), r"Все \1"), (_re.compile(r"^Şübhəli (\d+)$"), r"Подозрит. \1")])
+    return _RU
+
+
+def tr_ru(s):
+    if not isinstance(s, str) or not s:
+        return s
+    exact, en_src, parts, rules = _ru()
+    if s in exact:
+        return exact[s]
+    if s in en_src:
+        return en_src[s]
+    for rx, rep in rules:
+        if rx.match(s):
+            return rx.sub(rep, s)
+    for a, b in parts:
+        if a in s:
+            s = s.replace(a, b)
+    return s
+
+
+def tr(s, lang="en"):
+    if lang == "ru":
+        return tr_ru(s)
     if not isinstance(s, str) or not s:
         return s
     if s in EXACT:
