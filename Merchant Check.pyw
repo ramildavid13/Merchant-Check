@@ -2506,57 +2506,114 @@ def setting_row(parent, title, sub, widget_fn):
     widget_fn(r).pack(side="right", padx=(12, 0))
 
 
+_settings_goto = [lambda k: None]          # set by build_settings: opens the Cloudflare / API tab
+
+
+def _tile(parent, accent=None, border=None):
+    t = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=border or LINE, highlightcolor=border or LINE)
+    if accent:
+        tk.Frame(t, bg=accent, width=3).pack(side="left", fill="y")
+    body = tk.Frame(t, bg=CARD)
+    body.pack(side="left", fill="both", expand=True, padx=12, pady=10)
+    return t, body
+
+
+def _grid_cols(f, n):
+    for i in range(n):
+        f.grid_columnconfigure(i, weight=1, uniform="c")
+
+
 def build_general(win):
     tk.Frame(win, bg=BG, height=4).pack()
-    look = settings_card(win, "GÖRÜNÜŞ", "sun" if LIGHT else "moon")
+
+    # ---- status board: every data source with a traffic light
+    srcs = [("Cloudflare", "Radar + URL Scanner", cf.enabled(), "cf")]
+    short = {"gsb": "phishing siyahısı", "otx": "təhdid hesabatları", "abusech": "URLhaus + ThreatFox",
+             "abuseipdb": "IP şikayətləri", "urlscan": "köhnə skanlar, DOM"}
+    for k in ("gsb", "otx", "abusech", "abuseipdb", "urlscan"):
+        s = apikeys.SERVICES[k]
+        srcs.append((s["title"].split(" (")[0], short[k], bool(apikeys.get(k)), "api"))
+    srcs += [("Shodan InternetDB", "açıq portlar, açarsız", True, None), ("RDAP + crt.sh", "domen yaşı, SSL, açarsız", True, None)]
+    n_on = sum(1 for s in srcs if s[2])
+    head = tk.Frame(win, bg=BG)
+    head.pack(fill="x", padx=18, pady=(0, 6))
+    section_title(head, "QOŞULMALAR", bg=BG, icon="shield" if "shield" in ICONS else "key").pack(side="left")
+    full = n_on == len(srcs)
+    tk.Label(head, text=f"●  {n_on} / {len(srcs)} işləyir", bg=blend(GREEN if full else AMBER, BG, 0.16), fg=GREEN if full else AMBER,
+             font=(F, 9, "bold"), padx=8, pady=2).pack(side="right")
+    board = tk.Frame(win, bg=BG)
+    board.pack(fill="x", padx=18, pady=(0, 16))
+    _grid_cols(board, 4)
+    for i, (name, desc, on, goto) in enumerate(srcs):
+        col = GREEN if on else AMBER
+        t, b = _tile(board, border=LINE if on else blend(AMBER, CARD, 0.45))
+        t.grid(row=i // 4, column=i % 4, sticky="nsew", padx=(0 if i % 4 == 0 else 8, 0), pady=(0, 8))
+        top = tk.Frame(b, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text=name, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(side="left")
+        tk.Label(top, text="●", bg=CARD, fg=col, font=(F, 11)).pack(side="right")
+        tk.Label(b, text=desc, bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
+        tk.Label(b, text="qoşulub" if on else "açar gözləyir  ›", bg=CARD, fg=col, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
+        if goto:
+            for w in [t, b, top] + list(b.winfo_children()) + list(top.winfo_children()):
+                w.configure(cursor="hand2")
+                w.bind("<Button-1>", lambda e, g=goto: _settings_goto[0](g))
+
+    # ---- settings as coloured tiles, 2 columns
+    section_title(win, "AYARLAR", bg=BG, icon="settings").pack(anchor="w", padx=18, pady=(0, 6))
+    sg = tk.Frame(win, bg=BG)
+    sg.pack(fill="x", padx=18, pady=(0, 16))
+    _grid_cols(sg, 2)
 
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
         for key, text, ic in (("dark", "Tünd", "moon"), ("light", "İşıqlı", "sun")):
             on = (key == "light") == LIGHT
-            RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=12,
-                        command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(6, 0))
+            RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=10,
+                        command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(4, 0))
         return f
-    setting_row(look, "Tema", "Gecə növbəsi üçün tünd, gündüz üçün işıqlı. Dəyişəndə proqram özü yenidən açılır.",
-                theme_buttons)
+    rows = [(PURPLE, "Tema", "Gecə növbəsi üçün tünd, gündüz üçün işıqlı", theme_buttons),
+            (CYAN, "Animasiyalar", "Risk şkalası, nəticə kartı, yükləmə",
+             lambda r: Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))),
+            (AMBER, "Yığcam görünüş", "Noutbuk üçün; proqram yenidən açılır", lambda r: Switch(r, COMPACT, toggle_compact)),
+            (GREEN, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə",
+             lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui())))]
+    for i, (acc, title, sub, fn) in enumerate(rows):
+        t, b = _tile(sg, accent=acc)
+        t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
+        fn(b).pack(side="right", padx=(10, 0))
+        tx = tk.Frame(b, bg=CARD)
+        tx.pack(side="left", fill="x", expand=True)
+        tk.Label(tx, text=title, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(tx, text=sub, bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
 
-    def anim_switch(r):
-        return Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))
-    setting_row(look, "Animasiyalar", "Risk şkalası, nəticə kartı və yükləmə hərəkətləri.", anim_switch)
-
-    def compact_switch(r):
-        return Switch(r, COMPACT, toggle_compact)
-    setting_row(look, "Yığcam görünüş", "Noutbuk və kiçik ekranlar üçün: şrift və boşluqlar kiçilir. Dəyişəndə proqram yenidən açılır.",
-                compact_switch)
-
-    nt = settings_card(win, "BİLDİRİŞLƏR", "bell")
-
-    def notify_switch(r):
-        return Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))
-    setting_row(nt, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə çıxır (proqram arxa planda olsa da).",
-                notify_switch)
-
-    kb = settings_card(win, "KLAVİATURA QISAYOLLARI", "keyboard")
-    grid_ = tk.Frame(kb, bg=CARD)
-    grid_.pack(fill="x")
-    keys = (("Enter", "yoxla"), ("Esc  /  Ctrl+N", "təmizlə, yeni yoxlama"), ("Ctrl+L", "axtarış sahəsinə keç"),
-            ("Ctrl+P", "PDF report"), ("Ctrl+H", "tarixçə"), ("F5", "eyni saytı yenidən yoxla"),
-            ("Ctrl+Shift+C", "bütün nəticəni kopyala (ticket üçün)"), ("Ctrl+1 … 4", "Yoxlama · Tarixçə · Nəzarət · Ayarlar"))
+    # ---- shortcuts as key caps, 4 columns
+    section_title(win, "QISAYOLLAR", bg=BG, icon="keyboard").pack(anchor="w", padx=18, pady=(0, 6))
+    kt, kb = _tile(win)
+    kt.pack(fill="x", padx=18, pady=(0, 16))
+    kg = tk.Frame(kb, bg=CARD)
+    kg.pack(fill="x")
+    _grid_cols(kg, 4)
+    keys = (("Enter", "yoxla"), ("Esc", "təmizlə"), ("Ctrl+L", "axtarış"), ("Ctrl+P", "PDF report"),
+            ("Ctrl+H", "tarixçə"), ("F5", "yenidən yoxla"), ("Ctrl+⇧+C", "ticket üçün kopyala"), ("Ctrl+1…4", "səhifələr"))
     for i, (k, d) in enumerate(keys):
-        pill = Card(grid_, fill=CARD2, border=LINE2, radius=6, fit_width=True)
-        pill.grid(row=i, column=0, sticky="w", pady=3)
-        tk.Label(pill.body, text=k, bg=CARD2, fg=INK, font=(MONO, 8), padx=4).pack()
-        tk.Label(grid_, text=d, bg=CARD, fg=TEXT2, font=(F, 10), anchor="w").grid(row=i, column=1, sticky="w", padx=12)
-    tk.Label(kb, text="Qısayollar rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=MUTED,
-             font=(F, 9)).pack(anchor="w", pady=(6, 0))
+        cell = tk.Frame(kg, bg=CARD)
+        cell.grid(row=i // 4, column=i % 4, sticky="w", pady=4)
+        for part in k.split("+"):
+            tk.Label(cell, text=part, bg=CARD2, fg=INK, font=(F, 8, "bold"), padx=6, pady=1,
+                     highlightthickness=1, highlightbackground=LINE2).pack(side="left", padx=(0, 3))
+        tk.Label(cell, text=d, bg=CARD, fg=TEXT2, font=(F, 9), anchor="w").pack(side="left", padx=(4, 0))
+    tk.Label(kb, text="Rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=MUTED, font=(F, 8)).pack(anchor="w", pady=(6, 0))
 
-    ab = settings_card(win, "HAQQINDA", "info")
+    # ---- about
+    at, ab = _tile(win)
+    at.pack(fill="x", padx=18, pady=(0, 12))
     ver = updater.installed_version() or "dev"
-    for k, v in (("Versiya", ver), ("Tarixçə faylı", str(history.history_file()))):
-        r = tk.Frame(ab, bg=CARD)
-        r.pack(fill="x", pady=2)
-        tk.Label(r, text=k, bg=CARD, fg=TEXT2, font=(F, 10), width=14, anchor="w").pack(side="left")
-        SelLabel(r, text=v, bg=CARD, fg=INK, font=(F, 10), anchor="w", wraplength=520).pack(side="left", fill="x")
+    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF3", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
+    tx = tk.Frame(ab, bg=CARD)
+    tx.pack(side="left", fill="x", expand=True)
+    tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
+    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
 
 
 def build_settings(win, sub=None):
@@ -2592,6 +2649,7 @@ def build_settings(win, sub=None):
         for w in (col, lb, tx):
             w.bind("<Button-1>", lambda e, k=k: pick(k))
     tk.Frame(win, bg=LINE, height=1).place(in_=bar, relx=0, rely=1.0, relwidth=1, y=1)
+    _settings_goto[0] = pick
     pick(sub if sub in ("general", "cf", "api") else "general")
 
 
