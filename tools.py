@@ -171,7 +171,7 @@ def scheme_reply(c, scheme="Mastercard", ref="", analyst=""):
         if d.get(flag):
             hits.append(name)
     facts.append(("Listed in threat intelligence feeds: " + ", ".join(dict.fromkeys(hits))) if hits else
-                 "Not listed in public phishing / malware feeds (OpenPhish, Phishing.Database, Google Safe Browsing, "
+                 "Not listed in public phishing / malware feeds (Phishing.Database, BlockList Project, Google Safe Browsing, "
                  "URLhaus, ThreatFox)")
     if "card_otp" in d.get("counted", set()):
         facts.append("The website collects card details together with OTP / PIN codes (credential harvesting)")

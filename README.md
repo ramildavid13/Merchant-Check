@@ -168,7 +168,7 @@ Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir 
 | 4 | Brend təqlidi (bank, scheme, dövlət, məşhur brendlər), typosquatting, punycode, riskli TLD | daxili siyahı |
 | 5 | Saytın məzmunu: kart + OTP / PIN formaları, tələ mətnləri, APK linkləri, şirkət adı, e-poçt, ölkə | saytın HTML-i |
 | 6 | Reputasiya: köhnə skanlar və "malicious" işarələri | urlscan.io (yalnız axtarış) |
-| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | OpenPhish, Phishing.Database |
+| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | Phishing.Database, BlockList Project |
 | 6b | **Bank brendi məzmunda**: başlıqda / mətndə AZ bank, e-gov, Visa / Mastercard adı + forma; 3-D Secure səhifəsinin təqlidi; saytın ikonunun (favicon) rəsmi bank ikonu ilə eyni olması | sayt, bankların rəsmi saytları |
 | 6c | **Hosting və registrar riski**: IP şəbəkəsi və ölkə, riskli VPS hosting, phishing-də çox istifadə olunan registrar-lar, yalnız pulsuz e-poçt (gmail, mail.ru…) | rdap.org |
 | 6d | **Saxta mağaza və cloaking**: gənc domendə 70–99% endirim, saxta taymer, kripto ödəniş, yeni Shopify şablonu; bot və brauzerin fərqli səhifə görməsi | sayt |

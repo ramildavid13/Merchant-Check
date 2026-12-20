@@ -211,9 +211,33 @@ FB_PIXEL_RE = re.compile(r"fbq\(\s*['\"]init['\"]\s*,\s*['\"](\d{10,20})")
 # ---------------------------------------------------------------- v2 reference data
 
 FEEDS = {   # open phishing lists, downloaded once a day and checked locally (the domain is not sent anywhere)
-    "OpenPhish": "https://openphish.com/feed.txt",
-    "Phishing.Database": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/"
-                         "phishing-domains-ACTIVE.txt",
+    # Only lists whose licence allows use in a bank's security work. OpenPhish was removed: its terms forbid
+    # commercial use, security operations included.
+    "Phishing.Database": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
+                         "phishing-domains-ACTIVE.txt",                                   # MIT
+    "BlockList Project": "https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt",   # Unlicense
+}
+DISPOSABLE_URL = ("https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/"
+                  "disposable_email_blocklist.conf")                                      # CC0
+EU_VAT = {"AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT",
+          "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "XI"}
+VAT_RE = re.compile(r"\b(?:VAT|V\.A\.T|USt-?Id(?:Nr)?|UID|TVA|IVA|BTW|ALV|KMKR|NIP|P\.?IVA|CIF|NIF|MwSt|Moms|DIČ|DPH|ΑΦΜ)"
+                    r"[^A-Za-z0-9]{0,30}((?:AT|BE|BG|CY|CZ|DE|DK|EE|EL|GR|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|"
+                    r"SE|SI|SK|XI)[ .-]?(?:\d{2,4}(?:[ .]\d{2,4}){2,4}|[0-9][0-9A-Z]{7,11}))\b")
+PHONE_RE = re.compile(r"(?<![\w+])(\+|00)\s?(\d[\d\s().-]{6,17}\d)(?!\d)")
+CALLING_CODES = {  # country calling code -> ISO country (the common ones for card merchants)
+    "1": "US/CA", "7": "RU/KZ", "20": "EG", "27": "ZA", "30": "GR", "31": "NL", "32": "BE", "33": "FR", "34": "ES",
+    "36": "HU", "39": "IT", "40": "RO", "41": "CH", "43": "AT", "44": "GB", "45": "DK", "46": "SE", "47": "NO",
+    "48": "PL", "49": "DE", "51": "PE", "52": "MX", "54": "AR", "55": "BR", "56": "CL", "57": "CO", "60": "MY",
+    "61": "AU", "62": "ID", "63": "PH", "64": "NZ", "65": "SG", "66": "TH", "81": "JP", "82": "KR", "84": "VN",
+    "86": "CN", "90": "TR", "91": "IN", "92": "PK", "93": "AF", "94": "LK", "95": "MM", "98": "IR", "212": "MA",
+    "213": "DZ", "216": "TN", "218": "LY", "233": "GH", "234": "NG", "254": "KE", "351": "PT", "352": "LU",
+    "353": "IE", "354": "IS", "356": "MT", "357": "CY", "358": "FI", "359": "BG", "370": "LT", "371": "LV",
+    "372": "EE", "373": "MD", "374": "AM", "375": "BY", "380": "UA", "381": "RS", "385": "HR", "386": "SI",
+    "420": "CZ", "421": "SK", "423": "LI", "852": "HK", "853": "MO", "855": "KH", "880": "BD", "886": "TW",
+    "961": "LB", "962": "JO", "963": "SY", "964": "IQ", "965": "KW", "966": "SA", "968": "OM", "970": "PS",
+    "971": "AE", "972": "IL", "973": "BH", "974": "QA", "976": "MN", "992": "TJ", "993": "TM", "994": "AZ",
+    "995": "GE", "996": "KG", "998": "UZ",
 }
 OFFICIAL_SITES = {  # brand -> official domains (favicon + content check)
     "ABB Bank": ["abb-bank.az"], "Kapital Bank": ["kapitalbank.az", "birbank.az"],
@@ -409,11 +433,24 @@ def _cached_json(name, url, timeout=10, max_age_h=24):
 
 
 _FEED_SETS = {}
+_DISPOSABLE = set()
+
+
+def disposable_domains():
+    """Set of throw-away e-mail domains (downloaded once a day, checked locally)."""
+    if not _DISPOSABLE:
+        text = _cached_text("disposable_email.txt", DISPOSABLE_URL)
+        _DISPOSABLE.update(x.strip().lower() for x in text.splitlines() if x.strip() and not x.startswith("#"))
+    return _DISPOSABLE
 
 
 def feed_sets():
     """{feed name: set(domains)} — loaded once per run."""
     if not _FEED_SETS:
+        try:
+            (cache_dir() / "feed_OpenPhish.txt").unlink(missing_ok=True)   # removed list: drop the old copy
+        except OSError:
+            pass
         for name, url in FEEDS.items():
             text = _cached_text(f"feed_{name}.txt", url)
             s = set()
@@ -1041,7 +1078,8 @@ class Check:
         low = all_text.lower()
         countries = [k for k, words in COUNTRY_HINTS.items() if any(w in low for w in words)]
         self.data.update(companies=companies[:5], emails=emails[:6], countries=countries,
-                         legal_pages=legal_links[:4])
+                         legal_pages=legal_links[:4], all_text=all_text,
+                         tel_links=re.findall(r"tel:([+\d][\d\s().-]{6,20})", raw_html, re.I)[:6])
         if not companies and not emails:
             pts += 10
             self.add(10, "Şirkət adı və əlaqə məlumatı tapılmadı")
@@ -2318,6 +2356,134 @@ class Check:
             self.data.setdefault("registry", []).append(match)
         self.deep["Şirkət reyestri (UK)"] = ("; ".join(out) or "yoxlanıla bilmədi", pts)
 
+    # ---------------------------------------------------------------- contacts: e-mail + phone
+    def contacts(self):
+        emails = self.data.get("emails") or []
+        text = self.data.get("all_text") or ""
+        if not emails and not text:
+            return
+        out, pts = [], 0
+        try:
+            disp = disposable_domains()
+        except Exception:
+            disp = set()
+        bad = [e for e in emails if e.split("@")[-1].lower() in disp]
+        if bad:
+            pts += 15
+            self.add(15, f"Saytın əlaqə e-poçtu birdəfəlik (müvəqqəti) ünvandır: {', '.join(bad[:2])}")
+            out.append("birdəfəlik e-poçt: " + ", ".join(bad[:2]))
+        elif emails:
+            out.append(f"{len(emails)} e-poçt, birdəfəlik deyil" if disp else "e-poçt siyahısı yüklənmədi")
+        phones = []
+        for m in list(PHONE_RE.finditer(text)) + [PHONE_RE.search(x if x.startswith("+") else "+" + x)
+                                                   for x in self.data.get("tel_links", [])]:
+            if not m:
+                continue
+            digits = re.sub(r"\D", "", m.group(2))
+            if not 8 <= len(digits) <= 15:
+                continue
+            cc = next((digits[:k] for k in (3, 2, 1) if digits[:k] in CALLING_CODES), None)
+            if cc and ("+" + digits) not in [x[0] for x in phones]:
+                phones.append(("+" + digits, CALLING_CODES[cc]))
+        if phones:
+            out.append("telefon: " + ", ".join(f"{n} ({c})" for n, c in phones[:3]))
+            self.data["phones"] = phones
+            tld = self.domain.rsplit(".", 1)[-1].upper()
+            tld = {"UK": "GB"}.get(tld, tld)
+            countries = {c for _, cs in phones for c in cs.split("/")}
+            if len(tld) == 2 and tld not in countries and tld not in ("IO", "CO", "ME", "TV", "AI", "AZ"):
+                out.append(f"telefonların ölkəsi domenin ölkəsi ({tld}) ilə uyğun gəlmir")
+        elif text:
+            out.append("beynəlxalq formatda telefon tapılmadı")
+        self.deep["Əlaqə məlumatları"] = ("; ".join(out) or "—", pts)
+
+    # ---------------------------------------------------------------- company: EU VAT (VIES) + LEI (GLEIF)
+    def vat_check(self):
+        text = self.data.get("all_text") or ""
+        found = []
+        for m in VAT_RE.finditer(text):
+            v = re.sub(r"[\s.-]", "", m.group(1)).upper()
+            cc, num = v[:2], v[2:]
+            cc = "EL" if cc == "GR" else cc
+            if cc in EU_VAT and 8 <= len(num) <= 12 and (cc, num) not in found:
+                found.append((cc, num))
+        if not found:
+            return
+        out, pts = [], 0
+        comps = [re.sub(r"[^a-z0-9]", "", CO_SUFFIX.sub("", c.lower())) for c in self.data.get("companies", [])]
+        for cc, num in found[:2]:
+            try:
+                r = get_json(f"https://ec.europa.eu/taxation_customs/vies/rest-api/ms/{cc}/vat/{num}", timeout=15)
+            except Exception as e:
+                self.failed.append(f"EU VIES ({e})")
+                continue
+            if r.get("userError") not in ("VALID", "INVALID"):
+                out.append(f"{cc}{num}: VIES cavab vermədi ({r.get('userError')})")
+                continue
+            if r.get("isValid"):
+                name = (r.get("name") or "").strip()
+                key = re.sub(r"[^a-z0-9]", "", CO_SUFFIX.sub("", name.lower()))
+                match = bool(key) and any(c and (c in key or key in c) for c in comps)
+                if match or not comps:
+                    pts -= 10
+                    self.add(-10, f"Saytdakı VAT nömrəsi EU VIES-də aktivdir: {cc}{num} — {name or 'ad gizlidir'}")
+                    out.append(f"{cc}{num}: aktiv — {name or 'ad gizlidir'}")
+                else:
+                    pts += 10
+                    self.add(10, f"Saytdakı VAT nömrəsi başqa şirkətə məxsusdur: {cc}{num} → {name}")
+                    out.append(f"{cc}{num}: aktiv, amma başqa şirkətindir — {name}")
+            else:
+                pts += 15
+                self.add(15, f"Saytda yazılan VAT nömrəsi EU VIES-də yoxdur (saxta ola bilər): {cc}{num}")
+                out.append(f"{cc}{num}: VIES-də tapılmadı")
+        if out:
+            self.deep["VAT nömrəsi (EU VIES)"] = ("; ".join(out), pts)
+
+    def lei(self):
+        comps = [c for c in self.data.get("companies", []) if c and len(c) >= 4][:2]
+        if not comps:
+            return
+
+        def norm(s):
+            return re.sub(r"[^a-z0-9]+", "", CO_SUFFIX.sub(" ", html.unescape(s).lower()))
+        out, pts = [], 0
+        for comp in comps:
+            try:
+                r = get_json("https://api.gleif.org/api/v1/lei-records?" + urllib.parse.urlencode(
+                    {"filter[fulltext]": comp, "page[size]": 10}), timeout=15, accept="application/vnd.api+json")
+            except Exception as e:
+                self.failed.append(f"GLEIF ({e})")
+                continue
+            hit = None
+            for rec in r.get("data", []):
+                a = rec.get("attributes", {})
+                ent = a.get("entity", {})
+                if norm(ent.get("legalName", {}).get("name", "")) == norm(comp):
+                    hit = (rec.get("id"), ent, a.get("registration", {}))
+                    break
+            if not hit:
+                out.append(f"{comp}: LEI reyestrində yoxdur (kiçik şirkətlərdə normaldır)")
+                continue
+            lei_id, ent, reg = hit
+            name = ent.get("legalName", {}).get("name", comp)
+            country = (ent.get("legalAddress") or {}).get("country", "")
+            status = ent.get("status", "")
+            reg_st = reg.get("status", "")
+            since = (reg.get("initialRegistrationDate") or "")[:10]
+            info = f"{name} ({country}) — LEI {lei_id}, {status.lower()}, qeydiyyat {since}"
+            if status == "ACTIVE" and reg_st == "ISSUED":
+                pts -= 5
+                self.add(-5, f"Şirkət beynəlxalq LEI reyestrində aktivdir: {name} ({country})")
+            elif status == "INACTIVE":
+                pts += 10
+                self.add(10, f"Saytdakı şirkət LEI reyestrində fəaliyyətsizdir: {name}")
+                info += " — FƏALİYYƏTSİZ"
+            else:
+                info += f" — qeydiyyat statusu {reg_st.lower()}"
+            out.append(info)
+        if out:
+            self.deep["Şirkət (GLEIF LEI)"] = ("; ".join(out), pts)
+
     # ---------------------------------------------------------------- complaints in app store reviews
     def complaints(self):
         page = self.data.get("gplay_html")
@@ -2373,7 +2539,7 @@ class Check:
             facts.append(("Registrar", d["registrar"]))
         if "feed_hits" in d:
             facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
-                             else "tapılmadı (OpenPhish, Phishing.Database)"))
+                             else "tapılmadı (Phishing.Database, BlockList Project)"))
         dns = d.get("dns", {})
         if dns:
             ns = dns.get("NS", [])
@@ -2636,7 +2802,7 @@ STEP_NAMES = {
     "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
     "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
-    "feeds": "phishing bazaları (OpenPhish, Phishing.Database)", "hosting": "hosting / ASN / registrar",
+    "feeds": "phishing bazaları (Phishing.Database, BlockList Project)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "Wayback tarixçəsi",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
@@ -2647,6 +2813,9 @@ STEP_NAMES = {
     "linked": "bağlı saytlar: eyni SSL / IP / JS kodu",
     "registry": "şirkət reyestri (UK Companies House)",
     "complaints": "rəylərdə şikayətlər",
+    "contacts": "əlaqə: birdəfəlik e-poçt + telefon ölkəsi",
+    "vat_check": "VAT nömrəsi (EU VIES)",
+    "lei": "şirkət LEI reyestri (GLEIF)",
     "cf_radar": "Cloudflare Radar (populyarlıq, kateqoriya)",
     "cf_scan": "Cloudflare URL Scanner (sayt Cloudflare-də açılır)",
     "cf_followup": "Cloudflare / urlscan skanında kart / kit yoxlaması",
@@ -2687,7 +2856,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
         [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
-        [c.subscription, c.kit] + ([c.registry, c.complaints] if deep else []),
+        [c.subscription, c.kit, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
         [c.payment_flow],
     ]
 

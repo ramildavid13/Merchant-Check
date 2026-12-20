@@ -2223,7 +2223,13 @@ def show_net(c):
         net_rows["intel"].config(text="nəticə yoxdur" + ("" if any(apikeys.get(n) for n in apikeys.SERVICES)
                                                          else " — ⚙ API açarları ilə açar əlavə edin"), fg=MUTED)
     alarm = alarm or intel_bad
-    net_rows["reg"].config(text=(c.deep.get("Şirkət reyestri (UK)") or ("yoxlanmadı",))[0][:220], fg=INK)
+    regs = [(k.split("(")[-1].rstrip(")"), c.deep[k]) for k in ("Şirkət reyestri (UK)", "VAT nömrəsi (EU VIES)",
+                                                                   "Şirkət (GLEIF LEI)") if k in c.deep]
+    net_rows["reg"].config(text="\n".join(f"{src}: {v[0][:200]}" for src, v in regs) if regs else "yoxlanmadı",
+                           fg=RED if any(v[1] > 0 for _, v in regs) else INK)
+    ct = c.deep.get("Əlaqə məlumatları")
+    net_rows["contact"].config(text=ct[0][:220] if ct else "yoxlanmadı", fg=RED if ct and ct[1] > 0 else INK)
+    alarm = alarm or any(v[1] > 0 for _, v in regs) or bool(ct and ct[1] > 0)
     net_rows["rev"].config(text=(c.deep.get("Rəylərdə şikayətlər") or ("rəy tapılmadı",))[0][:220], fg=INK)
     tabs["net"][0].config(text="Şəbəkə və kit  ●" if alarm else "Şəbəkə və kit")
 
@@ -3068,7 +3074,8 @@ sub_warn.pack(anchor="w")
 
 net_rows = {}
 for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("cf", "Cloudflare"),
-                   ("intel", "Təhdid bazaları / IP"), ("reg", "Şirkət reyestri (UK)"), ("rev", "Rəylərdə şikayətlər")):
+                   ("intel", "Təhdid bazaları / IP"), ("reg", "Şirkət reyestrləri"), ("contact", "Əlaqə məlumatları"),
+                   ("rev", "Rəylərdə şikayətlər")):
     row = tk.Frame(net_frame, bg=CARD)
     row.pack(fill="x", anchor="w", pady=(0, 6))
     tk.Label(row, text=title, bg=CARD, fg=ABB_LIGHT, font=(F, 10, "bold"), width=20, anchor="nw").pack(side="left", anchor="n", pady=(1, 0))
