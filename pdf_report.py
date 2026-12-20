@@ -26,10 +26,10 @@ def reports_dir():
 
 
 def _font_css():
-    """Embeds the app font (DM Sans, OFL) so the PDF looks the same on every computer."""
+    """Embeds the app font (Rubik, OFL) so the PDF looks the same on every computer."""
     import base64
     css = ""
-    for weight, name in ((400, "DMSans-Regular.ttf"), (700, "DMSans-Bold.ttf")):
+    for weight, name in ((400, "Rubik-Regular.ttf"), (700, "Rubik-Bold.ttf")):
         f = Path(__file__).resolve().parent / name
         if f.exists():
             b64 = base64.b64encode(f.read_bytes()).decode()

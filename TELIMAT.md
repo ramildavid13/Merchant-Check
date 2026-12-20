@@ -140,7 +140,7 @@ Proqram köməkçidir: **son qərarı analitik verir.** Safer Payments / Way4 ta
 | Başqa sual | Komanda rəhbərinə müraciət edin |
 
 18. **Yeni görünüş (2026-12-19):**
-    - Şrift: DM Sans (pulsuz, OFL lisenziyası), bütün proqramda tək şrift. Proqramla birlikdə gəlir, kompüterə quraşdırılmır.
+    - Şrift: Rubik (pulsuz, OFL lisenziyası), bütün proqramda tək şrift. Proqramla birlikdə gəlir, kompüterə quraşdırılmır.
     - Proqram ilk açılanda qısa təlimat və nümunələr göstərilir. Nümunəyə klikləsəniz, yoxlama başlayır.
     - Nəticə kartında saytın kiçik ekran şəkli görünür. Klikləyin: böyük açılır. Saytı brauzerdə açmağa ehtiyac yoxdur.
     - Sağ paneldə "Son 7 gün" qrafiki: hər gün neçə yoxlama, neçəsi phishing (qırmızı) və şübhəli (sarı).

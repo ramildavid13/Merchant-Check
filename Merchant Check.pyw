@@ -37,7 +37,7 @@ try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
-for _ttf in ("DMSans-Regular.ttf", "DMSans-Bold.ttf"):
+for _ttf in ("Rubik-Regular.ttf", "Rubik-Bold.ttf"):
     try:                                # private to this process (FR_PRIVATE): no install, no admin rights
         ctypes.windll.gdi32.AddFontResourceExW(str(Path(__file__).resolve().parent / _ttf), 0x10, 0)
     except Exception:
@@ -1894,13 +1894,13 @@ elif "Segoe UI Semibold" in _fams:                    # Windows 10
     F = FD = "Segoe UI Semibold"
 if "Verdana" in _fams:                                # wide, very readable letters (ə, ş, ç, ğ, ı)
     F = FD = "Verdana"
-if "DM Sans" in _fams:                                # one modern font for everything, shipped with the program
-    F = FD = "DM Sans"
-    if not UI.get("compact"):                         # DM Sans looks ~1 pt smaller than Verdana: scale all fonts 10 %
+if "Rubik" in _fams:                                # one modern font for everything, shipped with the program
+    F = FD = "Rubik"
+    if not UI.get("compact"):                         # Rubik looks ~1 pt smaller than Verdana: scale all fonts 10 %
         root.tk.call("tk", "scaling", float(root.tk.call("tk", "scaling")) * 1.1)
 if "Cascadia Mono" in _fams:
     MONO = "Cascadia Mono"
-if F == "DM Sans":                                    # the user wants a single font: numbers / clock too
+if F == "Rubik":                                    # the user wants a single font: numbers / clock too
     MONO = F
 if "Segoe Fluent Icons" in _fams:
     ICON_FONT = "Segoe Fluent Icons"
@@ -2252,10 +2252,10 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     tcard.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
     grid.columnconfigure(i, weight=1, uniform="tiles")
     top_ = tk.Frame(tcard.body, bg=CARD)
-    top_.pack(fill="x", padx=12, pady=(10, 0))
-    ic_l = tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 9), bg=CARD, fg=MUTED)
-    ic_l.pack(side="left", padx=(0, 6))
-    n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 9, "bold"), anchor="w")
+    top_.pack(fill="x", padx=10, pady=(10, 0))
+    ic_l = tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 8), bg=CARD, fg=MUTED)
+    ic_l.pack(side="left", padx=(0, 5))
+    n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), anchor="w")
     n.pack(side="left")
     v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 17, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(2, 0))
