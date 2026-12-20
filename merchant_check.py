@@ -22,6 +22,7 @@ Təhlükəsizlik:
 
 import argparse
 import datetime as dt
+import time
 import hashlib
 import html
 import json
@@ -314,6 +315,89 @@ AUTORENEW_RE = re.compile(r"auto(matic(ally)?)?[-\s]?renew|renews?\s+automatical
                           r"avtomatik\s+yenil|автопродлен", re.I)
 CANCEL_RE = re.compile(r"[^.]{0,80}\bcancel[^.]{0,160}\.", re.I)
 REFUND_RE = re.compile(r"(\d{1,3})[-\s]?(calendar\s+)?days?[^.]{0,60}refund|refund[^.]{0,80}?(\d{1,3})[-\s]?(calendar\s+)?days?", re.I)
+
+
+# ---- deeper look: internal pages, postal address, payment account IDs, repurposed domains
+CRAWL_RE = re.compile(r"about|company|who-?we-?are|our-?story|contact|imprint|impressum|legal|shipping|delivery|"
+                      r"returns?|refund|faq|help|support|terms|privacy|pricing|plans?|billing|cancel", re.I)
+CRAWL_SKIP = re.compile(r"login|signin|sign-in|signup|register|account|admin|cart/add|logout|\.(?:pdf|jpe?g|png|gif|"
+                        r"svg|webp|zip|apk|exe|mp4|css|js)(?:$|\?)", re.I)
+PAY_ID_RES = [
+    ("Stripe", re.compile(r"\b(pk_live_[A-Za-z0-9]{20,110})\b")),
+    ("Stripe hesab", re.compile(r"\b(acct_[A-Za-z0-9]{16})\b")),
+    ("PayPal", re.compile(r"client-id=([A-Za-z0-9_-]{60,90})")),
+    ("Paddle", re.compile(r"\b(live_[a-f0-9]{27})\b")),
+    ("Braintree", re.compile(r"\b(production_[a-z0-9]{8}_[a-z0-9]{16})\b")),
+    ("Adyen", re.compile(r"\b(live_[A-Z0-9]{32})\b")),
+    ("Checkout.com", re.compile(r"\b(pk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")),
+    ("Square", re.compile(r"\b(sq0idp-[A-Za-z0-9_-]{22})\b")),
+    ("Solidgate", re.compile(r"\b(api_pk_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")),
+]
+PADDLE_VENDOR_RE = re.compile(r"Paddle\.(?:Setup|Initialize)\(\s*\{[^}]{0,200}?(?:vendor|seller)\s*:\s*[\"']?(\d{3,8})", re.S)
+ADDR_LABEL_RE = re.compile(r"(?:registered (?:office|address)|business address|head office|office address|"
+                           r"postal address|mailing address|our address|address|anschrift|adresse|adres|"
+                           r"located at|sitz)\s*[:\-–]?\s+(.{12,160})", re.I)
+ADDR_CUT_RE = re.compile(r"\s(?:phone|tel\.?|telephone|e-?mail|vat|reg(?:istration|istered)? (?:no|number)|company "
+                         r"(?:no|number)|©|copyright|all rights|hours|opening|fax|www\.|https?:)", re.I)
+VIRTUAL_OFFICE_RE = re.compile(r"\b(?:virtual office|regus|wework|spaces|mail ?box|p\.?\s?o\.?\s?box|postfach|"
+                               r"c/o|care of|registered agent|formation house|kemp house|"
+                               r"20-22 wenlock road|71-75 shelton street|128 city road)\b", re.I)
+PARKED_RE = re.compile(r"domain (?:is )?for sale|buy this domain|this domain (?:may be|is) for sale|parked|"
+                       r"sedo|dan\.com|afternic|hugedomains|domain ?name ?for ?sale|coming soon|under construction|"
+                       r"website is under|future home of|default web site page|index of /|account suspended", re.I)
+NOMINATIM_UA = {"User-Agent": "MerchantCheck/1.0 (internal anti-fraud tool; light use)"}
+
+
+def extract_companies(all_text):
+    """Company names ("Wiseport Ltd", "Bolt Operations OÜ") in page text."""
+    companies = []
+    for c in COMPANY_RE.findall(all_text):
+        c = re.sub(r"\s+", " ", c).strip(" .,")
+        c = re.sub(r"^(?:(?:The|This|That|Our|Welcome|Copyright|Platform|Service|Services|App|By|With|"
+                   r"Contact|Terms|Privacy|Policy|Agreement|All|Rights|Reserved)\s+)+", "", c)
+        words = c.split()
+        while len(words) > 2 and words[0].isupper() and len(words[0]) > 1:   # drop SHOUTED legal text
+            words.pop(0)
+        c = " ".join(words)
+        if 3 < len(c) < 60 and c not in companies:
+            companies.append(c)
+    companies = [c for c in companies if not any(o != c and c.endswith(" " + o) for o in companies)]
+    third_party = ("apple", "google", "meta platforms", "facebook", "microsoft", "amazon", "stripe",
+                   "paypal", "cloudflare", "visa", "mastercard")
+    return [c for c in companies if not c.lower().startswith(third_party)]
+
+
+def extract_addresses(raw_html, text):
+    """Postal addresses: schema.org PostalAddress first (exact), then "Address: ..." lines in the text."""
+    out = []
+    for m in re.finditer(r'"streetAddress"\s*:\s*"([^"]{3,120})"', raw_html):
+        blob = raw_html[max(0, m.start() - 400):m.end() + 400]
+
+        def f(k):
+            x = re.search(r'"' + k + r'"\s*:\s*(?:"([^"]{1,80})"|\{[^}]*?"name"\s*:\s*"([^"]{1,60})")', blob)
+            return (x.group(1) or x.group(2)) if x else ""
+        parts = [m.group(1), f("postalCode"), f("addressLocality"), f("addressCountry")]
+        a = ", ".join(html.unescape(x).strip() for x in parts if x and x.strip())
+        if a not in out:
+            out.append(a)
+    for m in ADDR_LABEL_RE.finditer(text):
+        a = re.sub(r"\s+", " ", m.group(1)).strip()
+        a = ADDR_CUT_RE.split(" " + a)[0].strip(" ,.;:-")
+        a = re.sub(r"^(?:is|at|in|of|our|the)\s+", "", a, flags=re.I)
+        a = re.split(r"\.\s+(?=[A-Z][a-z])", a)[0].strip(" ,.;:-")   # stop at the end of the sentence
+        if len(a) < 12 or not re.search(r"\d", a) or "," not in a or "@" in a:
+            continue
+        if re.search(r'["{}<>\\]|\bnull\b|nodeType|[a-z][A-Z][a-z]+[A-Z]', a):
+            continue                                   # a piece of JSON / code, not an address
+        if re.search(r"\b(?:ip|e-?mail|billing address|shipping address|your|you|enter|must|will|please)\b", a, re.I):
+            continue                                   # form labels and sentences, not an address
+        if a not in out:
+            out.append(a[:140])
+    return out[:4]
+
+
+def _short_id(x):
+    return x if len(x) <= 22 else f"{x[:14]}…{x[-5:]}"
 
 
 def _plain(html_text):
@@ -1150,22 +1234,8 @@ class Check:
         plain = html.unescape(re.sub(r"<[^>]+>", " ", plain))
         all_text = plain + "\n" + html.unescape(legal_text)
         self.data["legal_text"] = re.sub(r"\s+", " ", html.unescape(legal_text))
-        companies = []
-        for c in COMPANY_RE.findall(all_text):
-            c = re.sub(r"\s+", " ", c).strip(" .,")
-            c = re.sub(r"^(?:(?:The|This|That|Our|Welcome|Copyright|Platform|Service|Services|App|By|With|"
-                       r"Contact|Terms|Privacy|Policy|Agreement|All|Rights|Reserved)\s+)+", "", c)
-            words = c.split()
-            while len(words) > 2 and words[0].isupper() and len(words[0]) > 1:   # drop SHOUTED legal text
-                words.pop(0)
-            c = " ".join(words)
-            if 3 < len(c) < 60 and c not in companies:
-                companies.append(c)
-        # keep the shortest form: "AND Wiseport Ltd" -> "Wiseport Ltd"
-        companies = [c for c in companies if not any(o != c and c.endswith(" " + o) for o in companies)]
-        third_party = ("apple", "google", "meta platforms", "facebook", "microsoft", "amazon", "stripe",
-                       "paypal", "cloudflare", "visa", "mastercard")
-        companies = [c for c in companies if not c.lower().startswith(third_party)]
+        companies = extract_companies(all_text)
+        self.data["legal_raw"] = raw_html
         cf = []
         for hexs in re.findall(r"data-cfemail=[\"']([0-9a-fA-F]+)[\"']", raw_html) + \
                 re.findall(r"email-protection#([0-9a-fA-F]+)", raw_html):
@@ -1196,6 +1266,74 @@ class Check:
         if SUBSCRIPTION_TEXT.search(all_text):
             self.dispute_signals.append("abunəlik / trial modeli (saytda subscription, trial, auto-renew sözləri)")
         self.rows["Saytın məzmunu"] = ("; ".join(txt), pts)
+
+    def crawl(self):
+        """#4 Read up to 10 more pages of the site (About, Contact, Shipping, Refund, Pricing…): more company names,
+        e-mails, addresses and terms for the later checks. Read only, same site only."""
+        body, final = self.data.get("html"), self.data.get("final_url")
+        if not body or not final:
+            return
+        me = registrable(urllib.parse.urlparse(final).hostname or self.domain)
+        seen = {final.rstrip("/")} | {u.rstrip("/") for u in self.data.get("legal_pages", [])}
+        cand = []
+        for href in re.findall(r"href=[\"']([^\"'#]+)", body, re.I):
+            u = urllib.parse.urljoin(final, html.unescape(href))
+            pu = urllib.parse.urlparse(u)
+            if pu.scheme not in ("http", "https") or registrable(pu.hostname or "") != me:
+                continue
+            path = pu.path or "/"
+            if path == "/" or CRAWL_SKIP.search(u) or not CRAWL_RE.search(path):
+                continue
+            u = u.split("#")[0].rstrip("/")
+            if u not in seen and len(cand) < 10:
+                seen.add(u)
+                cand.append(u)
+        if not cand:
+            self.deep["Saytın səhifələri"] = ("ana səhifədə əlavə səhifə linki tapılmadı", 0)
+            return
+
+        def get(u):
+            try:
+                st, _, b = http_get(u, timeout=8, max_bytes=700_000)
+                return (u, b) if st == 200 else None
+            except Exception:
+                return None
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            pages = [x for x in ex.map(get, cand) if x]
+        self.data["crawl_html"] = [b for _, b in pages]
+        self.data["crawled"] = [urllib.parse.urlparse(u).path for u, _ in pages]
+        if not pages:
+            self.deep["Saytın səhifələri"] = (f"{len(cand)} səhifə açılmadı", 0)
+            return
+        extra = "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ",
+                                                                         b, flags=re.S | re.I))) for _, b in pages)
+        raw = "\n".join(b for _, b in pages)
+        d = self.data
+        d["all_text"] = (d.get("all_text") or "") + "\n" + extra
+        d["legal_text"] = (d.get("legal_text") or "") + " " + re.sub(r"\s+", " ", extra)
+        d["legal_raw"] = (d.get("legal_raw") or "") + "\n" + raw
+        new_comp = [c for c in extract_companies(extra) if c not in d.get("companies", [])]
+        new_mail = sorted({e for e in EMAIL_RE.findall(extra + " " + " ".join(re.findall(r"mailto:([^\"'?>\s]+)", raw, re.I)))
+                           if not e.lower().endswith((".png", ".jpg", ".webp", ".svg", ".gif"))
+                           and "sentry" not in e.lower() and "example" not in e.lower()} - set(d.get("emails", [])))
+        d["companies"] = (d.get("companies", []) + new_comp)[:6]
+        d["emails"] = (d.get("emails", []) + new_mail)[:8]
+        d["tel_links"] = (d.get("tel_links", []) + re.findall(r"tel:([+\d][\d\s().-]{6,20})", raw, re.I))[:8]
+        low = extra.lower()
+        d["countries"] = list(dict.fromkeys(d.get("countries", []) +
+                                            [k for k, words in COUNTRY_HINTS.items() if any(w in low for w in words)]))
+        if (new_comp or new_mail) and any(t_ == "Şirkət adı və əlaqə məlumatı tapılmadı" for _, t_ in self.findings):
+            self.findings = [f for f in self.findings if f[1] != "Şirkət adı və əlaqə məlumatı tapılmadı"]
+            r = self.rows.get("Saytın məzmunu")
+            if r:
+                self.rows["Saytın məzmunu"] = (r[0] + "; daxili səhifələrdə əlaqə tapıldı", r[1] - 10)
+        txt = f"{len(pages)} səhifə oxundu: " + ", ".join(d["crawled"][:6]) + ("…" if len(pages) > 6 else "")
+        if new_comp:
+            txt += f"; yeni şirkət adı: {', '.join(new_comp[:2])}"
+        if new_mail:
+            txt += f"; yeni e-poçt: {', '.join(new_mail[:2])}"
+        self.deep["Saytın səhifələri"] = (txt, 0)
 
     # --- 6b. full page in headless Edge (JavaScript runs in an isolated temp profile) + screenshot
     def render(self):
@@ -1404,6 +1542,7 @@ class Check:
             fav = favicon_bytes(self.domain, self.data.get("html"))
             if fav:
                 h = hashlib.sha256(fav).hexdigest()
+                self.data["favicon_hash"] = h
                 brand = official_favicons().get(h)
                 if brand:
                     pts += 30
@@ -1870,11 +2009,13 @@ class Check:
 
     # D2 Wayback history
     def wayback(self):
+        """#12 Domain history: was this (old) domain parked / for sale or another business until recently?
+        An old domain bought for fraud keeps its age, so the age must not count as trust then."""
         d = registrable(self.domain)
         try:
-            j = _cached_json(f"wayback_{re.sub(r'[^a-z0-9.-]', '_', d)}.json",
+            j = _cached_json(f"wayback6_{re.sub(r'[^a-z0-9.-]', '_', d)}.json",
                              f"https://web.archive.org/cdx/search/cdx?url={d}&output=json&fl=timestamp,statuscode"
-                             f"&filter=statuscode:200&collapse=timestamp:4", timeout=10)
+                             f"&filter=statuscode:200&collapse=timestamp:6", timeout=12)
         except Exception as e:
             self.failed.append(f"Wayback Machine ({e})")
             self.deep["Wayback tarixçəsi"] = ("yoxlanıla bilmədi", 0)
@@ -1882,30 +2023,65 @@ class Check:
         rows = j[1:] if j and j[0] and j[0][0] == "timestamp" else j
         if not rows:
             self.deep["Wayback tarixçəsi"] = ("arxivdə snapshot yoxdur", 0)
+            self.data["wayback_first"] = None
             return
-        first_ts = rows[0][0]
-        years = [r[0][:4] for r in rows]
-        old_title = ""
-        try:
-            _, _, b = http_get(f"https://web.archive.org/web/{first_ts}id_/http://{d}/", timeout=40)
-            old_title = re.sub(r"\s+", " ", html.unescape(
-                (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S) or [None, ""])[1])).strip()[:120]
-        except Exception:
-            pass
-        pts = 0
+        ts = [r[0] for r in rows]
+        first_ts = ts[0]
+        today = now()
+
+        def months_ago(t_):
+            return (today.year - int(t_[:4])) * 12 + today.month - int(t_[4:6])
+        older = [x for x in ts if months_ago(x) >= 12]          # a year or more ago
+        recent = [x for x in ts if 2 <= months_ago(x) < 12]
+        picks = list(dict.fromkeys([first_ts] + older[-1:] + recent[:1]))
+
+        def title_of(t_):
+            try:
+                _, _, b = http_get(f"https://web.archive.org/web/{t_}id_/http://{d}/", timeout=20, max_bytes=400_000)
+            except Exception:
+                return t_, None
+            tt = re.sub(r"\s+", " ", html.unescape((re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S)
+                                                    or [None, ""])[1])).strip()[:120]
+            parked = bool(PARKED_RE.search(tt) or PARKED_RE.search(b[:20000]) and len(re.sub(r"<[^>]+>", "", b)) < 6000)
+            return t_, (tt, parked)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            titles = dict(ex.map(title_of, picks))
         cur = self.data.get("title", "")
-        txt = f"ilk snapshot: {first_ts[:4]}-{first_ts[4:6]}-{first_ts[6:8]}; illər: {', '.join(years)}"
-        if old_title:
-            txt += f"; ilk başlıq: \"{old_title}\""
-            a = set(re.findall(r"[a-z]{3,}", old_title.lower()))
-            c = set(re.findall(r"[a-z]{3,}", cur.lower()))
-            if a and c and not (a & c):
-                txt += " — hazırkı başlıqdan tam fərqlidir (domen əvvəl başqa məqsədlə işlənib ola bilər)"
-                if int(first_ts[:4]) >= now().year - 1:
-                    pts = 10
-                    self.add(10, "Domenin məzmunu son 1 ildə başqa biznesə dəyişib (repurposed domain)")
+        cw = set(re.findall(r"[a-z]{3,}", cur.lower())) - {"the", "and", "for", "com", "www", "home", "page", "official"}
+
+        def same(tt):
+            a = set(re.findall(r"[a-z]{3,}", tt.lower()))
+            return not a or not cw or bool(a & cw)
+        fmt = lambda t_: f"{t_[:4]}-{t_[4:6]}"
+        parts = [f"ilk snapshot: {fmt(first_ts)}; {len(ts)} ay arxivdə"]
+        pts = 0
+        a_year = older[-1] if older else None
+        info = titles.get(a_year) if a_year else None
+        gap = (self.data.get("age_days") or 0) > 3 * 365 and not older
+        if info:
+            tt, parked = info
+            parts.append(f"{fmt(a_year)}: «{tt or '—'}»")
+            if parked and not PARKED_RE.search(cur):
+                pts += 15
+                self.data["repurposed"] = "parked"
+                self.add(15, f"Domen köhnədir, amma {fmt(a_year)}-də satılıq / boş səhifə idi: yaxın vaxtda alınıb "
+                             f"(domen yaşı etibar sayılmır)")
+            elif tt and cur and not same(tt):
+                pts += 10
+                self.data["repurposed"] = "other"
+                self.add(10, f"Domen {fmt(a_year)}-də başqa sayt idi («{tt[:50]}»), indi «{cur[:50]}» "
+                             f"(köhnə domen yeni biznesə keçib, domen yaşı etibar sayılmır)")
+        elif gap:
+            pts += 10
+            self.data["repurposed"] = "gap"
+            self.add(10, "Domen 3 ildən köhnədir, amma sayt arxivdə yalnız son 1 ildə görünür (domen yaşı etibar sayılmır)")
+            parts.append("son 1 ildən əvvəl arxivdə sayt yoxdur")
+        if recent and titles.get(recent[0]) and titles[recent[0]][0]:
+            parts.append(f"{fmt(recent[0])}: «{titles[recent[0]][0] or '—'}»")
         self.data["wayback_first"] = first_ts
-        self.deep["Wayback tarixçəsi"] = (txt, pts)
+        self.data["wayback_titles"] = {k: v[0] for k, v in titles.items() if v}
+        self.deep["Wayback tarixçəsi"] = ("; ".join(parts), pts)
 
     # D4 App Store
     def appstore(self):
@@ -2483,11 +2659,13 @@ class Check:
         # 3) the same JavaScript file (identical code = same kit / same developer)
         for js, h in list((d.get("js_hashes") or {}).items())[:3]:
             queries.append((f"hash:{h}", "eyni JS fayl (" + js.rsplit("/", 1)[-1][:40] + ")"))
+        if d.get("favicon_hash") and d["favicon_hash"] not in official_favicons():
+            queries.append((f"hash:{d['favicon_hash']}", "eyni ikon (favicon)"))   # same logo on another domain
 
         def search(q):
             try:
                 return q, get_json("https://urlscan.io/api/v1/search/?" + urllib.parse.urlencode({"q": q[0], "size": 100}),
-                                   timeout=15)
+                                   timeout=15, extra=apikeys.urlscan_headers())
             except Exception as e:
                 return q, {"error": str(e)}
         from concurrent.futures import ThreadPoolExecutor
@@ -2508,6 +2686,15 @@ class Check:
                         put(dom, why)
                         if (r.get("verdicts") or {}).get("malicious"):
                             malicious.add(dom)
+        verdicts = {}
+        try:                                               # the team's own history: same payment account, tracker, e-mail
+            from tools import team_links
+            for r in team_links(self, limit=15):
+                for w in r["why"]:
+                    put(r["domain"], "tarixçə: " + w)
+                verdicts[registrable(r["domain"])] = r.get("verdict") or ""
+        except Exception:
+            pass
         if not links:
             self.deep["Bağlı saytlar (şəbəkə)"] = ("eyni SSL / IP / JS kodu ilə başqa sayt tapılmadı" +
                                                    (" · " + "; ".join(notes) if notes else ""), 0)
@@ -2519,15 +2706,17 @@ class Check:
         for dom, why in links.items():
             feed = next((f for f, s in sets.items() if dom in s or f"www.{dom}" in s), None)
             bait = any(w in re.split(r"[.\-]", dom) for w in brand_words)
-            rows.append({"domain": dom, "why": sorted(why), "feed": feed, "malicious": dom in malicious, "bait": bait})
-        rows.sort(key=lambda r: (not (r["feed"] or r["malicious"]), not r["bait"], r["domain"]))
+            v = verdicts.get(dom, "")
+            rows.append({"domain": dom, "why": sorted(why), "feed": feed, "malicious": dom in malicious, "bait": bait,
+                         "verdict": v, "team_bad": v.startswith("❌")})
+        rows.sort(key=lambda r: (not (r["feed"] or r["malicious"] or r["team_bad"]), not r["bait"], r["domain"]))
         d["linked"] = rows[:30]
-        bad = [r for r in rows if r["feed"] or r["malicious"]]
+        bad = [r for r in rows if r["feed"] or r["malicious"] or r["team_bad"]]
         baity = [r for r in rows if r["bait"] and r not in bad]
         pts = 0
         if bad:
             pts += 25
-            self.add(25, f"Bu saytla eyni şəbəkədə (SSL / IP / JS kodu) phishing domenləri var: "
+            self.add(25, f"Bu saytla eyni şəbəkədə (SSL / IP / JS / ödəniş hesabı) phishing domenləri var: "
                          f"{', '.join(r['domain'] for r in bad[:5])}")
         if len(baity) >= 2:
             pts += 15
@@ -2537,6 +2726,107 @@ class Check:
         if notes:
             txt += " · " + "; ".join(notes)
         self.deep["Bağlı saytlar (şəbəkə)"] = (txt, pts)
+
+    def address(self):
+        """#5 The postal address on the site, checked on OpenStreetMap (Nominatim). Only the public address goes out."""
+        d = self.data
+        raw = (d.get("html") or "") + "\n" + (d.get("legal_raw") or "") + "\n" + (d.get("dom") or "")
+        addrs = extract_addresses(raw, d.get("all_text") or "")
+        if not addrs:
+            self.deep["Ünvan (OpenStreetMap)"] = ("saytda poçt ünvanı tapılmadı", 0)
+            d["address"] = None
+            return
+        a = addrs[0]
+        res = None
+        parts_ = [x.strip() for x in a.split(",") if x.strip() and not re.match(
+            r"(?:suite|unit|floor|fl\.?|office|apt\.?|room|level|building|\d+(?:st|nd|rd|th) floor)\b", x.strip(), re.I)
+            and not CO_SUFFIX.search(x)]                       # map search knows streets, not suites or company names
+        queries = list(dict.fromkeys([", ".join(parts_), ", ".join(parts_[1:]), ", ".join(parts_[-3:])]))
+        level = 0
+        for level, q in enumerate([x for x in queries if len(x) >= 6][:3]):   # whole address, then less and less
+            try:
+                j = get_json("https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+                    {"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1}), timeout=12, extra=NOMINATIM_UA)
+            except Exception as e:
+                self.failed.append(f"OpenStreetMap ({str(e)[:50]})")
+                self.deep["Ünvan (OpenStreetMap)"] = (f"ünvan: {a} — xəritədə yoxlanıla bilmədi", 0)
+                d["address"] = {"text": a}
+                return
+            if j:
+                res = j[0]
+                break
+            time.sleep(1.1)                                    # Nominatim: at most 1 request a second
+        pts, notes = 0, []
+        virt = VIRTUAL_OFFICE_RE.search(a)
+        if virt:
+            pts += 5
+            notes.append(f"virtual ofis / qeydiyyat agenti ünvanı ola bilər («{virt.group(0)}»)")
+            self.add(5, f"Saytdakı ünvan virtual ofis və ya qeydiyyat agenti ünvanına bənzəyir («{virt.group(0)}»)")
+        if not res:
+            pts += 5
+            self.add(5, f"Saytdakı ünvan xəritədə tapılmadı: {a[:45]}")
+            txt = f"ünvan: {a} — OpenStreetMap-də tapılmadı"
+            d["address"] = {"text": a, "found": False}
+        else:
+            cc = ((res.get("address") or {}).get("country_code") or "").upper()
+            country = (res.get("address") or {}).get("country", "")
+            kind = f"{res.get('category') or res.get('class', '')}/{res.get('type', '')}"
+            txt = f"ünvan: {a} — xəritədə var: {country or cc} ({kind})" if level == 0 else \
+                f"ünvan: {a} — tam ünvan xəritədə yoxdur, yalnız şəhər / poçt kodu tapıldı: {country or cc}"
+            d["address"] = {"text": a, "found": True, "cc": cc, "country": country, "lat": res.get("lat"),
+                            "lon": res.get("lon"), "kind": kind}
+            claimed = {x.upper() for x in [(d.get("vat") or {}).get("cc", "")] if x}
+            claimed |= {c.upper() for c in d.get("company_cc", []) if c}
+            if claimed and cc and cc not in claimed and not (cc == "GB" and "UK" in claimed):
+                pts += 5
+                notes.append(f"ünvanın ölkəsi ({cc}) şirkətin qeydiyyat ölkəsi ilə ({', '.join(sorted(claimed))}) uyğun deyil")
+                self.add(5, f"Saytdakı ünvanın ölkəsi ({cc}) şirkətin qeydiyyat ölkəsindən fərqlidir")
+        if len(addrs) > 1:
+            notes.append("başqa ünvanlar: " + " | ".join(x[:60] for x in addrs[1:3]))
+        self.deep["Ünvan (OpenStreetMap)"] = ("; ".join([txt] + notes), pts)
+
+    def pay_accounts(self):
+        """#8 Payment account IDs in the site code (Stripe pk_live / acct_, PayPal client-id, Paddle, Adyen…).
+        The same account on two sites = the same merchant behind them."""
+        d = self.data
+        blobs = [d.get("html") or "", d.get("dom") or "", d.get("legal_raw") or ""] + \
+                list(d.get("funnel_html") or []) + list(d.get("crawl_html") or []) + [d.get("js_text") or ""]
+        found = {}
+        for b in blobs:
+            for name, rx in PAY_ID_RES:
+                for x in rx.findall(b):
+                    found.setdefault(x, name)
+            if "paddle" in b.lower():
+                for x in PADDLE_VENDOR_RE.findall(b):
+                    found.setdefault("paddle_vendor_" + x, "Paddle vendor")
+        ids = [(n, x) for x, n in found.items()][:10]
+        d["pay_ids"] = ids
+        if not ids:
+            self.deep["Ödəniş hesabları (ID)"] = ("saytın kodunda ödəniş hesabı ID-si tapılmadı", 0)
+            return
+        txt = ", ".join(f"{n}: {_short_id(x)}" for n, x in ids[:5])
+        pts = 0
+        try:                                                   # the same account on other sites in the team history
+            import history as _h
+            mine = {x for _, x in ids}
+            other = {}
+            for r in _h.load():
+                if registrable(r.get("domain") or "") == registrable(self.domain):
+                    continue
+                common = mine & set(r.get("pay_ids") or [])
+                if common:
+                    other.setdefault(r["domain"], r.get("verdict") or "")
+            if other:
+                bad = [dm for dm, v in other.items() if v.startswith("❌")]
+                txt += "; eyni hesab bu saytlarda da: " + ", ".join(
+                    f"{dm} ({(v or '?').split(' ', 1)[-1][:12]})" for dm, v in list(other.items())[:5])
+                d["pay_links"] = other
+                if bad:
+                    pts = 30
+                    self.add(30, f"Eyni ödəniş hesabı əvvəl phishing kimi işarələnən saytda görünüb: {', '.join(bad[:3])}")
+        except Exception:
+            pass
+        self.deep["Ödəniş hesabları (ID)"] = (txt, pts)
 
     # ---------------------------------------------------------------- company registry (UK Companies House)
     def registry(self):
@@ -2666,6 +2956,7 @@ class Check:
                 if match or not comps:
                     pts -= 10
                     self.add(-10, f"Saytdakı VAT nömrəsi EU VIES-də aktivdir: {cc}{num} — {name or 'ad gizlidir'}")
+                    self.data.setdefault("company_cc", []).append("GR" if cc == "EL" else cc)
                     out.append(f"{cc}{num}: aktiv — {name or 'ad gizlidir'}")
                 else:
                     pts += 10
@@ -2713,6 +3004,8 @@ class Check:
             if status == "ACTIVE" and reg_st == "ISSUED":
                 pts -= 5
                 self.add(-5, f"Şirkət beynəlxalq LEI reyestrində aktivdir: {name} ({country})")
+                if country:
+                    self.data.setdefault("company_cc", []).append(country.upper())
             elif status == "INACTIVE":
                 pts += 10
                 self.add(10, f"Saytdakı şirkət LEI reyestrində fəaliyyətsizdir: {name}")
@@ -2749,7 +3042,7 @@ class Check:
                             "yoxlanmadı" if f.startswith("Sayt açılmadı") else f) for f in self.failed]
         s = sum(p for p, _ in self.findings)
         age = self.data.get("age_days")
-        if age and age > 3 * 365 and not self.data.get("urlscan_bad") and s < 30:
+        if age and age > 3 * 365 and not self.data.get("urlscan_bad") and not self.data.get("repurposed") and s < 30:
             self.add(-20, f"Domen {age // 365} ildən çoxdur aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
             s -= 20
@@ -3043,7 +3336,7 @@ STEP_NAMES = {
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
     "feeds": "phishing bazaları (Phishing.Database, BlockList Project)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
-    "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "Wayback tarixçəsi",
+    "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "domen tarixçəsi (Wayback: satılıq idi? başqa biznes idi?)",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
     "subscription": "abunəlik və aylıq qiymətlər",
     "googleplay": "Google Play yoxlaması",
@@ -3055,6 +3348,9 @@ STEP_NAMES = {
     "contacts": "əlaqə: birdəfəlik e-poçt + telefon ölkəsi",
     "vat_check": "VAT nömrəsi (EU VIES)",
     "lei": "şirkət LEI reyestri (GLEIF)",
+    "crawl": "saytın daxili səhifələri (About, Contact, Refund…)",
+    "address": "ünvan xəritədə (OpenStreetMap)",
+    "pay_accounts": "ödəniş hesabı ID-ləri (Stripe, PayPal, Paddle…)",
     "cf_radar": "Cloudflare Radar (populyarlıq, kateqoriya)",
     "cf_scan": "Cloudflare URL Scanner (sayt Cloudflare-də açılır)",
     "cf_followup": "Cloudflare / urlscan skanında kart / kit yoxlaması",
@@ -3093,10 +3389,11 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     waves = [
         [c.normalize],
         [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx],
-        [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
+        [c.hosting] + ([c.render] if render else []) + ([c.appstore, c.crawl] if deep else []),
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription, c.kit, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
-        [c.payment_flow],
+        [c.payment_flow] + ([c.address] if deep else []),
+        [c.pay_accounts],
     ]
 
     def run_step(step):

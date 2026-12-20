@@ -111,14 +111,16 @@ def fingerprint(c):
     ids = [i for i in (d.get("tracking_ids") or []) if not i.startswith("GTM-")][:12]   # GTM containers get reused
     emails = [e.lower() for e in (d.get("emails") or []) if not e.lower().split("@")[-1] in NOISE][:6]
     comps = [re.sub(r"\s+", " ", x).strip() for x in (d.get("companies") or [])][:3]
-    return {"ips": ips, "ids": ids, "emails": emails, "companies": comps}
+    pay = [x for _, x in (d.get("pay_ids") or [])][:10]
+    return {"ips": ips, "ids": ids, "emails": emails, "companies": comps, "pay_ids": pay}
 
 
 def team_links(c, records=None, limit=8):
     """Other domains in the shared history with the same IP / tracking ID / e-mail / company."""
     fp = fingerprint(c)
     keys = {("IP", x) for x in fp["ips"]} | {("izləmə kodu", x) for x in fp["ids"]} | \
-           {("email", x) for x in fp["emails"]} | {("şirkət", x.lower()) for x in fp["companies"] if len(x) > 4}
+           {("email", x) for x in fp["emails"]} | {("şirkət", x.lower()) for x in fp["companies"] if len(x) > 4} | \
+           {("ödəniş hesabı", x) for x in fp["pay_ids"]}
     if not keys:
         return []
     found = {}
@@ -127,7 +129,8 @@ def team_links(c, records=None, limit=8):
         if not dom or dom == c.domain or registrable(dom) == registrable(c.domain):
             continue
         rk = {("IP", x) for x in r.get("ips") or []} | {("izləmə kodu", x) for x in r.get("ids") or []} | \
-             {("email", x) for x in r.get("emails") or []} | {("şirkət", x.lower()) for x in r.get("companies") or []}
+             {("email", x) for x in r.get("emails") or []} | {("şirkət", x.lower()) for x in r.get("companies") or []} | \
+             {("ödəniş hesabı", x) for x in r.get("pay_ids") or []}
         common = keys & rk
         if common:
             f = found.setdefault(dom, {"domain": dom, "why": set(), "verdict": r.get("verdict") or "",
@@ -403,6 +406,9 @@ class Tray:
 
 # ---------------------------------------------------------------- smart search by name (like a search engine, but facts)
 
+NOT_COMPANY = re.compile(r"\b(commune|municipality|village|town|city|county|province|region|district|river|mountain|"
+                        r"lake|island|human|given name|family name|surname|film|album|song|novel|band|"
+                        r"football club|school|university|church|parish)\b", re.I)
 WIKI_UA = {"User-Agent": "MerchantCheck/1.0 (internal anti-fraud tool; python-urllib)"}
 
 
@@ -415,6 +421,14 @@ def _wikidata(query, limit=5):
         {"action": "wbsearchentities", "search": query, "language": "en", "uselang": "en", "format": "json",
          "limit": limit, "type": "item"}), timeout=15, extra=WIKI_UA)
     ids = [x["id"] for x in j.get("search", [])]
+    try:                                          # full text (description, aliases), only items with a website
+        f = get_json("https://www.wikidata.org/w/api.php?" + up.urlencode(
+            {"action": "query", "list": "search", "srsearch": f"{query} haswbstatement:P856", "srlimit": limit,
+             "format": "json"}), timeout=15, extra=WIKI_UA)
+        ids += [x["title"] for x in f.get("query", {}).get("search", []) if x["title"] not in ids]
+    except Exception:
+        pass
+    ids = ids[:2 * limit]
     if not ids:
         return out
     e = get_json("https://www.wikidata.org/w/api.php?" + up.urlencode(
@@ -431,7 +445,8 @@ def _wikidata(query, limit=5):
             except (KeyError, IndexError, TypeError):
                 return None
         site = val("P856")
-        if not site:
+        desc_en = ent.get("descriptions", {}).get("en", {}).get("value", "")
+        if not site or NOT_COMPANY.search(desc_en):
             continue
         country = (val("P17") or {}).get("id") if isinstance(val("P17"), dict) else None
         inc = val("P571")
@@ -471,6 +486,77 @@ def _appstore(query, limit=6):
         out.append({"title": a.get("trackName", ""), "seller": a.get("sellerName", ""),
                     "url": a.get("sellerUrl") or "", "rating": a.get("averageUserRating"),
                     "count": a.get("userRatingCount") or 0, "genre": a.get("primaryGenreName", ""), "src": "App Store"})
+    return out
+
+
+def _gplay(query, limit=3):
+    """Google Play search: app name, developer, official website, rating. Only the name is sent."""
+    import urllib.parse as up
+    import html as _h
+    from concurrent.futures import ThreadPoolExecutor
+    from merchant_check import http_get
+    st, _, page = http_get("https://play.google.com/store/search?" + up.urlencode(
+        {"q": query, "c": "apps", "hl": "en", "gl": "US"}), timeout=12)
+    ids = list(dict.fromkeys(re.findall(r"/store/apps/details\?id=([\w.]+)", page)))[:limit]
+
+    def one(app_id):
+        try:
+            st, _, ap = http_get(f"https://play.google.com/store/apps/details?id={app_id}&hl=en&gl=US", timeout=12)
+        except Exception:
+            return None
+        site = re.search(r'aria-label="Website (https?://[^" ]+)', ap)
+        name = re.search(r"<title[^>]*>(.*?)( - Apps on Google Play)?</title>", ap, re.S)
+        dev = re.search(r'"author":\{[^}]*"name":"([^"]+)"', ap)
+        rating = re.search(r'"ratingValue":"([\d.]+)"', ap)
+        count = re.search(r'"ratingCount":"(\d+)"', ap)
+        return {"title": _h.unescape(name.group(1)).strip() if name else app_id,
+                "seller": _h.unescape(dev.group(1)) if dev else "", "url": site.group(1) if site else "",
+                "rating": float(rating.group(1)) if rating else None, "count": int(count.group(1)) if count else 0,
+                "src": "Google Play"}
+    with ThreadPoolExecutor(max_workers=limit or 1) as ex:
+        return [a for a in ex.map(one, ids) if a]
+
+
+def _page_meta(d):
+    """Title + description of the home page, like the snippet under a search result. Read only."""
+    import html as _h
+    from merchant_check import http_get, registrable
+    try:
+        st, final, b = http_get(f"https://{d}/", timeout=5, max_bytes=250_000)
+    except Exception:
+        return None
+    if st != 200:
+        return None
+
+    def meta(*names):
+        for n in names:
+            m = (re.search(r'<meta[^>]+(?:name|property)=["\']' + re.escape(n) + r'["\'][^>]*content=["\']([^"\']{3,400})', b, re.I)
+                 or re.search(r'<meta[^>]+content=["\']([^"\']{3,400})["\'][^>]*(?:name|property)=["\']' + re.escape(n) + '["\']', b, re.I))
+            if m:
+                return _h.unescape(m.group(1)).strip()
+        return ""
+    title = meta("og:title") or _h.unescape(re.sub(r"\s+", " ", (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S)
+                                                                or [None, ""])[1])).strip()
+    import urllib.parse as up
+    moved = registrable((up.urlparse(final).hostname or d).lower())
+    return {"page_title": title[:110], "snippet": meta("description", "og:description")[:220],
+            "site_name": meta("og:site_name")[:60], "moved_to": moved if moved != registrable(d) else ""}
+
+
+def _history_like(toks, joined, recs):
+    """Earlier checks whose domain or merchant name looks like the query (typos allowed)."""
+    import difflib
+    out = {}
+    for r in recs:
+        d = (r.get("domain") or "").lower()
+        if not d:
+            continue
+        lbl = d.split(".")[0].replace("-", "")
+        name = re.sub(r"[^a-z0-9]", "", (r.get("input") or "").lower())
+        sim = max(difflib.SequenceMatcher(None, joined, lbl).ratio(),
+                  difflib.SequenceMatcher(None, joined, name).ratio() if name else 0)
+        if sim >= 0.8 or (len(joined) >= 4 and (joined in lbl or joined in name)):
+            out[d] = max(out.get(d, 0), sim)
     return out
 
 
@@ -523,7 +609,7 @@ def smart_search(text, records=None):
         if d.split(".")[0] in ("gov", "go", "gob", "gouv", "edu", "ac", "mil", "co", "com", "org", "net"):
             return                                # public suffix (gov.uk, com.az …), not a merchant site
         lbl = d.split(".")[0].replace("-", "")
-        if src in ("Wikidata", "App Store") and not any(t in lbl or lbl in t for t in toks if len(t) >= 3):
+        if src in ("Wikidata", "App Store", "Google Play") and not any(t in lbl or lbl in t for t in toks if len(t) >= 3):
             score = 1                             # the name matches, the website does not: keep it low
         c = cand.setdefault(d, {"domain": d, "score": 0, "src": [], "title": "", "desc": "", "facts": []})
         c["score"] += score
@@ -536,10 +622,15 @@ def smart_search(text, records=None):
     labels = {joined, "-".join(toks), toks[0]}
     if len(toks) >= 2:
         labels.add("".join(toks[-2:]))
-    guesses = [f"{l}.{t}" for l in labels if len(l) >= 3 for t in ("com", "net", "io", "app", "co", "az", "org", "shop", "eu")]
+    typos = set()
+    if len(toks) == 1 and len(joined) >= 5:
+        typos = {joined[:i] + joined[i + 1:] for i in range(len(joined))} - {joined}
+        typos = {x for x in typos if len(x) >= 4}
+    guesses = [f"{x}.com" for x in sorted(typos)] + [f"{l}.{t}" for l in labels if len(l) >= 3 for t in ("com", "net", "io", "app", "co", "az", "org", "shop", "eu")]
     with ThreadPoolExecutor(max_workers=16) as ex:
         f_wd = ex.submit(_wikidata, query)
         f_as = ex.submit(_appstore, query)
+        f_gp = ex.submit(_gplay, query)
         res = dict(zip(guesses, ex.map(_resolves, guesses)))
         try:
             wd = f_wd.result()
@@ -549,6 +640,10 @@ def smart_search(text, records=None):
             apps = f_as.result()
         except Exception:
             apps = []
+        try:
+            gplay = f_gp.result()
+        except Exception:
+            gplay = []
     for w in wd:
         d = host(w["url"])
         add(d, 6, "Wikidata", title=w["title"], desc=w["desc"], country=w["country"], cc=w["cc"], year=w["year"])
@@ -557,10 +652,20 @@ def smart_search(text, records=None):
         nm = re.sub(r"[^a-z0-9]", "", (a["title"] + a["seller"]).lower())
         if d and any(t in nm for t in toks if len(t) >= 3):
             add(d, 4, "App Store", title=a["title"], app=a)
+    for a in gplay:
+        d = host(a["url"])
+        nm = re.sub(r"[^a-z0-9]", "", (a["title"] + a["seller"]).lower())
+        if d and any(t in nm for t in toks if len(t) >= 3):
+            add(d, 4, "Google Play", title=a["title"], gapp=a)
     for d, ok in res.items():
         if ok:
-            add(registrable(d), 1, "DNS")
+            if d.split(".")[0] in typos:
+                add(registrable(d), 2, "Yazı səhvi?", typo_of=query)
+            else:
+                add(registrable(d), 1, "DNS")
     recs = records if records is not None else history.load()
+    for d, sim in _history_like(toks, joined, recs).items():
+        add(registrable(d), 3 if sim >= 0.95 else 2, "Tarixçə")
     for c in cand.values():
         lbl = c["domain"].split(".")[0].replace("-", "")
         if lbl == joined:
@@ -571,12 +676,43 @@ def smart_search(text, records=None):
         if prev:
             c["history"] = prev[-1].get("verdict", "")
             c["score"] += 1
+    import difflib
+    for c in cand.values():                       # typo-tolerant: "bolt" ~ "boltt", "wolt" ~ "wollt"
+        lbl = c["domain"].split(".")[0].replace("-", "")
+        if lbl != joined and len(joined) >= 4 and difflib.SequenceMatcher(None, joined, lbl).ratio() >= 0.85:
+            c["score"] += 1
     best = sorted(cand.values(), key=lambda c: -c["score"])[:8]
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        for c, age in zip(best, ex.map(_domain_age, [c["domain"] for c in best[:6]])):
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        ages = ex.map(_domain_age, [c["domain"] for c in best[:6]])
+        metas = ex.map(_page_meta, [c["domain"] for c in best])
+        for c, age in zip(best, ages):
             c["age_days"] = age
+        for c, mt in zip(best, metas):
+            if not mt:
+                c["offline"] = True
+                c["score"] -= 4                   # the site does not open: to the bottom, like a search engine
+                continue
+            c.update({k: v for k, v in mt.items() if v})
+            if mt["moved_to"]:                    # bolttaxi.net -> bolt.eu: count it for the real site
+                tgt = cand.get(mt["moved_to"])
+                if tgt:
+                    tgt["score"] += 1
+                    c["drop"] = True
+            words = re.sub(r"[^a-z0-9]", "", (mt["page_title"] + mt["site_name"]).lower())
+            lbl = c["domain"].split(".")[0].replace("-", "")
+            if joined and joined in words:
+                c["score"] += 2                   # the page itself carries the name
+            elif c.get("typo_of") and lbl in words:
+                c["score"] += 4                   # "wollt" -> wolt.com, and the page says "Wolt"
+            elif any(len(t) >= 4 and t in words for t in toks):
+                c["score"] += 1
+    best = [c for c in best if not c.get("drop")]
+    if best and "Yazı səhvi?" in best[0]["src"] and best[0]["score"] < 4:
+        best = [c for c in best if c.get("page_title")] or best
     for c in best:
         if c["src"] == ["DNS"] and (c.get("age_days") or 9999) < 365:
             c["score"] -= 1                       # a young domain that only matches by name: keep it low
     best.sort(key=lambda c: -c["score"])
-    return query, best
+    online = [c for c in best if not c.get("offline")]
+    offline = [c for c in best if c.get("offline")]
+    return query, online + offline[:max(0, 3 - len(online))]   # dead sites only when little else was found

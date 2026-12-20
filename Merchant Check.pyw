@@ -1566,7 +1566,7 @@ def open_search(raw):
     scheme_btn.config(state="disabled")
     update_watch_btn(None)
     status.config(text="")
-    set_result(ABB, CARD, "Axtarılır…", f"“{raw}”  ·  şirkət bazası, App Store və DNS-də axtarılır")
+    set_result(ABB, CARD, "Axtarılır…", f"“{raw}”  ·  şirkət bazaları, App Store, Google Play, tarixçə və saytların özündə axtarılır")
     for w in (reasons_box, shot_box, welcome, grid, details, steps_wrap, sr_box, gauge):
         w.pack_forget()
     progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
@@ -1593,69 +1593,82 @@ def show_search(raw, res, err, sid):
     if not res:
         set_result(MUTED, CARD, "Heç nə tapılmadı", err[:90] if err else "Domeni özünüz yazın, məs. wolt.com")
         return
-    res = res[:3 if COMPACT else 4]
+    res = res[:4 if COMPACT else 6]
     state["sr"] = (raw, res)
-    set_result(ABB, CARD, f"{len(res)} nəticə tapıldı", "Birini seçin və ya Enter basın: ən uyğun sayt yoxlanacaq")
+    typo = res[0].get("typo_of")
+    set_result(ABB, CARD, f"{len(res)} nəticə", (f"Bunu nəzərdə tuturdunuz: {res[0]['domain']}?   " if typo else "")
+               + "Başlığa klikləyin və ya Enter basın: birinci sayt yoxlanacaq")
     for w in sr_box.winfo_children():
         w.destroy()
     for i, c in enumerate(res):
-        search_row(c, best=(i == 0))
-    sr_box.pack(fill="x", padx=16, pady=(4, 14))
+        search_row(c, best=(i == 0), last=(i == len(res) - 1))
+    sr_box.pack(fill="x", padx=24, pady=(0, 14))
 
 
-def search_row(c, best=False):
+def search_row(c, best=False, last=False):
+    """One result, like a search engine: domain line, blue title, the site's own description, small facts."""
     d = c["domain"]
-    row = Card(sr_box, fill=CARD2, border=blend(ABB, CARD2, 0.55) if best else LINE2, radius=12, cursor="hand2")
-    row.pack(fill="x", pady=(0, 8))
-    hover_card(row)
-    b = row.body
-    top = tk.Frame(b, bg=CARD2)
-    top.pack(fill="x", padx=12, pady=(9, 0))
+    bg = CARD
+    b = tk.Frame(sr_box, bg=bg, cursor="hand2")
+    b.pack(fill="x", pady=(6, 6))
+    top = tk.Frame(b, bg=bg)
+    top.pack(fill="x")
     img = flag_img(c.get("cc"))
     if img:
-        tk.Label(top, image=img, bg=CARD2, bd=0).pack(side="left", padx=(0, 9))
-    else:
-        tk.Label(top, text=ICONS["globe"], font=(ICON_FONT, 12), bg=CARD2, fg=ABB_LIGHT).pack(side="left", padx=(0, 9))
-    tk.Label(top, text=d, font=(FD, 12, "bold"), bg=CARD2, fg=INK).pack(side="left")
-    if best:
-        tag = tk.Label(top, text="Ən uyğun", font=(F, 8, "bold"), bg=ABB_TINT, fg=ABB_LIGHT, padx=7, pady=1)
-        tag.pack(side="left", padx=(10, 0))
-    RoundButton(top, text="Yoxla", icon="search", kind="primary" if best else "secondary", size=9, padx=12, pady=4,
+        tk.Label(top, image=img, bg=bg, bd=0).pack(side="left", padx=(0, 7))
+    tk.Label(top, text=d, font=(FM, 9), bg=bg, fg=GREEN if best else TEXT2).pack(side="left")
+    src = "  ·  ".join(c.get("src") or [])
+    if src:
+        tk.Label(top, text="   ·  " + src, font=(F, 8), bg=bg, fg=MUTED).pack(side="left")
+    RoundButton(top, text="Yoxla", icon="search", kind="primary" if best else "secondary", size=8, padx=10, pady=2,
                 command=lambda: rerun(d)).pack(side="right")
-    tk.Label(top, text="  ·  ".join(c.get("src") or []), font=(FM, 8), bg=CARD2, fg=MUTED).pack(side="right", padx=(0, 10))
-    txt = "  ·  ".join(x for x in (c.get("title"), c.get("desc")) if x)
-    if txt:
-        tk.Label(b, text=txt, font=(FM, 9), bg=CARD2, fg=TEXT2, anchor="w", justify="left",
-                 wraplength=600).pack(fill="x", padx=12, pady=(3, 0))
+    title = c.get("page_title") or c.get("title") or d
+    tl = tk.Label(b, text=title, font=(FD, 12, "bold"), bg=bg, fg=ABB_LIGHT, anchor="w", justify="left",
+                  wraplength=640)
+    tl.pack(fill="x", pady=(1, 0))
+    tl.bind("<Enter>", lambda e: tl.config(font=(FD, 12, "bold", "underline")))
+    tl.bind("<Leave>", lambda e: tl.config(font=(FD, 12, "bold")))
+    snip = c.get("snippet") or c.get("desc") or ""
+    if c.get("offline"):
+        snip = "Sayt açılmır (domen var, amma səhifə cavab vermir)"
+    if snip:
+        tk.Label(b, text=snip, font=(F, 9), bg=bg, fg=MUTED if c.get("offline") else TEXT2, anchor="w",
+                 justify="left", wraplength=640).pack(fill="x", pady=(1, 0))
     facts = []
     if c.get("country"):
-        facts.append(("Ölkə", c["country"], INK))
+        facts.append((c["country"], TEXT2))
     if c.get("year"):
-        facts.append(("Yaradılıb", c["year"], INK))
+        facts.append((f"yaradılıb {c['year']}", TEXT2))
     if c.get("age_days") is not None:
         yrs = c["age_days"] / 365.25
-        facts.append(("Domen", f"{yrs:.1f} il" if yrs >= 1 else f"{c['age_days']} gün", INK if yrs >= 1 else AMBER))
-    app = c.get("app")
-    if app and app.get("rating"):
-        facts.append(("App Store", f"★ {app['rating']:.1f}  ·  {app['count']:,}".replace(",", " "), INK))
+        facts.append((f"domen {yrs:.1f} il" if yrs >= 1 else f"domen {c['age_days']} gün", TEXT2 if yrs >= 1 else AMBER))
+    for k, nm in (("app", "App Store"), ("gapp", "Google Play")):
+        a = c.get(k)
+        if a and a.get("rating"):
+            facts.append((f"{nm} ★ {a['rating']:.1f} ({a['count']:,})".replace(",", " "), TEXT2))
+    if c.get("moved_to"):
+        facts.append((f"→ {c['moved_to']} saytına yönləndirir", AMBER))
     v = c.get("history") or ""
     if v[:2] in THEME or v[:1] in THEME:
         col, _, label, _ = THEME.get(v[:2]) or THEME[v[:1]]
-        facts.append(("Əvvəl", label, col))
-    fr = tk.Frame(b, bg=CARD2)
-    fr.pack(fill="x", padx=12, pady=(6, 10))
-    for label, value, col in facts:
-        f_ = tk.Frame(fr, bg=CARD2)
-        f_.pack(side="left", padx=(0, 14))
-        tk.Label(f_, text=label, font=(FM, 8), bg=CARD2, fg=MUTED).pack(side="left", padx=(0, 5))
-        tk.Label(f_, text=value, font=(F, 9, "bold"), bg=CARD2, fg=col).pack(side="left")
+        facts.append((f"əvvəl: {label}", col))
+    if facts:
+        fr = tk.Frame(b, bg=bg)
+        fr.pack(fill="x", pady=(3, 0))
+        for i, (txt, col) in enumerate(facts):
+            if i:
+                tk.Label(fr, text="·", font=(F, 8), bg=bg, fg=MUTED).pack(side="left", padx=5)
+            tk.Label(fr, text=txt, font=(F, 8), bg=bg, fg=col).pack(side="left")
+    if not last:
+        tk.Frame(sr_box, bg=LINE, height=1).pack(fill="x")
+
     def bind_all(w):
         if isinstance(w, RoundButton):
             return
         w.bind("<Button-1>", lambda e: rerun(d), add="+")
         for ch in w.winfo_children():
             bind_all(ch)
-    bind_all(row)
+    bind_all(b)
 
 
 def tick(scan):
@@ -2275,16 +2288,24 @@ def show_net(c):
     if lk:
         lines = []
         for r in lk[:6]:
-            tag = f"  ⛔ {r['feed']}" if r["feed"] else "  ⛔ malicious" if r["malicious"] else "  ⚠ brend/tələ" if r["bait"] else ""
+            tag = f"  ⛔ {r['feed']}" if r["feed"] else "  ⛔ malicious" if r["malicious"] else \
+                "  ⛔ əvvəl PHISHING" if r.get("team_bad") else "  ⚠ brend/tələ" if r["bait"] else \
+                f"  ({r['verdict'].split(' ', 1)[-1][:14]})" if r.get("verdict") else ""
             lines.append(f"{r['domain']} — {r['why'][0]}{tag}")
         if len(lk) > 6:
             lines.append(f"… daha {len(lk) - 6} domen (PDF-də)")
-        bad = any(r["feed"] or r["malicious"] for r in lk)
+        bad = any(r["feed"] or r["malicious"] or r.get("team_bad") for r in lk)
         net_rows["linked"].config(text="\n".join(lines), fg=RED if bad else INK)
         alarm = alarm or bad
     else:
         net_rows["linked"].config(text=(c.deep.get("Bağlı saytlar (şəbəkə)") or ("tapılmadı",))[0][:160]
                                   if "linked" in d else "yoxlanmadı", fg=INK)
+    draw_link_map(c.domain, lk or [])
+    for key, name in (("payid", "Ödəniş hesabları (ID)"), ("hist", "Wayback tarixçəsi"), ("addr", "Ünvan (OpenStreetMap)"),
+                      ("pages", "Saytın səhifələri")):
+        v = c.deep.get(name)
+        net_rows[key].config(text=v[0][:260] if v else "yoxlanmadı", fg=RED if v and v[1] > 0 else (INK if v else MUTED))
+        alarm = alarm or bool(v and v[1] > 0)
     cf_lines = [c.deep[k][0] for k in ("Cloudflare URL Scanner", "Cloudflare Radar") if k in c.deep]
     cf_bad = bool((d.get("cf_scan") or {}).get("malicious")) or any(
         p > 0 for k in ("Cloudflare URL Scanner", "Cloudflare Radar") for p in [c.deep.get(k, ("", 0))[1]])
@@ -2312,6 +2333,44 @@ def show_net(c):
     alarm = alarm or any(v[1] > 0 for _, v in regs) or bool(ct and ct[1] > 0)
     net_rows["rev"].config(text=(c.deep.get("Rəylərdə şikayətlər") or ("rəy tapılmadı",))[0][:220], fg=INK)
     tabs["net"][0].config(text="Şəbəkə və kit  ●" if alarm else "Şəbəkə və kit")
+
+
+LINK_KIND = (("ödəniş", "ödəniş"), ("SSL", "SSL"), ("IP", "IP"), ("JS", "JS kod"), ("ikon", "ikon"),
+             ("izləmə", "tracker"), ("email", "e-poçt"), ("şirkət", "şirkət"))
+
+
+def draw_link_map(me, rows):
+    """The checked site in the middle, linked sites around it; red = phishing, amber = brand bait. Click = check it."""
+    cv = link_map
+    cv.delete("all")
+    rows = rows[:10]
+    if not rows:
+        cv.configure(height=0)
+        return
+    W = max(cv.winfo_width(), 560)
+    H = 230 if len(rows) > 4 else 170
+    cv.configure(height=H)
+    cx, cy = W // 2, H // 2
+    import math
+    rx, ry = W * 0.36, H * 0.36
+    for i, r in enumerate(rows):
+        a = -math.pi / 2 + 2 * math.pi * i / len(rows)
+        x, y = cx + rx * math.cos(a), cy + ry * math.sin(a)
+        bad = r.get("feed") or r.get("malicious") or r.get("team_bad")
+        col = RED if bad else AMBER if r.get("bait") else MUTED
+        why = " ".join(r.get("why") or [])
+        kind = next((lab for key, lab in LINK_KIND if key in why), "")
+        cv.create_line(cx, cy, x, y, fill=blend(col, CARD, 0.55), width=2 if bad else 1)
+        cv.create_text((cx + x) / 2, (cy + y) / 2, text=kind, font=(F, 7), fill=MUTED)
+        tag = f"n{i}"
+        cv.create_oval(x - 5, y - 5, x + 5, y + 5, fill=col, outline="", tags=tag)
+        cv.create_text(x, y + (14 if y >= cy else -14), text=r["domain"][:26], font=(F, 8, "bold"),
+                       fill=RED if bad else INK, tags=tag)
+        cv.tag_bind(tag, "<Button-1>", lambda e, d=r["domain"]: rerun(d))
+        cv.tag_bind(tag, "<Enter>", lambda e: cv.configure(cursor="hand2"))
+        cv.tag_bind(tag, "<Leave>", lambda e: cv.configure(cursor=""))
+    cv.create_oval(cx - 8, cy - 8, cx + 8, cy + 8, fill=ABB, outline="")
+    cv.create_text(cx, cy + 18, text=me, font=(F, 9, "bold"), fill=ABB_LIGHT)
 
 
 # ---------------------------------------------------------------- Cloudflare settings
@@ -3174,15 +3233,19 @@ sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 10, "bold"),
 sub_warn.pack(anchor="w")
 
 net_rows = {}
-for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("cf", "Cloudflare"),
-                   ("intel", "Təhdid bazaları / IP"), ("reg", "Şirkət reyestrləri"), ("contact", "Əlaqə məlumatları"),
-                   ("rev", "Rəylərdə şikayətlər")):
+for key, title in (("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("payid", "Ödəniş hesabları"),
+                   ("hist", "Domen tarixçəsi"), ("cf", "Cloudflare"), ("intel", "Təhdid bazaları / IP"),
+                   ("reg", "Şirkət reyestrləri"), ("addr", "Ünvan (xəritə)"), ("contact", "Əlaqə məlumatları"),
+                   ("pages", "Oxunan səhifələr"), ("rev", "Rəylərdə şikayətlər")):
     row = tk.Frame(net_frame, bg=CARD)
     row.pack(fill="x", anchor="w", pady=(0, 6))
     tk.Label(row, text=title, bg=CARD, fg=ABB_LIGHT, font=(F, 10, "bold"), width=20, anchor="nw").pack(side="left", anchor="n", pady=(1, 0))
     v = SelLabel(row, text="—", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w", justify="left", wraplength=420)
     v.pack(side="left", anchor="w")
     net_rows[key] = v
+    if key == "linked":                         # 9: a small clickable map of the linked sites under the list
+        link_map = tk.Canvas(net_frame, bg=CARD, height=0, highlightthickness=0, bd=0)
+        link_map.pack(fill="x", pady=(0, 6))
 
 # bottom
 welcome = Card(main, radius=14)
