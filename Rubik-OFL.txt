@@ -91,3 +91,6 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Note: the Rubik files shipped with Merchant Check were modified to add the Azerbaijani letters
+U+0259 (ə) and U+018F (Ə), drawn from the font's own "e" turned 180 degrees. Licensed under the OFL as above.
