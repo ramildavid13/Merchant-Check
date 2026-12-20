@@ -1209,7 +1209,7 @@ def show_reasons(c, tint):
     if not items:
         reasons_box.pack_forget()
         return
-    tk.Label(reasons_box, text="ƏSAS SƏBƏBLƏR", bg=tint, fg=MUTED, font=(F, 8, "bold")).pack(anchor="w", pady=(10, 4))
+    tk.Label(reasons_box, text="KEY REASONS", bg=tint, fg=MUTED, font=(F, 8, "bold")).pack(anchor="w", pady=(10, 4))
     for pts, txt in items:
         col = RED if pts >= 30 else AMBER if pts >= 10 else GREEN if pts < 0 else TEXT2
         r = tk.Frame(reasons_box, bg=tint)
@@ -1230,7 +1230,7 @@ def steps_reset():
     for w in steps_box.winfo_children():
         w.destroy()
     steps_state["rows"] = {}
-    steps_title.config(text="ADDIMLAR")
+    steps_title.config(text="STEPS")
     steps_wrap.pack(fill="x", padx=16, pady=(0, 12))
 
 
@@ -1251,7 +1251,7 @@ def step_event(name):
         txt = txt[:26].rstrip() + "…"
     rows[key].config(text=("✓  " if done else "●  ") + txt, fg=GREEN if done else ABB_LIGHT)
     fin = sum(1 for w in rows.values() if w.cget("text").startswith("✓"))
-    steps_title.config(text=f"ADDIMLAR  ·  {fin} / {len(rows)} hazırdır")
+    steps_title.config(text=f"STEPS  ·  {fin} / {len(rows)} done")
 
 
 def tile_values_empty():
@@ -2041,7 +2041,7 @@ _bs.pack(anchor="w", pady=(1, 0))
 _pill = Card(_bs, fill=PURPLE_TINT, border=blend(PURPLE, HEAD, 0.45), radius=6, fit_width=True)
 _pill.pack(side="left")
 tk.Label(_pill.body, text="ABB ANTI-FRAUD", bg=PURPLE_TINT, fg=PURPLE, font=(F, 8, "bold")).pack(padx=7)
-tk.Label(_bs, text="Merchant və sayt yoxlaması", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
+tk.Label(_bs, text="Merchant & website check", bg=HEAD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(8, 0))
 clock_box = Card(head, fill=CYAN_TINT, border=blend(CYAN, CYAN_TINT, 0.45), radius=10, fit_width=True)
 clock_box.pack(side="right", padx=(10, 22))
 clock_lbl = tk.Label(clock_box.body, text="", bg=CYAN_TINT, fg=CYAN, font=(MONO, 10, "bold"), width=19)   # fixed width: no jumping
@@ -2086,7 +2086,7 @@ main.pack(side="left", fill="both", expand=True)
 # input
 card = Card(main, radius=14)
 card.pack(fill="x", padx=24, pady=(20, 14))
-section_title(card.body, "YENİ YOXLAMA", bg=CARD, icon="search").pack(anchor="w", padx=14, pady=(10, 2))
+section_title(card.body, "NEW CHECK", bg=CARD, icon="search").pack(anchor="w", padx=14, pady=(10, 2))
 tk.Label(card.body, text="Sayt ünvanı, kart çıxarışındakı descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
          font=(FM, 10)).pack(anchor="w", padx=14, pady=(0, 8))
 row = tk.Frame(card.body, bg=CARD)
@@ -2304,7 +2304,7 @@ sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font
 sub_lbl.pack(anchor="w", pady=(4, 0))
 reasons_box = tk.Frame(res_body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
-steps_title = tk.Label(steps_wrap, text="ADDIMLAR", bg=CARD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
+steps_title = tk.Label(steps_wrap, text="STEPS", bg=CARD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
 steps_title.pack(fill="x", pady=(0, 4))
 steps_box = tk.Frame(steps_wrap, bg=CARD)
 steps_box.pack(fill="x")
@@ -2394,7 +2394,7 @@ welcome.pack(fill="x", padx=24, pady=(12, 0))
 grid.pack_forget()                       # fact tiles appear with the first check; until then the guide is shown
 _wb = tk.Frame(welcome.body, bg=CARD)
 _wb.pack(fill="x", padx=18, pady=(14, 16))
-section_title(_wb, "NECƏ İSTİFADƏ ETMƏLİ", bg=CARD, icon="info").pack(anchor="w")
+section_title(_wb, "HOW IT WORKS", bg=CARD, icon="info").pack(anchor="w")
 _steps = tk.Frame(_wb, bg=CARD)
 _steps.pack(fill="x", pady=(10, 4))
 for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "sayt, descriptor\nvə ya merchant adı"),
@@ -2456,7 +2456,7 @@ def side_title(text, icon):
     return w
 
 
-stats_title = side_title("NÖVBƏ  ·  BU GÜN", "chart")
+stats_title = side_title("SHIFT  ·  TODAY", "chart")
 stats = tk.Frame(side, bg=BG)
 stats.pack(fill="x", pady=(0, 10))
 stat_lbls = {}
@@ -2477,7 +2477,7 @@ week_card = Card(stats, radius=12)
 week_card.grid(row=2, column=0, columnspan=2, sticky="nsew")
 _wh = tk.Frame(week_card.body, bg=CARD)
 _wh.pack(fill="x", padx=12, pady=(10, 0))
-tk.Label(_wh, text="Son 7 gün", bg=CARD, fg=TEXT2, font=(F, 10, "bold")).pack(side="left")
+tk.Label(_wh, text="Last 7 days", bg=CARD, fg=TEXT2, font=(F, 10, "bold")).pack(side="left")
 week_legend = tk.Label(_wh, text="", bg=CARD, fg=MUTED, font=(FM, 8))
 week_legend.pack(side="right")
 week_cv = tk.Canvas(week_card.body, height=92, bg=CARD, highlightthickness=0, bd=0)
@@ -2518,7 +2518,7 @@ week_cv.bind("<Configure>", draw_week)
 
 feed_head = tk.Frame(side, bg=BG)
 feed_head.pack(fill="x", pady=(0, 8))
-section_title(feed_head, "SON YOXLAMALAR", icon="history").pack(side="left")
+section_title(feed_head, "RECENT CHECKS", icon="history").pack(side="left")
 feed_state = {"open": False}
 
 
@@ -2750,7 +2750,7 @@ def toggle_theme():
             walk(ch)
 
     walk(root)
-    theme_btn.set_icon("sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd")
+    theme_btn.set_icon("sun" if not LIGHT else "moon", "Light mode" if not LIGHT else "Dark mode")
     theme_tip.text = "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç"
     for fn in ("refresh_side", "draw_week"):
         try:
@@ -2850,7 +2850,7 @@ def build_general(win):
     n_on = sum(1 for s in srcs if s[2])
     head = tk.Frame(win, bg=BG)
     head.pack(fill="x", padx=18, pady=(0, 6))
-    section_title(head, "QOŞULMALAR", bg=BG, icon="shield" if "shield" in ICONS else "key").pack(side="left")
+    section_title(head, "CONNECTIONS", bg=BG, icon="shield" if "shield" in ICONS else "key").pack(side="left")
     full = n_on == len(srcs)
     tk.Label(head, text=f"●  {n_on} / {len(srcs)} işləyir", bg=blend(GREEN if full else AMBER, BG, 0.16), fg=GREEN if full else AMBER,
              font=(F, 9, "bold"), padx=8, pady=2).pack(side="right")
@@ -2873,14 +2873,14 @@ def build_general(win):
                 w.bind("<Button-1>", lambda e, g=goto: _settings_goto[0](g))
 
     # ---- settings as coloured tiles, 2 columns
-    section_title(win, "AYARLAR", bg=BG, icon="settings").pack(anchor="w", padx=18, pady=(0, 6))
+    section_title(win, "PREFERENCES", bg=BG, icon="settings").pack(anchor="w", padx=18, pady=(0, 6))
     sg = tk.Frame(win, bg=BG)
     sg.pack(fill="x", padx=18, pady=(0, 16))
     _grid_cols(sg, 2)
 
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
-        for key, text, ic in (("dark", "Tünd", "moon"), ("light", "İşıqlı", "sun")):
+        for key, text, ic in (("dark", "Dark", "moon"), ("light", "Light", "sun")):
             on = (key == "light") == LIGHT
             RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=10,
                         command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(4, 0))
@@ -2903,7 +2903,7 @@ def build_general(win):
         tk.Label(tx, text=sub, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
 
     # ---- shortcuts as key caps, 4 columns
-    section_title(win, "QISAYOLLAR", bg=BG, icon="keyboard").pack(anchor="w", padx=18, pady=(0, 6))
+    section_title(win, "SHORTCUTS", bg=BG, icon="keyboard").pack(anchor="w", padx=18, pady=(0, 6))
     kt, kb = _tile(win)
     kt.pack(fill="x", padx=18, pady=(0, 16))
     kg = tk.Frame(kb, bg=CARD)
@@ -2940,7 +2940,7 @@ def build_settings(win, sub=None):
     bar.pack(fill="x", padx=18, pady=(0, 10))
     holder = tk.Frame(win, bg=BG)
     holder.pack(fill="both", expand=True)
-    items = (("general", "Ümumi", "settings"), ("cf", "Cloudflare", "cloud"), ("api", "API açarları", "key"))
+    items = (("general", "General", "settings"), ("cf", "Cloudflare", "cloud"), ("api", "API keys", "key"))
     btns = {}
 
     def pick(k):
@@ -3418,11 +3418,11 @@ def start_tray():
 
 
 PAGE_INFO = {
-    "history": ("Tarixçə", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
-    "bulk": ("Toplu yoxlama", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
+    "history": ("History", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
+    "bulk": ("Bulk check", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
              build_bulk),
-    "watch": ("Nəzarət siyahısı", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
-    "settings": ("Ayarlar", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
+    "watch": ("Watchlist", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
+    "settings": ("Settings", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
 }
 
 
@@ -3458,17 +3458,17 @@ def show_page(key, sub=None):
 
 
 NAV = {}
-for _grp, _k, _ic, _lb, _tip in (("ANALİZ", "check", "search", "Yoxlama", "Yoxlama  ·  Ctrl+1"),
-                                 (None, "watch", "eye", "Nəzarət", "Nəzarət siyahısı  ·  Ctrl+3"),
-                                 (None, "bulk", "list", "Toplu yoxlama", "Bir neçə merchant birdən: siyahı, Excel, email"),
-                                 ("QEYDLƏR", "history", "history", "Tarixçə", "Tarixçə  ·  Ctrl+H"),
-                                 ("SİSTEM", "settings", "settings", "Ayarlar", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
+for _grp, _k, _ic, _lb, _tip in (("ANALYSIS", "check", "search", "Check", "Yoxlama  ·  Ctrl+1"),
+                                 (None, "watch", "eye", "Watchlist", "Nəzarət siyahısı  ·  Ctrl+3"),
+                                 (None, "bulk", "list", "Bulk check", "Bir neçə merchant birdən: siyahı, Excel, email"),
+                                 ("RECORDS", "history", "history", "History", "Tarixçə  ·  Ctrl+H"),
+                                 ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
     if _grp:
         nav_group(_grp)
     NAV[_k] = NavItem(nav, _ic, _lb, lambda k=_k: show_page(k))
     NAV[_k].pack(pady=(0, 2))
     Tooltip(NAV[_k], _tip)
-theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd", toggle_theme)
+theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "Light mode" if not LIGHT else "Dark mode", toggle_theme)
 theme_btn.pack(side="bottom", pady=(0, 12))
 theme_tip = Tooltip(theme_btn, "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç")
 NAV["check"]._set(active=True)
