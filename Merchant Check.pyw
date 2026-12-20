@@ -2459,14 +2459,24 @@ def show_details(c):
         pay_hint.config(text="")
     # subscription tab
     if s.get("detected"):
-        extra = ["auto-renew: var" if s.get("auto_renew") else "auto-renew: göstərilməyib"]
+        extra = ["auto-renew: var" if s.get("auto_renew") or s.get("hidden_terms") else "auto-renew: göstərilməyib"]
+        srcs = []
+        for pl in s.get("plans", []):
+            if pl["src"] not in srcs:
+                srcs.append(pl["src"])
+        if srcs:
+            extra.append("mənbə: " + ", ".join(srcs[:4]))
         if s.get("refund_days"):
             extra.append(f"refund: {s['refund_days']} gün")
         if s.get("cancel"):
             extra.append("ləğv qaydası: var")
         sub_price.config(text=c.subscription_summary() or "qiymət göstərilmir")
         sub_info.config(text="  ·  ".join(extra))
-        sub_warn.config(text="\n".join("⚠ " + x for x in s.get("signals", [])))
+        warn = ["⚠ " + x for x in s.get("signals", []) if not x.startswith("şərtlərdə avtomatik ödəniş")]
+        if s.get("hidden_terms"):
+            warn.append("\nŞərtlərdə yazılan avtomatik ödəniş (sübut kimi köçürə bilərsiniz):")
+            warn += [f"«{x}»" for x in s["hidden_terms"]]
+        sub_warn.config(text="\n".join(warn))
         tabs["sub"][0].config(text="Abunəlik  ●")
     else:
         sub_price.config(text="Abunəlik modeli tapılmadı")

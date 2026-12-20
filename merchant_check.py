@@ -379,6 +379,109 @@ def extract_prices(text, source):
     return out
 
 
+# ---------------------------------------------------------------- hidden subscription plans
+# Quiz-funnel sites keep their plans in code / data, not in the page text: "price: 29.99, interval: 'month'".
+PLAN_PRICE_RE = re.compile(
+    r"[\"']?(?P<key>(?:trial_?|intro(?:ductory)?_?|discount(?:ed)?_?|full_?|original_?|regular_?|sale_?|first_?|"
+    r"renewal_?|recurring_?)?(?:price|amount|unit_amount|cost|charge)(?:_?(?:amount|value|cents|usd|eur|gbp))?)"
+    r"[\"']?\s*[:=]\s*[\"']?(?P<val>\d{1,6}(?:\.\d{1,2})?)\b", re.I)
+PLAN_INTERVAL_RE = re.compile(
+    r"[\"']?(?:interval|period|billing_?period|billing_?cycle|billing_?interval|recurring|duration|billingDuration|"
+    r"subscription_?period|renew(?:al)?_?period|frequency|plan_?type)[\"']?\s*[:=]\s*[\"']?"
+    r"(?P<n>\d{1,2}\s*[-_ ]?)?(?P<u>P\d{1,2}[DWMY]|days?|weeks?|months?|years?|monthly|weekly|annual(?:ly)?|yearly|"
+    r"quarterly|daily)\b", re.I)
+PLAN_COUNT_RE = re.compile(r"[\"']?(?:interval_?count|period_?count|billing_?period_?count|count)[\"']?\s*[:=]\s*(\d{1,2})\b", re.I)
+PLAN_CUR_RE = re.compile(r"[\"']?currency(?:_?code)?[\"']?\s*[:=]\s*[\"']([A-Za-z]{3})[\"']", re.I)
+PLAN_TRIAL_DAYS_RE = re.compile(r"[\"']?trial_?(?:period_?)?(?:days|duration|length)[\"']?\s*[:=]\s*[\"']?(\d{1,3})", re.I)
+HIDDEN_PATH_RE = re.compile(r"/(?:[a-z0-9_-]+/)?(paywall|checkout|plans?|pricing|subscribe|subscription|membership|"
+                            r"selling-?page|offer|upsell|trial|get-?plan|choose-?plan|payment|billing|money-?back|refund)[a-z0-9-]*"
+                            r"(?:\.html?)?(?:[/?#][^\s\"'<>]*)?$", re.I)
+HIDDEN_TERMS_RE = re.compile(      # the phrase only; the sentence around it is found by _sentence()
+    r"unless (?:you )?cancel|auto-?renew(?:ed|s)? (?:at|for|until|every)|"
+    r"(?:subscription|plan|membership) (?:will|shall) (?:then )?(?:be )?(?:auto(?:matically)?-? ?)?renew|"
+    r"will (?:then )?(?:automatically )?(?:be )?(?:charged|billed|renew)|"
+    r"automatically (?:be )?(?:charged|billed|converted|renew|extended)|at the end of (?:the|your) (?:trial|introductory)|"
+    r"(?:continue|continues) to be (?:charged|billed)|converts? (?:in)?to a (?:paid|full|monthly|weekly)|"
+    r"charged? [^.]{0,40}every \d+ (?:days|weeks|months)", re.I)
+_SENT_END = re.compile(r"\.(?!\d)")
+RECUR_CTX = re.compile(r"\b(?:every|each|per) (?:\d+[- ])?(?:days?|weeks?|months?|years?|period|billing)|\{period\}|"
+                       r"monthly|weekly|annual|renew|recurring|subscription|membership|trial|introductory|"
+                       r"until (?:you )?cancel", re.I)
+
+
+def _sentence(text, start, end):
+    """The sentence around text[start:end] (a '.' inside a price such as $29.99 does not end it)."""
+    lo = max(0, start - 160)
+    prev = [m.end() for m in _SENT_END.finditer(text, lo, start)]
+    a = prev[-1] if prev else lo
+    nxt = _SENT_END.search(text, end, end + 240)
+    return text[a: nxt.end() if nxt else end + 240]
+
+
+_UNIT = {"d": ("day", 1), "w": ("week", 1), "m": ("month", 1), "y": ("year", 1)}
+
+
+def _period_of(n, unit):
+    """(count, unit word) -> PERIODS entry, e.g. (4, 'week') -> 4-week period."""
+    u = unit.lower()
+    if u.startswith("p") and len(u) > 2:                    # ISO 8601: P1M, P4W
+        n, u = int(re.sub(r"\D", "", u) or 1), {"d": "day", "w": "week", "m": "month", "y": "year"}[u[-1]]
+    u = {"monthly": "month", "weekly": "week", "daily": "day", "annual": "year", "annually": "year",
+         "yearly": "year", "quarterly": "month"}.get(u, u.rstrip("s"))
+    if unit.lower() == "quarterly":
+        n = 3
+    n = int(n or 1)
+    key = {("week", 4): "week4", ("week", 1): "week", ("month", 1): "month", ("month", 3): "month3",
+           ("month", 6): "month6", ("year", 1): "year", ("month", 12): "year", ("day", 1): "day",
+           ("day", 7): "week", ("day", 28): "week4", ("day", 30): "month", ("day", 90): "month3",
+           ("day", 365): "year"}.get((u, n))
+    return next(((k, lbl, m) for k, lbl, m, _ in PERIODS if k == key), None)
+
+
+def extract_code_plans(code, source, cap=12):
+    """Plans written as data in JS / JSON: price + billing interval (or a trial) inside one small object."""
+    out, seen = [], set()
+    for m in PLAN_PRICE_RE.finditer(code or ""):
+        key, val = m.group("key").lower(), m.group("val")
+        lo = code.rfind("{", max(0, m.start() - 400), m.start())
+        hi = code.find("}", m.end(), m.end() + 400)
+        win = code[lo if lo >= 0 else max(0, m.start() - 250): hi if hi >= 0 else m.end() + 250]
+        iv = PLAN_INTERVAL_RE.search(win)
+        trial_key = key.startswith(("trial", "intro", "first"))
+        tdays = PLAN_TRIAL_DAYS_RE.search(win)
+        if not iv and not trial_key:
+            continue
+        amount = float(val)
+        if "cents" in key or "unit_amount" in key or (re.search(r"cents|unit_amount|in_?cents", win, re.I) and "." not in val):
+            amount /= 100
+        elif "." not in val and amount > 500:
+            continue                                         # an id or a count, not a price
+        if not 0 < amount <= 2000:
+            continue
+        cm = PLAN_CUR_RE.search(win)
+        sym = re.search(r"[\"']?(?:currency_?symbol|symbol|currencySign)[\"']?\s*[:=]\s*[\"']([$€£₼₽₺])", win)
+        cur = cm.group(1).upper() if cm else (sym.group(1) if sym else "")
+        cnt = PLAN_COUNT_RE.search(win)
+        period = _period_of((iv.group("n") or "").strip("-_ ") or (cnt.group(1) if cnt else 1), iv.group("u")) if iv else None
+        trial = trial_key
+        if not period and not trial:
+            continue
+        sig = (round(amount, 2), cur, period[0] if period and not trial else None, trial)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        days = int(tdays.group(1)) if tdays else (int(re.sub(r"\D", "", iv.group("n") or "") or 0) or None
+                                                  if trial and iv and iv.group("u").lower().startswith("day") else None)
+        out.append({"amount": amount, "cur": cur, "price": money(cur, amount) if cur else f"{amount:.2f}",
+                    "period": period[1] if period and not trial else None,
+                    "monthly": round(amount / period[2], 2) if period and not trial else None,
+                    "trial": trial, "trial_days": days if trial else None, "src": source,
+                    "context": re.sub(r"\s+", " ", win)[:160]})
+        if len(out) >= cap:
+            break
+    return out
+
+
 def appstore_iap(track_id):
     """In-App Purchases list from the public App Store page: [(name, price)]."""
     _, _, page = http_get(f"https://apps.apple.com/us/app/id{track_id}", timeout=30)
@@ -1467,14 +1570,136 @@ class Check:
                                  "POS entry mode, recurring / MIT flag, descriptor"}
 
     # 5. subscription model + prices charged per period
+    def hidden_plans(self):
+        """Plans the visible page does not show: site JS, hidden funnel pages, embedded data, Terms wording.
+        Read-only GET requests to the merchant's own site; nothing is clicked or submitted."""
+        d = self.data
+        base = d.get("final_url", f"https://{self.domain}/")
+        pages = d.get("pay_pages") or [(base, d.get("html", "")), (base, d.get("dom", ""))]
+        plans, found_by = [], []
+        # 3) data embedded in the page: __NEXT_DATA__, __NUXT__, initial state, JSON-LD, inline config
+        inline = "\n".join(s for _, b in pages for s in re.findall(r"<script[^>]*>(.*?)</script>", b or "", re.S | re.I))
+        p3 = extract_code_plans(inline, "saytın daxili məlumatı")
+        root_ = f"{urllib.parse.urlparse(base).scheme or 'https'}://{urllib.parse.urlparse(base).hostname or self.domain}"
+
+        def get_text(u, timeout=6, max_bytes=2_000_000):
+            try:
+                st, _, b = http_get(u, timeout=timeout, max_bytes=max_bytes)
+                return b if st == 200 else ""
+            except Exception:
+                return ""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as pool:          # 1) site JS + 2) robots.txt + sitemap, at once
+            f_js = pool.submit(lambda: self._site_js(pages)[0])
+            f_rb = pool.submit(get_text, root_ + "/robots.txt", 6, 200_000)
+            f_sm = pool.submit(get_text, root_ + "/sitemap.xml")
+            try:
+                js = f_js.result()
+            except Exception:
+                js = ""
+            rb, sm_text = f_rb.result(), f_sm.result()
+        p1 = extract_code_plans(js, "JS kodu")
+        cands, known = [], {u.split("#")[0].rstrip("/") for u, _ in pages}
+
+        def add_cand(u):
+            full = urllib.parse.urljoin(root_ + "/", u.strip())
+            h = urllib.parse.urlparse(full).hostname or ""
+            path_ = urllib.parse.urlparse(full).path or ""
+            if re.search(r"admin|account|login|sign-?in|log-?in|dashboard|/api/|my-|profile|cabinet|wp-", path_, re.I):
+                return                                   # never touch private / back-office paths
+            if registrable(h) == registrable(self.domain) and HIDDEN_PATH_RE.search(path_) \
+                    and full.rstrip("/") not in known and full not in cands:
+                cands.append(full)
+        other_maps = []
+        for ln in rb.splitlines():
+            k, _, v = ln.partition(":")
+            if k.strip().lower() in ("allow", "disallow") and "*" not in v:
+                add_cand(v)
+            elif k.strip().lower() == "sitemap" and v.strip() and "sitemap.xml" not in v.strip().rstrip("/")[-12:]:
+                other_maps.append(v.strip() if v.strip().startswith("http") else "https:" + v.strip())
+        if not sm_text and other_maps:
+            sm_text = get_text(other_maps[0])
+        for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm_text)[:800]:
+            add_cand(html.unescape(loc))
+        for path in re.findall(r"[\"'`](/[a-z0-9_/-]{3,60})[\"'`?#]", js + inline, re.I)[:3000]:
+            add_cand(path)
+        p2, opened, hidden_texts = [], [], []
+
+        def fetch(u):
+            return u, get_text(u, 6, 1_500_000)
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for u, b in pool.map(fetch, cands[:5]):
+                if not b:
+                    continue
+                path = urllib.parse.urlparse(u).path
+                opened.append(path)
+                p2 += extract_prices(_plain(b), f"gizli səhifə {path}")
+                hidden_texts.append(_plain(b))
+                p2 += extract_code_plans("\n".join(re.findall(r"<script[^>]*>(.*?)</script>", b, re.S | re.I)),
+                                         f"gizli səhifə {path} (daxili məlumat)")
+        # 3b) Shopify: subscription "selling plans" in the public product feed
+        p3b = []
+        if re.search(r"cdn\.shopify\.com|Shopify\.shop", d.get("html", "") or ""):
+            try:
+                st, _, pj = http_get(root_ + "/products.json?limit=100", timeout=10, max_bytes=5_000_000)
+                for prod in (json.loads(pj).get("products", []) if st == 200 else []):
+                    for g in prod.get("selling_plan_groups") or []:
+                        for sp in g.get("selling_plans") or []:
+                            per = next(((k, lbl, mo) for k, lbl, mo, rx in PERIODS
+                                        if rx.search(re.sub(r"\b1\s+", "", sp.get("name", "")))), None)
+                            price = _amount(str((prod.get("variants") or [{}])[0].get("price", "")))
+                            if per and price:
+                                p3b.append({"amount": price, "cur": "", "price": f"{price:.2f}", "period": per[1],
+                                            "monthly": round(price / per[2], 2), "trial": False, "trial_days": None,
+                                            "src": "Shopify abunəlik planı", "context": f"{prod.get('title', '')}: {sp.get('name', '')}"})
+            except Exception:
+                pass
+        # 4) Terms / page wording that promises automatic charges
+        strings = " . ".join(re.findall(r'"((?:[^"\\]|\\.){40,600})"', inline.replace('\\"', '"')))  # texts in page data
+        text = " . ".join([d.get("legal_text") or "", _plain(d.get("dom") or d.get("html") or "")] + hidden_texts
+                          + [strings])
+        terms = []
+        for m in HIDDEN_TERMS_RE.finditer(text):
+            if len(terms) >= 40:
+                break
+            s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda u: chr(int(u.group(1), 16)), _sentence(text, m.start(), m.end()))
+            s = re.sub(r"<[^>]{0,40}>", "", html.unescape(s))
+            if not RECUR_CTX.search(s):
+                continue                                 # a one-time charge ("your card will be charged") is normal
+            s = re.sub(r"\{(\w{1,15})\}", r"⟨\1⟩", s)                     # keep {price} / {period} templates
+            s = re.sub(r'\\+"|"\s*[,:\]\[{}]+\s*"?|[\[\]{}]|\$"|\bnull\b|\bchildren\b|"li"', " ", s)
+            s = re.sub(r"\s+", " ", s).strip(" .,\"'") + "."
+            s = re.sub(r"⟨(\w+)⟩", r"{\1}", s)
+            s = re.sub(r"^.*?(?:[:•|]|\s{2,})\s*(?=[A-Z])", "", s) if len(s) > 200 else s
+            key = re.sub(r"[^a-z0-9{}]+", "", s.lower())[-90:]
+            if len(s) > 25 and not any(key in re.sub(r"[^a-z0-9{}]+", "", x.lower()) for x in terms):
+                terms.append(s[:260])
+
+        def weight(s):                      # the sentence that names an amount or a charge comes first
+            return (bool(re.search(r"[$€£₼]\s?\d|\{price\}|\d\s?(?:USD|EUR|GBP)", s)),
+                    bool(re.search(r"charg|bill", s, re.I)), -len(s))
+        terms = sorted(terms, key=weight, reverse=True)[:3]
+        p4 = extract_prices(" ".join(terms), "gizli şərt mətni")
+        for name, lst in (("JS kodu", p1), ("gizli səhifələr", p2), ("daxili məlumat", p3 + p3b), ("şərt mətni", p4)):
+            if lst:
+                found_by.append(f"{name}: {len(lst)}")
+            plans += lst
+        d["hidden_subscription"] = {"plans": plans, "terms": terms, "pages": opened, "found_by": found_by}
+        return plans, terms
+
     def subscription(self):
         d = self.data
         sources = [("sayt", _plain(d.get("html"))), ("sayt (tam səhifə)", _plain(d.get("dom"))),
                    ("Terms / Privacy", d.get("legal_text", ""))]
         sources += [("ödəniş səhifəsi", _plain(h)) for h in d.get("funnel_html", [])]
+        try:
+            hidden, terms = self.hidden_plans()
+        except Exception as e:
+            hidden, terms = [], []
+            self.failed.append(f"gizli abunəlik axtarışı ({e})")
         plans, seen = [], set()
-        for src, text in sources:
-            for p in extract_prices(text, src):
+        for src, text in sources + [("__hidden__", None)]:
+            for p in (hidden if text is None else extract_prices(text, src)):
                 key = (p["price"], p["period"], p["trial"])
                 if key not in seen:
                     seen.add(key)
@@ -1491,10 +1716,21 @@ class Check:
         all_text = " ".join(t for _, t in sources)
         auto = bool(AUTORENEW_RE.search(all_text))
         cancel = CANCEL_RE.search(d.get("legal_text", "") or all_text)
+        if not cancel and terms:
+            cancel = CANCEL_RE.search(" ".join(terms))
         refund = REFUND_RE.search(all_text)
         refund_days = int(refund.group(1) or refund.group(3)) if refund else None
-        detected = bool(plans or iap or auto or SUBSCRIPTION_TEXT.search(all_text))
+        detected = bool(plans or iap or auto or terms or SUBSCRIPTION_TEXT.search(all_text))
         signals = []
+        visible_srcs = {s for s, _ in sources}
+        hidden_only = [p for p in plans if p["src"] not in visible_srcs]
+        if hidden_only and not any(p["src"] in ("sayt", "sayt (tam səhifə)") for p in plans):
+            pr = ", ".join(sorted({(f"{p['price']}/{p['period']}" if p["period"] else f"trial {p['price']}")
+                                   for p in hidden_only})[:4])
+            signals.append(f"qiymət saytda görünmür, gizli yerdə tapıldı ({hidden_only[0]['src']}): {pr}")
+            self.add(10, f"Abunəlik qiyməti ana səhifədə yoxdur, yalnız {hidden_only[0]['src']} içində tapıldı: {pr}")
+        if terms:
+            signals.append(f"şərtlərdə avtomatik ödəniş: «{terms[0][:140]}»")
         trials = [p for p in plans if p["trial"]]
         recurring = [p for p in plans if p["monthly"]]
         max_month = max((p["monthly"] for p in recurring), default=0)
@@ -1514,9 +1750,12 @@ class Check:
             self.dispute_signals.append("abunəlik modeli")
         d["subscription"] = {"detected": detected, "plans": plans[:12], "iap": iap[:15], "auto_renew": auto,
                              "cancel": cancel.group(0).strip().replace("[email protected]", "e-mail")[:220] if cancel else None,
-                             "refund_days": refund_days, "signals": signals}
+                             "refund_days": refund_days, "signals": signals, "hidden_terms": terms,
+                             "hidden_pages": (d.get("hidden_subscription") or {}).get("pages", [])}
         if detected:
-            parts = [f"{len(plans)} plan saytda"] + ([f"{len(iap)} App Store qiyməti"] if iap else [])
+            parts = [f"{len(plans) - len(hidden_only)} plan saytda"] + \
+                    ([f"{len(hidden_only)} gizli plan ({', '.join((d.get('hidden_subscription') or {}).get('found_by', []))})"]
+                     if hidden_only else []) + ([f"{len(iap)} App Store qiyməti"] if iap else [])
             self.rows["Abunəlik"] = ("var — " + ", ".join(parts) + ("; auto-renew" if auto else "")
                                      + (f"; refund {refund_days} gün" if refund_days else ""), 0)
         else:
@@ -2137,13 +2376,13 @@ class Check:
 
             def one(js):
                 try:
-                    st, _, body = http_get(js, timeout=15)
+                    st, _, body = http_get(js, timeout=10)
                     return js, (body if st == 200 else "")
                 except Exception:
                     return js, ""
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=5) as pool:
-                for js, body in pool.map(one, bundles[:10]):
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                for js, body in pool.map(one, bundles[:14]):
                     if body:
                         parts.append(body[:3_000_000])
                         if len(body) > 2000:            # tiny files are too generic to pivot on

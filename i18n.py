@@ -53,6 +53,7 @@ EXACT = {
     'əlaqə: birdəfəlik e-poçt + telefon ölkəsi': 'contacts: disposable e-mail + phone country',
     'şirkət LEI reyestri (GLEIF)': 'company LEI registry (GLEIF)',
     'phishing bazaları (Phishing.Database, BlockList Project)': 'phishing lists (Phishing.Database, BlockList Project)',
+    'Şərtlərdə yazılan avtomatik ödəniş (sübut kimi köçürə bilərsiniz):': 'Automatic charge stated in the terms (you can copy it as evidence):',
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -241,6 +242,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    'mənbə: ': 'source: ',
     'Bütün tarixçə (': 'All history (',
     'Yoxlanır: ': 'Checking: ',
     ' addım yoxlandı': ' steps checked',

@@ -52,6 +52,7 @@ EXACT = {
     'əlaqə: birdəfəlik e-poçt + telefon ölkəsi': 'контакты: одноразовая почта + страна телефона',
     'şirkət LEI reyestri (GLEIF)': 'реестр LEI компаний (GLEIF)',
     'phishing bazaları (Phishing.Database, BlockList Project)': 'фишинговые базы (Phishing.Database, BlockList Project)',
+    'Şərtlərdə yazılan avtomatik ödəniş (sübut kimi köçürə bilərsiniz):': 'Автосписание, указанное в условиях (можно скопировать как доказательство):',
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -240,6 +241,7 @@ EXACT = {
 }
 
 PARTS = {
+    'mənbə: ': 'источник: ',
     'Bütün tarixçə (': 'Вся история (',
     'Yoxlanır: ': 'Проверка: ',
     ' addım yoxlandı': ' шагов проверено',
