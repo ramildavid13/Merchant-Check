@@ -689,9 +689,13 @@ def hover_card(card, over=None, lift=True):
         def step(x):
             if not card.winfo_exists():
                 return
-            k = x if on else 1 - x
+            k = round((x if on else 1 - x) * 4) / 4      # 5 fixed colour levels: the rounded pictures come from cache
             fill = blend(f1, f0, k) if f1 != f0 else f0
-            card.set_colors(fill=fill, border=blend(b1, b0, k) if b0.startswith("#") else b1)
+            border = blend(b1, b0, k) if b0.startswith("#") else b1
+            if getattr(card, "_hv_last", None) == (fill, border) and x < 1:
+                return                                    # nothing changed in this frame: no repaint
+            card._hv_last = (fill, border)
+            card.set_colors(fill=fill, border=border)
             if f1 != f0:
                 paint_bg(card.body, fill)
             if not on and x >= 1:
@@ -1955,6 +1959,7 @@ def build_history(win):
     data["recs"] = history.load()
     fill()
     q.focus_set()
+    win._refresh = lambda: (data.update(recs=history.load()), fill(), q.focus_set())
 
 
 # ---------------------------------------------------------------- watchlist + updates
@@ -2170,6 +2175,7 @@ def build_watchlist(win):
     watch_win["refresh"] = lambda: win.winfo_exists() and fill()
     win.bind("<Destroy>", lambda e: e.widget is win and watch_win.update(refresh=None))
     fill()
+    win._refresh = fill
 
 
 def show_net(c):
@@ -3265,6 +3271,9 @@ def feed_menu(e, domain):
         m.grab_release()
 
 
+FEED_MAX = 12                                             # cards in "Recent checks"; every card is ~9 widgets
+
+
 def refresh_side():
     try:
         recs = history.load()
@@ -3305,7 +3314,7 @@ def refresh_side():
                  bg=BG, fg=MUTED, font=(FM, 10)).pack(anchor="w")
         return
     feed_box.to_top()
-    for r in recs[:50]:
+    for r in recs[:FEED_MAX]:
         v = (r.get("verdict") or "").split()
         color, tint, label, _ = THEME.get(v[0] if v else "", (TEXT2, CARD, "?", ""))
         row_ = Card(feed, radius=10, cursor="hand2")
@@ -3331,6 +3340,13 @@ def refresh_side():
             w.bind("<Button-3>", lambda e, d=r.get("domain") or r.get("input"): feed_menu(e, d))
             w.bind("<Enter>", lambda e, f=row_: f.set_colors(border=ABB))
             w.bind("<Leave>", lambda e, f=row_: f.set_colors(border=LINE))
+    if len(recs) > FEED_MAX:                              # the rest lives on the History page (fewer widgets = no lag)
+        more = tk.Label(feed, text=f"Bütün tarixçə ({len(recs)})  ›", bg=BG, fg=ABB_LIGHT, font=(F, 9, "bold"),
+                        cursor="hand2", anchor="w")
+        more.pack(fill="x", pady=(4, 8), padx=(4, 0))
+        more.bind("<Button-1>", lambda e: show_page("history"))
+        more.bind("<Enter>", lambda e: more.config(fg=INK))
+        more.bind("<Leave>", lambda e: more.config(fg=ABB_LIGHT))
 
 
 # ---------------------------------------------------------------- left navigation rail and pages
@@ -3443,6 +3459,8 @@ def toggle_theme():
         except Exception:
             pass
     cur = next((k for k, it in NAV.items() if it.active), "check")
+    for k in list(PAGES):                       # kept pages hold theme-dependent state: build them again
+        PAGES.pop(k).destroy()
     if cur != "check":
         show_page(cur)
 
@@ -4181,11 +4199,20 @@ def show_page(key, sub=None):
     PopupMenu.close_open()
     cover = page_cover(content)
     body.pack_forget()
-    for f in PAGES.values():
-        f.destroy()
-    PAGES.clear()
+    for f in PAGES.values():                    # pages are kept, only hidden: coming back is instant
+        f.pack_forget()
+    if key == "settings" and sub is not None and "settings" in PAGES:
+        PAGES.pop("settings").destroy()         # opened on a given tab: build it fresh on that tab
     if key == "check":
         body.pack(fill="both", expand=True)
+    elif key in PAGES:
+        f = PAGES[key]
+        f.pack(fill="both", expand=True)
+        if getattr(f, "_refresh", None):
+            try:
+                f._refresh()                    # History / Watchlist: fresh data, same widgets
+            except Exception:
+                pass
     else:
         title, subt, builder = PAGE_INFO[key]
         f = tk.Frame(content, bg=BG)
@@ -4200,6 +4227,7 @@ def show_page(key, sub=None):
             builder(inner, sub)
         else:
             builder(inner)
+        f._refresh = getattr(inner, "_refresh", None)
         compactify(f)
         f.pack(fill="both", expand=True)
     page_reveal(cover)
@@ -4245,4 +4273,39 @@ start_tray()
 root.deiconify()
 if _splash is not None:
     _splash.destroy()
+# ---------------------------------------------------------------- smooth window resizing
+# On Windows every Tk widget is a native window, so a resize moves ~360 of them (~0.2 s a step).
+# While the edge is being dragged the page is taken out and laid out once when the resize stops.
+_rz = {"size": None, "job": None, "hidden": None}
+
+
+def _rz_end():
+    _rz["job"] = None
+    h, _rz["hidden"] = _rz["hidden"], None
+    if h and h[0].winfo_exists() and not h[0].winfo_manager():
+        cur = page_state.get("current", "check")
+        if h[0] is (body if cur == "check" else PAGES.get(cur)):   # still the page on screen
+            h[0].pack(**h[1])
+
+
+def _on_root_configure(e):
+    if e.widget is not root:
+        return
+    size = (e.width, e.height)
+    if _rz["size"] is None or size == _rz["size"]:        # first event, or the window only moved
+        _rz["size"] = size
+        return
+    _rz["size"] = size
+    if _rz["hidden"] is None:
+        cur = page_state.get("current", "check")
+        w = body if cur == "check" else PAGES.get(cur)
+        if w is not None and w.winfo_manager() == "pack":
+            _rz["hidden"] = (w, w.pack_info())
+            w.pack_forget()
+    if _rz["job"]:
+        root.after_cancel(_rz["job"])
+    _rz["job"] = root.after(160, _rz_end)
+
+
+root.after(2500, lambda: root.bind("<Configure>", _on_root_configure, add="+"))
 root.mainloop()

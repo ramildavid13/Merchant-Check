@@ -234,6 +234,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    'Bütün tarixçə (': 'All history (',
     'Yoxlanır: ': 'Checking: ',
     ' addım yoxlandı': ' steps checked',
     '●  Yoxlanır…': '●  Checking…',
