@@ -233,6 +233,9 @@ EXACT = {
 }
 
 PARTS = {
+    'Yoxlanır: ': 'Проверка: ',
+    ' addım yoxlandı': ' шагов проверено',
+    '●  Yoxlanır…': '●  Проверка…',
     'şirkət bazası, App Store və DNS-də axtarılır': 'поиск: база компаний, App Store и DNS',
     ' nəticə tapıldı': ' найдено',
     "ŞÜBHƏLİ": "ПОДОЗРИТЕЛЬНО",

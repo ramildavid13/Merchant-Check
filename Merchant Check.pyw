@@ -1737,7 +1737,9 @@ def steps_reset():
     for w in steps_box.winfo_children():
         w.destroy()
     steps_state["rows"] = {}
-    steps_title.config(text="STEPS")
+    steps_state["fg"] = ABB_LIGHT
+    steps_title.config(text="●  Yoxlanır…", fg=ABB_LIGHT)
+    steps_toggle(open_=False)
     steps_wrap.pack(fill="x", padx=16, pady=(0, 12))
 
 
@@ -1758,7 +1760,9 @@ def step_event(name):
         txt = txt[:26].rstrip() + "…"
     rows[key].config(text=("✓  " if done else "●  ") + txt, fg=GREEN if done else ABB_LIGHT)
     fin = sum(1 for w in rows.values() if w.cget("text").startswith("✓"))
-    steps_title.config(text=f"STEPS  ·  {fin} / {len(rows)} done")
+    running = [k for k, w in rows.items() if w.cget("text").startswith("●")]
+    cur = STEP_NAMES.get(running[-1], running[-1]) if running else ""
+    steps_title.config(text=(f"●  Yoxlanır: {cur}" if cur else "●  Yoxlanır…") + f"   ·   {fin} / {len(rows)}")
 
 
 def tile_values_empty():
@@ -1787,7 +1791,15 @@ def show(c, err, scan=None, record=True):
     progress.stop()
     progress.pack_forget()
     secs = time.perf_counter() - state["t0"] if state["t0"] else 0
-    steps_wrap.pack_forget()
+    n_steps = len(steps_state.get("rows") or {})
+    if n_steps:
+        for w in steps_state["rows"].values():           # anything still running is finished now
+            if w.cget("text").startswith("●"):
+                w.config(text="✓" + w.cget("text")[1:], fg=GREEN)
+        steps_state["fg"] = TEXT2
+        steps_title.config(text=f"✓  {n_steps} addım yoxlandı   ·   {secs:.1f} s", fg=TEXT2)
+    else:
+        steps_wrap.pack_forget()
     timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
     if c is None:
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
@@ -2826,10 +2838,34 @@ sub_lbl.pack(anchor="w", pady=(4, 0))
 reasons_box = tk.Frame(res_body, bg=CARD)
 sr_box = tk.Frame(result.body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
-steps_title = tk.Label(steps_wrap, text="STEPS", bg=CARD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
-steps_title.pack(fill="x", pady=(0, 4))
+steps_head = tk.Frame(steps_wrap, bg=CARD, cursor="hand2")      # like Claude's "Thought for 9s ›": one line, click opens
+steps_head.pack(anchor="w")
+steps_title = tk.Label(steps_head, text="", bg=CARD, fg=TEXT2, font=(F, 9, "bold"), anchor="w", cursor="hand2")
+steps_title.pack(side="left")
+steps_arrow = tk.Label(steps_head, text="\uE76C", bg=CARD, fg=MUTED, font=(ICON_FONT, 8), cursor="hand2")
+steps_arrow.pack(side="left", padx=(8, 0), pady=(2, 0))
 steps_box = tk.Frame(steps_wrap, bg=CARD)
-steps_box.pack(fill="x")
+
+
+def steps_toggle(e=None, open_=None):
+    steps_state["open"] = (not steps_state.get("open")) if open_ is None else open_
+    if steps_state["open"]:
+        steps_box.pack(fill="x", pady=(8, 0))
+        steps_arrow.config(text="\uE70D")
+    else:
+        steps_box.pack_forget()
+        steps_arrow.config(text="\uE76C")
+
+
+def _steps_hover(on):
+    steps_title.config(fg=INK if on else steps_state.get("fg", TEXT2))
+    steps_arrow.config(fg=INK if on else MUTED)
+
+
+for _w in (steps_head, steps_title, steps_arrow):
+    _w.bind("<Button-1>", steps_toggle)
+    _w.bind("<Enter>", lambda e: _steps_hover(True))
+    _w.bind("<Leave>", lambda e: _steps_hover(False))
 for _i in range(3):
     steps_box.columnconfigure(_i, weight=1, uniform="steps")
 prev_lbl = SelLabel(main, text="", bg=BG, fg=TEXT2, font=(FM, 10), anchor="w", justify="left", wraplength=640)
