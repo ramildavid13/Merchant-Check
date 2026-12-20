@@ -620,16 +620,17 @@ class Gauge(tk.Canvas):
 
 
 class NavItem(tk.Canvas):
-    """One button of the left navigation rail: icon + small label, rounded highlight when active."""
+    """One row of the left menu: icon + label side by side, accent bar on the left when active."""
 
     def __init__(self, master, icon, label, command):
-        super().__init__(master, width=62, height=58, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
+        self.W, self.H = NAV_W - 16, 36
+        super().__init__(master, width=self.W, height=self.H, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
         self.active = self.hover = False
         self.command = command
-        self.shape = self.create_polygon(round_pts(3, 2, 59, 56, 0), smooth=True, splinesteps=24, fill=HEAD,
-                                         outline=HEAD)
-        self.ic = self.create_text(31, 22, text=ICONS.get(icon, ""), font=(ICON_FONT, 15), fill=TEXT2)
-        self.lb = self.create_text(31, 44, text=label, font=(F, 8), fill=TEXT2)
+        self.shape = self.create_rectangle(0, 0, self.W, self.H, fill=HEAD, outline=HEAD)
+        self.bar = self.create_rectangle(0, 0, 3, self.H, fill=HEAD, outline=HEAD)
+        self.ic = self.create_text(20, self.H / 2, text=ICONS.get(icon, ""), font=(ICON_FONT, 12), fill=TEXT2)
+        self.lb = self.create_text(40, self.H / 2, text=label, font=(F, 10, "bold"), fill=TEXT2, anchor="w")
         self.bind("<Enter>", lambda e: self._set(hover=True))
         self.bind("<Leave>", lambda e: self._set(hover=False))
         self.bind("<ButtonRelease-1>", lambda e: self.command())
@@ -642,6 +643,7 @@ class NavItem(tk.Canvas):
         fill = ABB_TINT if self.active else (CARD2 if self.hover else HEAD)
         col = ABB_LIGHT if self.active else (INK if self.hover else TEXT2)
         self.itemconfigure(self.shape, fill=fill, outline=fill)
+        self.itemconfigure(self.bar, fill=ABB if self.active else fill, outline=ABB if self.active else fill)
         self.itemconfigure(self.ic, fill=col)
         self.itemconfigure(self.lb, fill=col)
 
@@ -653,10 +655,14 @@ class NavItem(tk.Canvas):
         self.delete("badge")
         if n:
             s = str(n) if n < 100 else "99+"
-            w = 8 + 6 * len(s)
-            self.create_polygon(round_pts(58 - w, 3, 58, 17, 7), smooth=True, splinesteps=16, fill=ABB, outline=ABB,
-                                tags="badge")
-            self.create_text(58 - w / 2, 10, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
+            w = 10 + 7 * len(s)
+            x1, y = self.W - 8, self.H / 2
+            self.create_rectangle(x1 - w, y - 8, x1, y + 8, fill=ABB, outline=ABB, tags="badge")
+            self.create_text(x1 - w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
+
+
+def nav_group(text):
+    tk.Label(nav, text=text, bg=HEAD, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(fill="x", padx=14, pady=(12, 4))
 
 
 def paint_bg(w, bg):
@@ -1860,7 +1866,8 @@ foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
 shell = tk.Frame(root, bg=BG)
 shell.pack(fill="both", expand=True)
-nav = tk.Frame(shell, bg=HEAD, width=76)
+NAV_W = 150 if COMPACT else 168
+nav = tk.Frame(shell, bg=HEAD, width=NAV_W)
 nav.pack(side="left", fill="y")
 nav.pack_propagate(False)
 tk.Frame(shell, bg=LINE, width=1).pack(side="left", fill="y")
@@ -2552,7 +2559,7 @@ def build_general(win):
         top.pack(fill="x")
         tk.Label(top, text=name, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(side="left")
         tk.Label(top, text="●", bg=CARD, fg=col, font=(F, 11)).pack(side="right")
-        tk.Label(b, text=desc, bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
+        tk.Label(b, text=desc, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
         tk.Label(b, text="qoşulub" if on else "açar gözləyir  ›", bg=CARD, fg=col, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
         if goto:
             for w in [t, b, top] + list(b.winfo_children()) + list(top.winfo_children()):
@@ -2585,7 +2592,7 @@ def build_general(win):
         tx = tk.Frame(b, bg=CARD)
         tx.pack(side="left", fill="x", expand=True)
         tk.Label(tx, text=title, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
-        tk.Label(tx, text=sub, bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
+        tk.Label(tx, text=sub, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
 
     # ---- shortcuts as key caps, 4 columns
     section_title(win, "QISAYOLLAR", bg=BG, icon="keyboard").pack(anchor="w", padx=18, pady=(0, 6))
@@ -2602,8 +2609,8 @@ def build_general(win):
         for part in k.split("+"):
             tk.Label(cell, text=part, bg=CARD2, fg=INK, font=(F, 8, "bold"), padx=6, pady=1,
                      highlightthickness=1, highlightbackground=LINE2).pack(side="left", padx=(0, 3))
-        tk.Label(cell, text=d, bg=CARD, fg=TEXT2, font=(F, 9), anchor="w").pack(side="left", padx=(4, 0))
-    tk.Label(kb, text="Rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=MUTED, font=(F, 8)).pack(anchor="w", pady=(6, 0))
+        tk.Label(cell, text=d, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(side="left", padx=(4, 0))
+    tk.Label(kb, text="Rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold")).pack(anchor="w", pady=(6, 0))
 
     # ---- about
     at, ab = _tile(win)
@@ -2613,7 +2620,7 @@ def build_general(win):
     tx = tk.Frame(ab, bg=CARD)
     tx.pack(side="left", fill="x", expand=True)
     tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
-    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=MUTED, font=(F, 8), anchor="w").pack(fill="x")
+    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
 
 
 def build_settings(win, sub=None):
@@ -2692,13 +2699,14 @@ def show_page(key, sub=None):
 
 
 NAV = {}
-tk.Frame(nav, bg=HEAD, height=12).pack()
-for _k, _ic, _lb, _tip in (("check", "search", "Yoxlama", "Yoxlama  ·  Ctrl+1"),
-                           ("history", "history", "Tarixçə", "Tarixçə  ·  Ctrl+H"),
-                           ("watch", "eye", "Nəzarət", "Nəzarət siyahısı  ·  Ctrl+3"),
-                           ("settings", "settings", "Ayarlar", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
+for _grp, _k, _ic, _lb, _tip in (("ANALİZ", "check", "search", "Yoxlama", "Yoxlama  ·  Ctrl+1"),
+                                 (None, "watch", "eye", "Nəzarət", "Nəzarət siyahısı  ·  Ctrl+3"),
+                                 ("QEYDLƏR", "history", "history", "Tarixçə", "Tarixçə  ·  Ctrl+H"),
+                                 ("SİSTEM", "settings", "settings", "Ayarlar", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
+    if _grp:
+        nav_group(_grp)
     NAV[_k] = NavItem(nav, _ic, _lb, lambda k=_k: show_page(k))
-    NAV[_k].pack(pady=(0, 4))
+    NAV[_k].pack(pady=(0, 2))
     Tooltip(NAV[_k], _tip)
 theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "İşıqlı" if not LIGHT else "Tünd", toggle_theme)
 theme_btn.pack(side="bottom", pady=(0, 12))
