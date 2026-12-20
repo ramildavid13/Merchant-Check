@@ -765,19 +765,91 @@ class Tooltip:
             self.tip = None
 
 
+class SlimScrollbar(tk.Canvas):
+    """Thin rounded scrollbar like Windows 11 / macOS: a slim thumb that widens on hover; hidden when not needed.
+    Same interface as a Tk scrollbar: command=widget.yview, widget.configure(yscrollcommand=bar.set)."""
+
+    def __init__(self, master, command, bg=None):
+        super().__init__(master, width=14, bg=bg or parent_bg(master), highlightthickness=0, bd=0, cursor="arrow")
+        self.command, self.first, self.last = command, 0.0, 1.0
+        self._hover, self._drag, self._hw = False, None, 0.0
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._motion)
+        self.bind("<ButtonRelease-1>", lambda e: (setattr(self, "_drag", None), self._draw()))
+
+    def set(self, first, last):
+        self.first, self.last = float(first), float(last)
+        self._draw()
+
+    def needed(self):
+        return self.last - self.first < 0.999
+
+    def _set_hover(self, on):
+        self._hover = on
+        start = self._hw
+
+        def step(x):
+            if self.winfo_exists():
+                self._hw = start + ((1.0 if on else 0.0) - start) * x
+                self._draw()
+        animate(("sb", id(self)), 6, step)
+
+    def _thumb(self):
+        h = self.winfo_height()
+        y0 = self.first * h
+        y1 = max(y0 + 28, self.last * h)
+        if y1 > h:
+            y0, y1 = h - (y1 - y0), h
+        return y0, y1
+
+    def _draw(self):
+        self.delete("all")
+        if not self.needed() or self.winfo_height() < 20:
+            return
+        w = self.winfo_width()
+        k = 1.0 if self._drag else self._hw
+        tw = 4 + 4 * k                                   # 4 px thin, 8 px under the mouse
+        col = blend(INK, self.cget("bg"), 0.26 + 0.3 * k)
+        if k > 0.05:                                     # faint track while hovering
+            self.create_line(w - 7, 6, w - 7, self.winfo_height() - 6, width=tw, capstyle="round",
+                             fill=blend(INK, self.cget("bg"), 0.06 * k))
+        y0, y1 = self._thumb()
+        self.create_line(w - 7, y0 + 2 + tw / 2, w - 7, y1 - 2 - tw / 2, width=tw, capstyle="round", fill=col)
+
+    def _press(self, e):
+        if not self.needed():
+            return
+        y0, y1 = self._thumb()
+        if y0 <= e.y <= y1:
+            self._drag = (e.y, self.first)
+        else:
+            self.command("scroll", -1 if e.y < y0 else 1, "pages")
+        self._draw()
+
+    def _motion(self, e):
+        if self._drag:
+            y, f0 = self._drag
+            self.command("moveto", f0 + (e.y - y) / max(1, self.winfo_height()))
+
+
 class ScrollFrame(tk.Frame):
-    """Vertically scrolling area (mouse wheel works while the pointer is over it). Children go into .inner."""
+    """Vertically scrolling area: smooth mouse-wheel / touchpad scrolling, Page Up / Page Down,
+    and a slim scrollbar floating over the right edge (shown only when the content is taller). Children go into .inner."""
 
     def __init__(self, master, bg=BG):
         super().__init__(master, bg=bg)
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
-        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.sb = SlimScrollbar(self, command=self.canvas.yview, bg=bg)
         self.inner = tk.Frame(self.canvas, bg=bg)
         self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
         self.canvas.configure(yscrollcommand=self.sb.set)
         self.canvas.pack(side="left", fill="both", expand=True)
-        self.sb.pack(side="right", fill="y")
-        self.canvas.configure(yscrollincrement=20)
+        self.sb.place(relx=1.0, rely=0, relheight=1, anchor="ne")
+        self.canvas.configure(yscrollincrement=1)
+        self._target, self._t_at = 0.0, 0.0
         self.inner.bind("<Configure>", lambda e: (self.canvas.configure(scrollregion=self.canvas.bbox("all")),
                                                   self._auto_sb()))
         self.canvas.bind("<Configure>", lambda e: (self.canvas.itemconfigure(self._win, width=e.width), self._auto_sb()))
@@ -787,31 +859,71 @@ class ScrollFrame(tk.Frame):
     def ensure_wheel(w):
         if not getattr(ScrollFrame, "_wheel_on", False):
             w.bind_all("<MouseWheel>", ScrollFrame._global_wheel, add="+")
+            w.bind_all("<Prior>", lambda e: ScrollFrame._page_key(e, -1), add="+")
+            w.bind_all("<Next>", lambda e: ScrollFrame._page_key(e, 1), add="+")
             ScrollFrame._wheel_on = True
 
     @staticmethod
-    def _global_wheel(e):
+    def _under_pointer(widget, x, y):
+        """The ScrollFrame under the mouse, or None when a list / text box there scrolls by itself."""
         try:
-            w = e.widget.winfo_containing(e.x_root, e.y_root)
+            w = widget.winfo_containing(x, y)
         except (tk.TclError, AttributeError, KeyError):
-            return
+            return None
         while w is not None and not isinstance(w, ScrollFrame):
+            try:
+                if w.winfo_class() in ("Treeview", "Text", "Listbox"):
+                    return None
+            except tk.TclError:
+                return None
             w = w.master
-        if w is not None and w.winfo_exists() and w.inner.winfo_reqheight() > w.canvas.winfo_height():
-            w.canvas.yview_scroll(int(-e.delta / 120) * 3, "units")
+        return w if w is not None and w.winfo_exists() else None
+
+    @staticmethod
+    def _global_wheel(e):
+        w = ScrollFrame._under_pointer(e.widget, e.x_root, e.y_root)
+        if w is not None:
+            w.scroll_by(-e.delta * 0.9)                  # one wheel notch (120) ≈ 108 px; touchpads send small steps
+
+    @staticmethod
+    def _page_key(e, sign):
+        try:
+            if e.widget.winfo_class() in ("Text", "Treeview", "Entry", "TEntry"):
+                return
+            x, y = e.widget.winfo_pointerxy()
+        except (tk.TclError, AttributeError):
+            return
+        w = ScrollFrame._under_pointer(e.widget, x, y)
+        if w is not None:
+            w.scroll_by(sign * w.canvas.winfo_height() * 0.85)
+
+    def scroll_by(self, px):
+        """Smooth scroll: the view glides to the new position; fast wheel turns add up."""
+        total = self.inner.winfo_reqheight()
+        view = self.canvas.winfo_height()
+        if total <= view + 1:
+            return
+        now = time.perf_counter()
+        cur = self.canvas.canvasy(0)
+        base = self._target if now - self._t_at < 0.25 else cur
+        self._target = max(0.0, min(float(total - view), base + px))
+        self._t_at = now
+        tgt = self._target
+
+        def step(t):
+            if self.winfo_exists():
+                self.canvas.yview_moveto((cur + (tgt - cur) * t) / total)
+        animate(("scroll", id(self)), 10, step, ms=12)
 
     def to_top(self):
+        self._target = 0.0
         self.canvas.yview_moveto(0)
 
     def _auto_sb(self):
-        """Scrollbar only when the content is taller than the area."""
-        need = self.inner.winfo_reqheight() > self.canvas.winfo_height() + 1
-        shown = bool(self.sb.winfo_manager())
-        if need and not shown:
-            self.sb.pack(side="right", fill="y", before=self.canvas)
-        elif not need and shown:
-            self.sb.pack_forget()
+        if self.inner.winfo_reqheight() <= self.canvas.winfo_height() + 1:
             self.canvas.yview_moveto(0)
+        self.sb.tk.call("raise", self.sb._w)          # (Canvas.lift means tag_raise)
+        self.sb._draw()
 
 
 class Switch(tk.Canvas):
@@ -956,14 +1068,28 @@ def nav_group(text):
 
 def paint_bg(w, bg):
     """Give every plain widget inside w the background bg (rounded cards keep their own fill)."""
+    # Rounded shapes are pictures whose corners are painted in the colour behind them: every one of them
+    # is redrawn here, otherwise the old colour stays in the corners and looks like a cut edge.
     for ch in w.winfo_children():
-        if isinstance(ch, Card):
-            tk.Canvas.configure(ch, bg=bg)        # only the corners, so they blend with the new background
-            continue
-        if isinstance(ch, RoundButton):
-            continue
         try:
+            if isinstance(ch, Card):
+                tk.Canvas.configure(ch, bg=bg)
+                ch._redraw()
+                continue
+            if isinstance(ch, RoundButton):
+                ch.configure(bg=bg)               # repaints with the new colour behind it
+                continue
+            if isinstance(ch, SlimScrollbar):
+                tk.Canvas.configure(ch, bg=bg)
+                ch._draw()
+                continue
+            if isinstance(ch, Switch):
+                tk.Canvas.configure(ch, bg=bg)
+                ch.draw()
+                continue
             ch.configure(bg=bg)
+            if hasattr(ch, "_repaint"):
+                ch._repaint()
         except tk.TclError:
             pass
         paint_bg(ch, bg)
@@ -1755,7 +1881,7 @@ def build_history(win):
         tree.column(col, width=w, anchor="w")
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
-    sb = ttk.Scrollbar(win, orient="vertical", command=tree.yview)
+    sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     data = {"recs": [], "shown": []}
 
@@ -2390,8 +2516,16 @@ setup_options()
 head = tk.Frame(root, bg=HEAD)            # height follows the text (works at 125 % / 150 % Windows scaling)
 head.pack(fill="x")
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-_logo_img = rr_image(36, 36, 10, "#141A23", None, HEAD)
-logo.create_image(0, 0, image=_logo_img, anchor="nw")
+_logo_item = logo.create_image(0, 0, anchor="nw")
+
+
+def _logo_repaint():
+    logo._img = rr_image(36, 36, 10, "#141A23", None, logo.cget("bg"))
+    logo.itemconfigure(_logo_item, image=logo._img)
+
+
+logo._repaint = _logo_repaint
+_logo_repaint()
 logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF4")   # pixels: same size at any scaling
 for _i, _c in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):       # green / amber / red risk line
     logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
@@ -3867,7 +4001,7 @@ def build_bulk(win):
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.tag_configure("run", foreground=ABB_LIGHT)
-    sb = ttk.Scrollbar(win, orient="vertical", command=tree.yview)
+    sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     sb.pack(side="right", fill="y", padx=(0, 12))
     tree.pack(fill="both", expand=True, padx=(12, 0))
