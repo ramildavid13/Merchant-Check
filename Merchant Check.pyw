@@ -332,6 +332,9 @@ class Card(tk.Canvas):
         self._win = self.create_window(self.inset, self.inset, window=self.body, anchor="nw")
         self.bind("<Configure>", self._redraw)
         self.body.bind("<Configure>", self._fit)
+        # start taller than the margins: a body placed fully outside the canvas is never shown and never grows
+        super().configure(height=2 * self.inset + 8, width=2 * self.inset + 8)
+        self.after_idle(self._fit)
 
     def _fit(self, e=None):
         h = self.body.winfo_reqheight() + 2 * self.inset
