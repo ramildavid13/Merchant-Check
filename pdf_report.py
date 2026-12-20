@@ -156,7 +156,7 @@ def build_html(s):
 @page {{ size: A4; margin: 0 0 12mm; }}
 * {{ box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
 body {{ font-family: MCFont, "Segoe UI", Arial, sans-serif; color: #0f172a; font-size: 9.6pt; margin: 0; line-height: 1.45; }}
-.band {{ background: #0F141B; color: #E8EDF3; padding: 14mm 16mm 9mm; display: flex; align-items: center; gap: 12px; }}
+.band {{ background: #0F0F14; color: #E8EDF3; padding: 14mm 16mm 9mm; display: flex; align-items: center; gap: 12px; }}
 .band .t {{ font-size: 16pt; font-weight: 700; letter-spacing: -.2px; }}
 .band .s {{ color: #9BA7B6; font-size: 8.5pt; }}
 .band .meta {{ margin-left: auto; text-align: right; color: #9BA7B6; font-size: 8.5pt; line-height: 1.6; }}
@@ -167,22 +167,22 @@ body {{ font-family: MCFont, "Segoe UI", Arial, sans-serif; color: #0f172a; font
 .domain {{ font-size: 20pt; font-weight: 700; letter-spacing: -.3px; line-height: 1.2; }}
 .input {{ color: #64748b; font-size: 9pt; }}
 .found {{ margin-top: 6px; font-size: 9pt; color: #92400e; background: #fffbeb; border: 1px solid #fde68a;
-          border-radius: 8px; padding: 6px 10px; }}
+          border-radius: 12px; padding: 6px 10px; }}
 .verdict {{ margin: 12px 0 4px; display: flex; align-items: center; gap: 16px; background: {tint};
             border: 1px solid {color}55; border-left: 6px solid {color}; border-radius: 12px; padding: 12px 16px; }}
-.badge {{ width: 40px; height: 40px; border-radius: 12px; background: {color}; color: #fff;
+.badge {{ width: 40px; height: 40px; border-radius: 14px; background: {color}; color: #fff;
           font-size: 20pt; font-weight: 700; display: flex; align-items: center; justify-content: center; }}
 .vt {{ font-size: 19pt; font-weight: 700; color: {color}; line-height: 1.1; }}
 .vs {{ color: #475569; font-size: 9.5pt; margin-top: 2px; }}
 .gauge {{ margin-left: auto; }}
-h2 {{ font-size: 8.5pt; text-transform: uppercase; letter-spacing: .9px; color: #1E4F94; font-weight: 700;
+h2 {{ font-size: 8.5pt; text-transform: uppercase; letter-spacing: .9px; color: #4A3AD9; font-weight: 700;
       margin: 16px 0 7px; display: flex; align-items: center; gap: 8px; }}
 h2:after {{ content: ""; flex: 1; height: 1px; background: #e2e8f0; }}
 ul {{ margin: 0; padding-left: 0; list-style: none; }}
-ul li {{ margin: 0 0 5px; padding: 6px 10px 6px 26px; background: #f8fafc; border-radius: 8px; position: relative; }}
+ul li {{ margin: 0 0 5px; padding: 6px 10px 6px 26px; background: #f8fafc; border-radius: 12px; position: relative; }}
 ul li:before {{ content: ""; position: absolute; left: 11px; top: 11px; width: 7px; height: 7px; border-radius: 50%; background: {color}; }}
 .facts {{ display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }}
-.fact {{ border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 11px; }}
+.fact {{ border: 1px solid #e2e8f0; border-radius: 14px; padding: 7px 11px; }}
 .fact span {{ display: block; font-size: 7.6pt; color: #64748b; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }}
 .fact b {{ font-size: 9.6pt; }}
 table {{ width: 100%; border-collapse: separate; border-spacing: 0; }}
@@ -191,23 +191,23 @@ td:first-child {{ width: 34%; color: #64748b; }}
 .pill {{ display: inline-block; padding: 2px 11px; border-radius: 999px; font-weight: 700; font-size: 8.5pt; }}
 .low {{ background: #dcfce7; color: #166534; }} .mid {{ background: #fef3c7; color: #92400e; }}
 .high {{ background: #fee2e2; color: #991b1b; }}
-.rec {{ background: #EEF4FD; border-left: 4px solid #2F80ED; padding: 9px 13px; border-radius: 8px; }}
+.rec {{ background: #F1EFFF; border-left: 4px solid #6E5BFF; padding: 9px 13px; border-radius: 12px; }}
 .sign {{ margin-top: 22px; display: flex; gap: 40px; font-size: 8.5pt; color: #475569; }}
 .sign div {{ flex: 1; border-top: 1px solid #94a3b8; padding-top: 4px; }}
 .muted {{ color: #94a3b8; font-size: 8.5pt; margin-top: 6px; }}
-.analyst {{ margin-top: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 10px; }}
-.subt {{ border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }}
-.subt th {{ text-align: left; font-weight: 700; font-size: 8pt; color: #fff; background: #1E4F94; padding: 6px 9px;
+.analyst {{ margin-top: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 7px 10px; }}
+.subt {{ border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; }}
+.subt th {{ text-align: left; font-weight: 700; font-size: 8pt; color: #fff; background: #4A3AD9; padding: 6px 9px;
             text-transform: uppercase; letter-spacing: .4px; }}
 .subt td:first-child {{ width: auto; color: #0f172a; }}
 .subt tr:last-child td {{ border-bottom: 0; }}
 .subt .src {{ color: #64748b; font-size: 9pt; }}
 .kv {{ margin-top: 6px; }} .kv ul li {{ background: none; padding: 1px 0 1px 16px; }} .kv ul li:before {{ left: 3px; top: 7px; width: 5px; height: 5px; }}
 .flow {{ margin: 8px 0 0; padding-left: 20px; }} .flow li {{ margin: 3px 0; }}
-.flow .k {{ color: #1E4F94; }}
-.hint {{ margin-top: 6px; font-size: 9pt; color: #1E4F94; font-weight: 700; }}
+.flow .k {{ color: #4A3AD9; }}
+.hint {{ margin-top: 6px; font-size: 9pt; color: #4A3AD9; font-weight: 700; }}
 .page2 {{ page-break-before: always; padding: 12mm 16mm 0; }}
-.page2 img {{ width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; margin-top: 6px; }}
+.page2 img {{ width: 100%; border: 1px solid #cbd5e1; border-radius: 14px; margin-top: 6px; }}
 .foot {{ margin-top: 14px; color: #94a3b8; font-size: 7.8pt; border-top: 1px solid #e2e8f0; padding-top: 6px; }}
 </style></head><body>
 <div class="band">{LOGO}

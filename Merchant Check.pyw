@@ -48,22 +48,23 @@ except Exception:
     pass
 
 # Modern dark palette (neutral surfaces, ABB blue as the only accent) — easy on the eyes for 24/7 monitoring
-ABB = "#2F80ED"          # accent (ABB blue)
-ABB_DARK = "#286FD6"
-ABB_DEEP = "#1E4F94"
-ABB_LIGHT = "#79AEF7"
-ABB_TINT = "#172338"     # hover / selected
-HEAD = "#0F141B"         # header
-BG = "#0B0F14"           # page
-CARD = "#141A22"         # panels
-CARD2 = "#1A212B"        # inputs, inner tiles
-INK = "#E8EDF3"
-TEXT2 = "#9BA7B6"
-MUTED = "#687587"
-LINE = "#232B36"
-LINE2 = "#2F3946"
-GREEN, AMBER, RED = "#3FB97A", "#E3A93A", "#F0605A"
-TINT_G, TINT_A, TINT_R = "#0F2219", "#261F10", "#2A1416"
+ABB = "#6E5BFF"          # accent (violet → blue gradient, fintech style)
+ABB2 = "#3D8BFF"         # gradient end
+ABB_DARK = "#5A47F0"
+ABB_DEEP = "#3A2DB0"
+ABB_LIGHT = "#A99EFF"
+ABB_TINT = "#24223A"     # hover / selected
+HEAD = "#0F0F14"         # header
+BG = "#0B0B10"           # page
+CARD = "#1C1C24"         # panels
+CARD2 = "#26262F"        # inputs, inner tiles
+INK = "#F5F5F7"
+TEXT2 = "#A1A1AE"
+MUTED = "#6E6E7C"
+LINE = "#25252E"
+LINE2 = "#34343F"
+GREEN, AMBER, RED = "#3DDC97", "#FFB547", "#FF5C5C"
+TINT_G, TINT_A, TINT_R = "#12291F", "#2E2414", "#33191B"
 
 # user interface preferences (theme, notifications, animations): ui.json next to the app
 UI_FILE = Path(__file__).resolve().parent / "ui.json"
@@ -81,17 +82,17 @@ def save_ui():
         pass
 
 
-PURPLE, PURPLE_TINT = "#A78BFA", "#1F1836"           # header badges (Live 24/7, ABB ANTI-FRAUD)
+PURPLE, PURPLE_TINT = "#B79CFF", "#221B38"           # header badges (Live 24/7, ABB ANTI-FRAUD)
 CYAN, CYAN_TINT = "#22D3EE", "#0C2329"                # header clock
-PAL_NAMES = ("ABB", "ABB_DARK", "ABB_DEEP", "ABB_LIGHT", "ABB_TINT", "HEAD", "BG", "CARD", "CARD2", "INK", "TEXT2",
+PAL_NAMES = ("ABB", "ABB2", "ABB_DARK", "ABB_DEEP", "ABB_LIGHT", "ABB_TINT", "HEAD", "BG", "CARD", "CARD2", "INK", "TEXT2",
              "MUTED", "LINE", "LINE2", "GREEN", "AMBER", "RED", "TINT_G", "TINT_A", "TINT_R",
              "PURPLE", "PURPLE_TINT", "CYAN", "CYAN_TINT")
 PAL_DARK = {k: globals()[k] for k in PAL_NAMES}
 PAL_LIGHT = dict(                           # light palette for day shifts (every value unique: the live switch maps them)
-    ABB="#2F80ED", ABB_DARK="#286FD6", ABB_DEEP="#1E4F94", ABB_LIGHT="#1D63C9", ABB_TINT="#E7F0FD",
-    HEAD="#FFFFFF", BG="#F2F4F7", CARD="#FFFFFE", CARD2="#F6F8FA",
-    INK="#16202B", TEXT2="#4E5A69", MUTED="#8691A0", LINE="#E2E7EE", LINE2="#CFD7E1",
-    GREEN="#1E9A57", AMBER="#C27F12", RED="#D6453E", TINT_G="#E6F5ED", TINT_A="#FBF2E1", TINT_R="#FCEAE9",
+    ABB="#5B4BFF", ABB2="#3B7BFF", ABB_DARK="#4A3AE6", ABB_DEEP="#2E2399", ABB_LIGHT="#4A3AD9", ABB_TINT="#EEEBFF",
+    HEAD="#FFFFFF", BG="#F4F4F8", CARD="#FFFFFE", CARD2="#F0F0F5",
+    INK="#111118", TEXT2="#5E5E6E", MUTED="#9292A0", LINE="#EAEAF0", LINE2="#DCDCE4",
+    GREEN="#12A36B", AMBER="#D98A00", RED="#E5484D", TINT_G="#E4F7EE", TINT_A="#FFF4E0", TINT_R="#FDECEC",
     PURPLE="#7C3AED", PURPLE_TINT="#F1EBFE", CYAN="#0891B2", CYAN_TINT="#E0F7FB")
 LIGHT = UI.get("theme") == "light"
 if LIGHT:
@@ -146,6 +147,90 @@ def round_pts(x1, y1, x2, y2, r):
             x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
 
 
+_RR = {}
+
+
+def _rgb(c):
+    r, g, b = root.winfo_rgb(c)
+    return r >> 8, g >> 8, b >> 8
+
+
+def _cov(px, py, x1, y1, x2, y2, r):
+    """Share of pixel (px, py) inside a rounded rectangle (3x3 samples = soft edges)."""
+    n = 0
+    for sy in (0.17, 0.5, 0.83):
+        y = py + sy
+        if y < y1 or y > y2:
+            continue
+        for sx in (0.17, 0.5, 0.83):
+            x = px + sx
+            if x < x1 or x > x2:
+                continue
+            cx, cy = min(max(x, x1 + r), x2 - r), min(max(y, y1 + r), y2 - r)
+            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + 1e-9:
+                n += 1
+    return n / 9
+
+
+def rr_image(w, h, r, fill, border=None, bg=None, fill2=None, knob=None):
+    """Anti-aliased rounded rectangle (optional left→right gradient, 1 px border, round knob) as a PhotoImage."""
+    bg = bg or BG
+    key = (w, h, r, fill, border, bg, fill2, knob)
+    if key in _RR:
+        return _RR[key]
+    w, h = max(2, int(w)), max(2, int(h))
+    r = max(0, min(r, w // 2, h // 2))
+    F1, G = _rgb(fill), _rgb(bg)
+    F2 = _rgb(fill2) if fill2 else F1
+    B = _rgb(border) if border else None
+    K = (knob[0], knob[1], knob[2], _rgb(knob[3])) if knob else None
+    hexs = lambda c: "#%02x%02x%02x" % tuple(max(0, min(255, int(round(v)))) for v in c)
+    grad = [tuple(F1[i] + (F2[i] - F1[i]) * (x / (w - 1)) for i in range(3)) for x in range(w)]
+
+    def pixel(px, py):
+        fc = grad[px]
+        corner = (px < r or px >= w - r) and (py < r or py >= h - r)
+        edge = px == 0 or py == 0 or px == w - 1 or py == h - 1
+        if corner or (edge and B):
+            a = _cov(px, py, 0, 0, w, h, r)
+            b = _cov(px, py, 1, 1, w - 1, h - 1, max(r - 1, 0)) if B else a
+            bc = B or fc
+            c = tuple(G[i] * (1 - a) + bc[i] * (a - b) + fc[i] * b for i in range(3))
+        else:
+            c = fc
+        if K and abs(px + 0.5 - K[0]) <= K[2] + 1 and abs(py + 0.5 - K[1]) <= K[2] + 1:
+            k = _cov(px, py, K[0] - K[2], K[1] - K[2], K[0] + K[2], K[1] + K[2], K[2])
+            c = tuple(c[i] * (1 - k) + K[3][i] * k for i in range(3))
+        return hexs(c)
+    plain = None
+    rows = []
+    for py in range(h):
+        if r <= py < h - r and py not in (0, h - 1) and not (K and abs(py + 0.5 - K[1]) <= K[2] + 1):
+            if plain is None:
+                plain = "{" + " ".join(pixel(px, py) for px in range(w)) + "}"
+            rows.append(plain)
+        else:
+            rows.append("{" + " ".join(pixel(px, py) for px in range(w)) + "}")
+    img = tk.PhotoImage(width=w, height=h)
+    img.put(" ".join(rows))
+    _RR[key] = img
+    return img
+
+
+def rr_corners(r, fill, border, bg):
+    """The four corners of a rounded card (top-left, top-right, bottom-left, bottom-right)."""
+    key = ("q", r, fill, border, bg)
+    if key not in _RR:
+        full = rr_image(2 * r, 2 * r, r, fill, border, bg)
+        qs = []
+        for x, y in ((0, 0), (r, 0), (0, r), (r, r)):
+            q = tk.PhotoImage(width=r, height=r)
+            q.tk.call(q, "copy", full, "-from", x, y, x + r, y + r)
+            qs.append(q)
+        _RR[key] = qs
+    return _RR[key]
+
+
 def parent_bg(w):
     try:
         return w.cget("bg")
@@ -156,13 +241,12 @@ def parent_bg(w):
 class Card(tk.Canvas):
     """Rounded panel. Children go into .body (a Frame); the card grows with its content."""
 
-    def __init__(self, master, fill=CARD, border=LINE, radius=12, fit_width=False, cursor="", **kw):
+    def __init__(self, master, fill=CARD, border=LINE, radius=16, fit_width=False, cursor="", **kw):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, height=8, width=8,
                          cursor=cursor, **kw)
         self.fill, self.border, self.radius, self.fit_width = fill, border, radius, fit_width
         self.inset = int(radius * 0.3) + 2           # keeps the body off the rounded corners
         self.body = tk.Frame(self, bg=fill, cursor=cursor)
-        self._shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=24, fill=fill, outline=border)
         self._win = self.create_window(self.inset, self.inset, window=self.body, anchor="nw")
         self.bind("<Configure>", self._redraw)
         self.body.bind("<Configure>", self._fit)
@@ -178,7 +262,20 @@ class Card(tk.Canvas):
 
     def _redraw(self, e=None):
         w, h = self.winfo_width(), self.winfo_height()
-        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, 0))   # straight corners
+        self.delete("shape")
+        if w > 4 and h > 4:
+            r = int(min(self.radius, w // 2, h // 2))
+            fill, bd = self.fill, (self.border if self.border and self.border != self.fill else None)
+            self.create_rectangle(r, 0, w - r, h, fill=fill, outline="", tags="shape")
+            self.create_rectangle(0, r, w, h - r, fill=fill, outline="", tags="shape")
+            if bd:
+                for xy in ((r, 0, w - r, 0), (r, h - 1, w - r, h - 1), (0, r, 0, h - r), (w - 1, r, w - 1, h - r)):
+                    self.create_line(*xy, fill=bd, tags="shape")
+            if r:
+                q = rr_corners(r, fill, bd, self.cget("bg"))
+                for img, x, y in zip(q, (0, w - r, 0, w - r), (0, 0, h - r, h - r)):
+                    self.create_image(x, y, image=img, anchor="nw", tags="shape")
+            self.tag_lower("shape")
         if not self.fit_width:
             self.itemconfigure(self._win, width=max(1, w - 2 * self.inset))
 
@@ -186,10 +283,9 @@ class Card(tk.Canvas):
         if fill:
             self.fill = fill
             self.body.config(bg=fill)
-            self.itemconfigure(self._shape, fill=fill)
         if border:
             self.border = border
-            self.itemconfigure(self._shape, outline=border)
+        self._redraw()
 
     def refit(self):
         self.body.update_idletasks()
@@ -214,13 +310,13 @@ class RoundButton(tk.Canvas):
     """Flat rounded button with an optional Segoe icon. config(text=, icon=, state=, command=) like tk.Button."""
 
     def __init__(self, master, text="", icon=None, kind="secondary", command=None, size=10, bold=True,
-                 padx=14, pady=7, radius=8, state="normal"):
+                 padx=16, pady=8, radius=12, state="normal"):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, cursor="hand2")
         self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
         self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
         self.font = tkfont.Font(root=master, family=F, size=size, weight="bold" if bold else "normal")
         self.ifont = tkfont.Font(root=master, family=ICON_FONT, size=size)
-        self._shape = self.create_polygon(0, 0, 0, 0, smooth=True, splinesteps=24)
+        self._shape = self.create_image(0, 0, anchor="nw")
         self._ic = self.create_text(0, 0, font=self.ifont, anchor="w")
         self._tx = self.create_text(0, 0, font=self.font, anchor="w")
         self.bind("<Enter>", lambda e: self._set_hover(True))
@@ -253,7 +349,7 @@ class RoundButton(tk.Canvas):
         self.coords(self._ic, x, h / 2 + 1)
         self.itemconfigure(self._tx, text=self._text)
         self.coords(self._tx, x + iw + gap, h / 2)
-        self.coords(self._shape, *round_pts(0.5, 0.5, w - 1.5, h - 1.5, 0))   # straight corners
+        self._wh = (w, h)
         self._paint()
 
     def _paint(self):
@@ -266,7 +362,16 @@ class RoundButton(tk.Canvas):
             f = (hov if self._hover else fill) or bg
             o, c = (border or f), (INK if (self._hover and self._kind == "ghost") else fg)
             super().configure(cursor="hand2")
-        self.itemconfigure(self._shape, fill=f, outline=o)
+        w, h = getattr(self, "_wh", (0, 0))
+        if w > 4 and (f != bg or o != bg):
+            f2 = None
+            if self._kind == "primary" and self._state != "disabled":
+                f, f2 = (blend(ABB, "#FFFFFF", 0.86), blend(ABB2, "#FFFFFF", 0.86)) if self._hover else (ABB, ABB2)
+                o = f
+            self._img = rr_image(w, h, self._radius, f, o if o != f else None, bg, f2)
+            self.itemconfigure(self._shape, image=self._img)
+        else:
+            self.itemconfigure(self._shape, image="")
         self.itemconfigure(self._ic, fill=c)
         self.itemconfigure(self._tx, fill=c)
 
@@ -559,10 +664,10 @@ class Switch(tk.Canvas):
 
     def draw(self):
         self.delete("all")
-        fill = ABB if self.value else LINE2
-        self.create_polygon(round_pts(1, 1, 41, 21, 10), smooth=True, splinesteps=24, fill=fill, outline=fill)
         x = 31 if self.value else 11
-        self.create_oval(x - 7, 4, x + 7, 18, fill="white", outline="")
+        self._img = rr_image(42, 22, 11, ABB if self.value else LINE2, None, self.cget("bg"),
+                             ABB2 if self.value else None, (x, 11, 8, "white"))
+        self.create_image(0, 0, image=self._img, anchor="nw")
 
     def toggle(self, e=None):
         self.value = not self.value
@@ -642,12 +747,11 @@ class NavItem(tk.Canvas):
     """One row of the left menu: icon + label side by side, accent bar on the left when active."""
 
     def __init__(self, master, icon, label, command):
-        self.W, self.H = NAV_W - 16, 36
+        self.W, self.H = NAV_W - 20, 38
         super().__init__(master, width=self.W, height=self.H, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
         self.active = self.hover = False
         self.command = command
-        self.shape = self.create_rectangle(0, 0, self.W, self.H, fill=HEAD, outline=HEAD)
-        self.bar = self.create_rectangle(0, 0, 3, self.H, fill=HEAD, outline=HEAD)
+        self.shape = self.create_image(0, 0, anchor="nw")
         self.ic = self.create_text(20, self.H / 2, text=ICONS.get(icon, ""), font=(ICON_FONT, 12), fill=TEXT2)
         self.lb = self.create_text(40, self.H / 2, text=label, font=(F, 10, "bold"), fill=TEXT2, anchor="w")
         self.bind("<Enter>", lambda e: self._set(hover=True))
@@ -661,8 +765,9 @@ class NavItem(tk.Canvas):
             self.hover = hover
         fill = ABB_TINT if self.active else (CARD2 if self.hover else HEAD)
         col = ABB_LIGHT if self.active else (INK if self.hover else TEXT2)
-        self.itemconfigure(self.shape, fill=fill, outline=fill)
-        self.itemconfigure(self.bar, fill=ABB if self.active else fill, outline=ABB if self.active else fill)
+        self.configure(bg=HEAD)
+        self._img = rr_image(self.W, self.H, 12, fill, None, HEAD) if fill != HEAD else ""
+        self.itemconfigure(self.shape, image=self._img)
         self.itemconfigure(self.ic, fill=col)
         self.itemconfigure(self.lb, fill=col)
 
@@ -676,7 +781,8 @@ class NavItem(tk.Canvas):
             s = str(n) if n < 100 else "99+"
             w = 10 + 7 * len(s)
             x1, y = self.W - 8, self.H / 2
-            self.create_rectangle(x1 - w, y - 8, x1, y + 8, fill=ABB, outline=ABB, tags="badge")
+            self._bimg = rr_image(w, 16, 8, ABB, None, self.cget("bg"))
+            self.create_image(x1 - w, y - 8, image=self._bimg, anchor="nw", tags="badge")
             self.create_text(x1 - w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
 
 
@@ -1846,7 +1952,8 @@ setup_options()
 head = tk.Frame(root, bg=HEAD)            # height follows the text (works at 125 % / 150 % Windows scaling)
 head.pack(fill="x")
 logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-logo.create_polygon(round_pts(1, 1, 35, 35, 0), smooth=True, splinesteps=24, fill="#141A23", outline="#3A4656")
+_logo_img = rr_image(36, 36, 10, "#141A23", None, HEAD)
+logo.create_image(0, 0, image=_logo_img, anchor="nw")
 logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF4")   # pixels: same size at any scaling
 for _i, _c in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):       # green / amber / red risk line
     logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
@@ -2118,7 +2225,7 @@ res_head = tk.Frame(res_body, bg=CARD)
 res_head.pack(fill="x")
 res_dot = tk.Label(res_head, text="●", font=(F, 15), bg=CARD, fg=ABB)
 res_dot.pack(side="left", padx=(0, 8))
-verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 18, "bold"), bg=CARD, fg=ABB, anchor="w")
+verdict_lbl = SelLabel(res_head, text="Hazırdır", font=(FD, 19, "bold"), bg=CARD, fg=ABB, anchor="w")
 verdict_lbl.pack(side="left", anchor="w")
 sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(F, 10), bg=CARD, fg=TEXT2,
                    anchor="w", justify="left", wraplength=470)
@@ -2150,7 +2257,7 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     ic_l.pack(side="left", padx=(0, 6))
     n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 9, "bold"), anchor="w")
     n.pack(side="left")
-    v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 14, "bold"), anchor="w")
+    v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 17, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(2, 0))
     sb_ = SelLabel(tcard.body, text="", bg=CARD, fg=MUTED, font=(F, 8), anchor="w")
     sb_.pack(anchor="w", padx=12, pady=(0, 10))
@@ -2287,7 +2394,7 @@ for i, (key, label, col, ic) in enumerate((("total", "Yoxlanıb", INK, "done"), 
     top_.pack(fill="x", padx=12, pady=(10, 0))
     tk.Label(top_, text=label, bg=CARD, fg=TEXT2, font=(F, 10, "bold"), anchor="w").pack(side="left")
     tk.Label(top_, text=ICONS[ic], bg=CARD, fg=col, font=(ICON_FONT, 10)).pack(side="right")
-    v = tk.Label(box.body, text="0", bg=CARD, fg=col, font=(FD, 22, "bold"), anchor="w")
+    v = tk.Label(box.body, text="0", bg=CARD, fg=col, font=(FD, 26, "bold"), anchor="w")
     v.pack(anchor="w", padx=12, pady=(0, 8))
     stat_lbls[key] = v
     hover_card(box)
@@ -2639,11 +2746,11 @@ _settings_goto = [lambda k: None]          # set by build_settings: opens the Cl
 
 
 def _tile(parent, accent=None, border=None):
-    t = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=border or LINE, highlightcolor=border or LINE)
+    t = Card(parent, border=border or CARD, radius=16)
+    body = tk.Frame(t.body, bg=CARD)
+    body.pack(fill="both", expand=True, padx=10, pady=8)
     if accent:
-        tk.Frame(t, bg=accent, width=3).pack(side="left", fill="y")
-    body = tk.Frame(t, bg=CARD)
-    body.pack(side="left", fill="both", expand=True, padx=12, pady=10)
+        tk.Label(body, text="●", bg=CARD, fg=accent, font=(F, 14)).pack(side="left", padx=(0, 10))
     return t, body
 
 
@@ -2803,7 +2910,7 @@ def show_page(key, sub=None):
         PAGES[key] = f
         hdr = tk.Frame(f, bg=BG)
         hdr.pack(fill="x", padx=30, pady=(20, 12))
-        tk.Label(hdr, text=title, font=(FD, 17, "bold"), bg=BG, fg=INK).pack(anchor="w")
+        tk.Label(hdr, text=title, font=(FD, 21, "bold"), bg=BG, fg=INK).pack(anchor="w")
         tk.Label(hdr, text=subt, font=(F, 10), bg=BG, fg=TEXT2).pack(anchor="w")
         inner = tk.Frame(f, bg=BG)
         inner.pack(fill="both", expand=True, padx=12, pady=(0, 10))
