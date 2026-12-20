@@ -21,7 +21,7 @@ from tkinter import ttk
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merchant_check import analyze, STEP_NAMES  # noqa: E402
+from merchant_check import analyze, STEP_NAMES, extract_domain  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
 import cf  # noqa: E402
@@ -161,6 +161,10 @@ CYAN, CYAN_TINT = "#22D3EE", "#0C2329"                # header clock
 PAL_NAMES = ("ABB", "ABB2", "ABB_DARK", "ABB_DEEP", "ABB_LIGHT", "ABB_TINT", "HEAD", "BG", "CARD", "CARD2", "INK", "TEXT2",
              "MUTED", "LINE", "LINE2", "GREEN", "AMBER", "RED", "TINT_G", "TINT_A", "TINT_R",
              "PURPLE", "PURPLE_TINT", "CYAN", "CYAN_TINT")
+GLASS = bool(UI.get("glass", True))                    # 41: frosted-glass cards (bright top edge, tinted panels)
+if GLASS:
+    CARD, CARD2, LINE = "#1D1C2A", "#272637", "#2C2B3A"
+RADIUS_K = {"sharp": 0.35, "normal": 1.0, "round": 1.6}.get(UI.get("corners", "normal"), 1.0)   # 56: corner style
 PAL_DARK = {k: globals()[k] for k in PAL_NAMES}
 PAL_LIGHT = dict(                           # light palette for day shifts (every value unique: the live switch maps them)
     ABB="#5B4BFF", ABB2="#3B7BFF", ABB_DARK="#4A3AE6", ABB_DEEP="#2E2399", ABB_LIGHT="#4A3AD9", ABB_TINT="#EEEBFF",
@@ -320,6 +324,8 @@ class Card(tk.Canvas):
     def __init__(self, master, fill=CARD, border=LINE, radius=16, fit_width=False, cursor="", **kw):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, height=8, width=8,
                          cursor=cursor, **kw)
+        if radius >= 8:
+            radius = max(3, round(radius * RADIUS_K))
         self.fill, self.border, self.radius, self.fit_width = fill, border, radius, fit_width
         self.inset = int(radius * 0.3) + 2           # keeps the body off the rounded corners
         self.body = tk.Frame(self, bg=fill, cursor=cursor)
@@ -344,11 +350,28 @@ class Card(tk.Canvas):
             fill, bd = self.fill, (self.border if self.border and self.border != self.fill else None)
             self.create_rectangle(r, 0, w - r, h, fill=fill, outline="", tags="shape")
             self.create_rectangle(0, r, w, h - r, fill=fill, outline="", tags="shape")
+            hi = None
+            if bd and GLASS and h > 24:
+                hi = "#FFFFFF" if LIGHT else blend("#FFFFFF", bd, 0.2)   # light catching the top edge of the glass
             if bd:
-                for xy in ((r, 0, w - r, 0), (r, h - 1, w - r, h - 1), (0, r, 0, h - r), (w - 1, r, w - 1, h - r)):
-                    self.create_line(*xy, fill=bd, tags="shape")
+                self.create_line(r, 0, w - r, 0, fill=hi or bd, tags="shape")
+                self.create_line(r, h - 1, w - r, h - 1, fill=bd, tags="shape")
+                if hi:
+                    seg = max(1, (h - 2 * r) * 0.45 / 6)
+                    for k in range(6):
+                        y0, y1 = r + k * seg, r + (k + 1) * seg
+                        c_ = blend(bd, hi, (k + 1) / 7)
+                        self.create_line(0, y0, 0, y1, fill=c_, tags="shape")
+                        self.create_line(w - 1, y0, w - 1, y1, fill=c_, tags="shape")
+                    top = r + 6 * seg
+                else:
+                    top = r
+                self.create_line(0, top, 0, h - r, fill=bd, tags="shape")
+                self.create_line(w - 1, top, w - 1, h - r, fill=bd, tags="shape")
             if r:
-                q = rr_corners(r, fill, bd, self.cget("bg"))
+                q = list(rr_corners(r, fill, bd, self.cget("bg")))
+                if hi:
+                    q[:2] = rr_corners(r, fill, hi, self.cget("bg"))[:2]
                 for img, x, y in zip(q, (0, w - r, 0, w - r), (0, 0, h - r, h - r)):
                     self.create_image(x, y, image=img, anchor="nw", tags="shape")
             self.tag_lower("shape")
@@ -388,6 +411,8 @@ class RoundButton(tk.Canvas):
     def __init__(self, master, text="", icon=None, kind="secondary", command=None, size=10, bold=True,
                  padx=16, pady=8, radius=12, state="normal"):
         super().__init__(master, bg=parent_bg(master), highlightthickness=0, bd=0, cursor="hand2")
+        if radius >= 8:
+            radius = max(3, round(radius * RADIUS_K))
         self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
         self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
         self._ht = 0.0                     # 0 = normal … 1 = hover colour (animated)
@@ -1190,6 +1215,24 @@ def set_result(color, tint, title, sub):
     verdict_lbl.config(text=title, fg=color)
     sub_lbl.config(text=sub)
     root.after_idle(fit_verdict)
+    tint_header(color if color in (GREEN, AMBER, RED) else None)
+
+
+def tint_header(color=None):
+    """42: the header takes a soft shade of the verdict (red / amber / green), back to normal on a new search."""
+    target = blend(color, HEAD, 0.11) if color else HEAD
+    line_to = blend(color, HEAD, 0.8) if color else LINE
+    start, line_from = head.cget("bg"), accent.cget("bg")
+    if start == target and line_from == line_to:
+        return
+    accent.configure(height=2 if color else 1)
+
+    def step(t):
+        c_ = target if t >= 1 else blend(target, start, t)
+        head.configure(bg=c_)
+        paint_bg(head, c_)
+        accent.configure(bg=line_to if t >= 1 else blend(line_to, line_from, t))
+    animate("head_tint", 14, step, ms=22)
 
 
 def fit_verdict(e=None):
@@ -1273,6 +1316,16 @@ def start(event=None):
         gauge.reset()
         entry.delete(0, "end")
         return
+    direct = state.pop("direct", False)
+    if not direct and extract_domain(raw) is None:
+        sr = state.get("sr")
+        if sr and sr[0] == raw and sr[1] and sr_box.winfo_manager():
+            rerun(sr[1][0]["domain"])            # Enter again: check the best match
+        else:
+            open_search(raw)
+        return
+    sr_box.pack_forget()
+    show_gauge()
     try:
         prev = history.find(raw)
     except Exception:
@@ -1301,6 +1354,117 @@ def start(event=None):
     progress.start(12)
     tick(state["scan"])
     threading.Thread(target=work, args=(raw, state["scan"], cancel), daemon=True).start()
+
+
+def show_gauge():
+    if not gauge.winfo_manager():
+        gauge.pack(side="right", anchor="n", padx=(6, 12), pady=(10, 8), before=shot_box if shot_box.winfo_manager() else res_body)
+
+
+def open_search(raw):
+    """Name / descriptor typed: find the real candidates first (like a search engine, but facts only)."""
+    if state["cancel"] is not None:
+        state["cancel"].set()
+    state.update(check=None, busy=False, raw=raw, prev=[], scan=state["scan"] + 1, cancel=None,
+                 t0=time.perf_counter(), sr=None)
+    sid = state["scan"]
+    prev_lbl.config(text="")
+    apps_lbl.config(text="")
+    show_geo(None)
+    pdf_btn.config(state="disabled")
+    scheme_btn.config(state="disabled")
+    update_watch_btn(None)
+    status.config(text="")
+    set_result(ABB, CARD, "Axtarılır…", f"“{raw}”  ·  şirkət bazası, App Store və DNS-də axtarılır")
+    for w in (reasons_box, shot_box, welcome, grid, details, steps_wrap, sr_box, gauge):
+        w.pack_forget()
+    progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
+    progress.start(12)
+    timer_lbl.config(text="⏱  Yoxlanır… ", fg=ABB)
+
+    def job():
+        try:
+            _, res = tools.smart_search(raw)
+            err = None
+        except Exception as e:
+            res, err = [], str(e)
+        root.after(0, show_search, raw, res, err, sid)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def show_search(raw, res, err, sid):
+    if sid != state["scan"]:
+        return
+    progress.stop()
+    progress.pack_forget()
+    secs = time.perf_counter() - state["t0"] if state["t0"] else 0
+    timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if res else "bitdi"), fg=GREEN if res else MUTED)
+    if not res:
+        set_result(MUTED, CARD, "Heç nə tapılmadı", err[:90] if err else "Domeni özünüz yazın, məs. wolt.com")
+        return
+    res = res[:3 if COMPACT else 4]
+    state["sr"] = (raw, res)
+    set_result(ABB, CARD, f"{len(res)} nəticə tapıldı", "Birini seçin və ya Enter basın: ən uyğun sayt yoxlanacaq")
+    for w in sr_box.winfo_children():
+        w.destroy()
+    for i, c in enumerate(res):
+        search_row(c, best=(i == 0))
+    sr_box.pack(fill="x", padx=16, pady=(4, 14))
+
+
+def search_row(c, best=False):
+    d = c["domain"]
+    row = Card(sr_box, fill=CARD2, border=blend(ABB, CARD2, 0.55) if best else LINE2, radius=12, cursor="hand2")
+    row.pack(fill="x", pady=(0, 8))
+    hover_card(row)
+    b = row.body
+    top = tk.Frame(b, bg=CARD2)
+    top.pack(fill="x", padx=12, pady=(9, 0))
+    img = flag_img(c.get("cc"))
+    if img:
+        tk.Label(top, image=img, bg=CARD2, bd=0).pack(side="left", padx=(0, 9))
+    else:
+        tk.Label(top, text=ICONS["globe"], font=(ICON_FONT, 12), bg=CARD2, fg=ABB_LIGHT).pack(side="left", padx=(0, 9))
+    tk.Label(top, text=d, font=(FD, 12, "bold"), bg=CARD2, fg=INK).pack(side="left")
+    if best:
+        tag = tk.Label(top, text="Ən uyğun", font=(F, 8, "bold"), bg=ABB_TINT, fg=ABB_LIGHT, padx=7, pady=1)
+        tag.pack(side="left", padx=(10, 0))
+    RoundButton(top, text="Yoxla", icon="search", kind="primary" if best else "secondary", size=9, padx=12, pady=4,
+                command=lambda: rerun(d)).pack(side="right")
+    tk.Label(top, text="  ·  ".join(c.get("src") or []), font=(FM, 8), bg=CARD2, fg=MUTED).pack(side="right", padx=(0, 10))
+    txt = "  ·  ".join(x for x in (c.get("title"), c.get("desc")) if x)
+    if txt:
+        tk.Label(b, text=txt, font=(FM, 9), bg=CARD2, fg=TEXT2, anchor="w", justify="left",
+                 wraplength=600).pack(fill="x", padx=12, pady=(3, 0))
+    facts = []
+    if c.get("country"):
+        facts.append(("Ölkə", c["country"], INK))
+    if c.get("year"):
+        facts.append(("Yaradılıb", c["year"], INK))
+    if c.get("age_days") is not None:
+        yrs = c["age_days"] / 365.25
+        facts.append(("Domen", f"{yrs:.1f} il" if yrs >= 1 else f"{c['age_days']} gün", INK if yrs >= 1 else AMBER))
+    app = c.get("app")
+    if app and app.get("rating"):
+        facts.append(("App Store", f"★ {app['rating']:.1f}  ·  {app['count']:,}".replace(",", " "), INK))
+    v = c.get("history") or ""
+    if v[:2] in THEME or v[:1] in THEME:
+        col, _, label, _ = THEME.get(v[:2]) or THEME[v[:1]]
+        facts.append(("Əvvəl", label, col))
+    fr = tk.Frame(b, bg=CARD2)
+    fr.pack(fill="x", padx=12, pady=(6, 10))
+    for label, value, col in facts:
+        f_ = tk.Frame(fr, bg=CARD2)
+        f_.pack(side="left", padx=(0, 14))
+        tk.Label(f_, text=label, font=(FM, 8), bg=CARD2, fg=MUTED).pack(side="left", padx=(0, 5))
+        tk.Label(f_, text=value, font=(F, 9, "bold"), bg=CARD2, fg=col).pack(side="left")
+    def bind_all(w):
+        if isinstance(w, RoundButton):
+            return
+        w.bind("<Button-1>", lambda e: rerun(d), add="+")
+        for ch in w.winfo_children():
+            bind_all(ch)
+    bind_all(row)
 
 
 def tick(scan):
@@ -1366,6 +1530,9 @@ def new_search(event=None):
     entry.focus_set()
     set_result(LINE, CARD, "Hazırdır", "Saytı və ya adı yazıb Enter basın")
     verdict_lbl.config(fg=ABB)
+    sr_box.pack_forget()
+    state["sr"] = None
+    show_gauge()
     reasons_box.pack_forget()
     steps_wrap.pack_forget()
     gauge.reset()
@@ -2491,6 +2658,7 @@ sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font
                    anchor="w", justify="left", wraplength=470)
 sub_lbl.pack(anchor="w", pady=(4, 0))
 reasons_box = tk.Frame(res_body, bg=CARD)
+sr_box = tk.Frame(result.body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
 steps_title = tk.Label(steps_wrap, text="STEPS", bg=CARD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
 steps_title.pack(fill="x", pady=(0, 4))
@@ -2881,6 +3049,7 @@ def rerun(domain):
     ph_in(None)
     entry.delete(0, "end")
     entry.insert(0, domain)
+    state["direct"] = bool(domain) and extract_domain(domain) is not None
     start()
 
 
@@ -3206,6 +3375,20 @@ def build_general(win):
                         command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))
         return f
 
+    def corner_buttons(r):
+        f = tk.Frame(r, bg=CARD)
+        cur = UI.get("corners", "normal")
+        for key, text in (("sharp", "Kəskin"), ("normal", "Orta"), ("round", "Dairəvi")):
+            on = key == cur
+
+            def pick(k=key):
+                UI["corners"] = k
+                save_ui()
+                restart_app()
+            RoundButton(f, text=text, kind="primary" if on else "secondary", size=9, padx=10,
+                        command=(lambda: None) if on else pick).pack(side="left", padx=(4, 0))
+        return f
+
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
         for key, text, ic in (("dark", "Dark", "moon"), ("light", "Light", "sun")):
@@ -3221,7 +3404,10 @@ def build_general(win):
              lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
             (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır, nəzarət yoxlanır",
              lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui()))),
-            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons)]
+            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons),
+            (PURPLE, "Şüşə görünüş", "Kartlarda şüşə kənarı; proqram yenidən açılır",
+             lambda r: Switch(r, GLASS, lambda v: (UI.update(glass=v), save_ui(), root.after(250, restart_app)))),
+            (AMBER, "Künclər", "Kəskin, orta və ya dairəvi; proqram yenidən açılır", corner_buttons)]
     for i, (acc, title, sub, fn) in enumerate(rows):
         t, b = _tile(sg, accent=acc)
         t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
@@ -3758,6 +3944,18 @@ PAGE_INFO = {
 }
 
 
+def slide_in(w):
+    """44: the new page slides up a little into place (like Windows 11 / macOS apps)."""
+    if not UI.get("anim", True) or page_state.get("current") is None:
+        return
+
+    def step(t):
+        if w.winfo_exists() and w.winfo_manager() == "pack":
+            w.pack_configure(pady=(round(26 * (1 - t)), 0))
+    step(0)
+    animate("page_slide", 12, step, ms=15)
+
+
 def show_page(key, sub=None):
     PopupMenu.close_open()
     body.pack_forget()
@@ -3782,6 +3980,7 @@ def show_page(key, sub=None):
             builder(inner)
         compactify(f)
         f.pack(fill="both", expand=True)
+    slide_in(body if key == "check" else PAGES[key])
     page_state["current"] = key
     for k, it in NAV.items():
         it._set(active=(k == key))

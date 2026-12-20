@@ -3,6 +3,22 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    'Şüşə görünüş': 'Glass look',
+    'Kartlarda şüşə kənarı; proqram yenidən açılır': 'Glass edges on cards; the app restarts',
+    'Künclər': 'Corners',
+    'Kəskin, orta və ya dairəvi; proqram yenidən açılır': 'Sharp, medium or round; the app restarts',
+    'Kəskin': 'Sharp',
+    'Orta': 'Medium',
+    'Dairəvi': 'Round',
+    'Axtarılır…': 'Searching…',
+    'Birini seçin və ya Enter basın: ən uyğun sayt yoxlanacaq': 'Pick one or press Enter: the best match will be checked',
+    'Ən uyğun': 'Best match',
+    'Ölkə': 'Country',
+    'Yaradılıb': 'Founded',
+    'Əvvəl': 'Checked before',
+    'Mənbə': 'Source',
+    'Heç nə tapılmadı': 'Nothing found',
+    'Domeni özünüz yazın, məs. wolt.com': 'Type the domain yourself, e.g. wolt.com',
     "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak": "e.g. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak",
     "Təmizlə, yeni yoxlama  ·  Esc": "Clear, new check  ·  Esc",
     "Merchant-ı hər 24 saatdan bir avtomatik yoxla": "Check this merchant automatically every 24 hours",
@@ -216,6 +232,8 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    'şirkət bazası, App Store və DNS-də axtarılır': 'searching company data, App Store and DNS',
+    ' nəticə tapıldı': ' results found',
     "ŞÜBHƏLİ": "SUSPICIOUS",
     "dispute riski: Yüksək": "dispute risk: High",
     "dispute riski: Orta": "dispute risk: Medium",

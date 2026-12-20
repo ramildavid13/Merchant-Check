@@ -399,3 +399,184 @@ class Tray:
         if self.hwnd:
             ctypes.windll.user32.PostMessageW(ctypes.c_void_p(self.hwnd), self.WM_STOP, 0, 0)
             self.hwnd = None
+
+
+# ---------------------------------------------------------------- smart search by name (like a search engine, but facts)
+
+WIKI_UA = {"User-Agent": "MerchantCheck/1.0 (internal anti-fraud tool; python-urllib)"}
+
+
+def _wikidata(query, limit=5):
+    """Companies / brands from Wikidata: label, description, official website, country, founded."""
+    import urllib.parse as up
+    from merchant_check import get_json
+    out = []
+    j = get_json("https://www.wikidata.org/w/api.php?" + up.urlencode(
+        {"action": "wbsearchentities", "search": query, "language": "en", "uselang": "en", "format": "json",
+         "limit": limit, "type": "item"}), timeout=15, extra=WIKI_UA)
+    ids = [x["id"] for x in j.get("search", [])]
+    if not ids:
+        return out
+    e = get_json("https://www.wikidata.org/w/api.php?" + up.urlencode(
+        {"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|descriptions", "languages": "en",
+         "format": "json"}), timeout=15, extra=WIKI_UA).get("entities", {})
+    countries = {}
+    for qid in ids:
+        ent = e.get(qid) or {}
+        cl = ent.get("claims", {})
+
+        def val(p):
+            try:
+                return cl[p][0]["mainsnak"]["datavalue"]["value"]
+            except (KeyError, IndexError, TypeError):
+                return None
+        site = val("P856")
+        if not site:
+            continue
+        country = (val("P17") or {}).get("id") if isinstance(val("P17"), dict) else None
+        inc = val("P571")
+        year = inc.get("time", "")[1:5] if isinstance(inc, dict) else ""
+        out.append({"title": ent.get("labels", {}).get("en", {}).get("value", qid),
+                    "desc": ent.get("descriptions", {}).get("en", {}).get("value", ""),
+                    "url": site, "country_id": country, "year": year, "src": "Wikidata"})
+        if country:
+            countries[country] = None
+    if countries:
+        try:
+            c = get_json("https://www.wikidata.org/w/api.php?" + up.urlencode(
+                {"action": "wbgetentities", "ids": "|".join(countries), "props": "labels|claims", "languages": "en",
+                 "format": "json"}), timeout=15, extra=WIKI_UA).get("entities", {})
+            for cid, ce in c.items():
+                iso = None
+                try:
+                    iso = ce["claims"]["P297"][0]["mainsnak"]["datavalue"]["value"]
+                except (KeyError, IndexError, TypeError):
+                    pass
+                countries[cid] = (ce.get("labels", {}).get("en", {}).get("value", ""), (iso or "").lower())
+        except Exception:
+            pass
+    for r in out:
+        name, iso = countries.get(r.pop("country_id"), None) or ("", "")
+        r.update(country=name, cc=iso)
+    return out
+
+
+def _appstore(query, limit=6):
+    import urllib.parse as up
+    from merchant_check import get_json
+    j = get_json("https://itunes.apple.com/search?" + up.urlencode({"term": query, "entity": "software", "limit": limit}),
+                 timeout=15)
+    out = []
+    for a in j.get("results", []):
+        out.append({"title": a.get("trackName", ""), "seller": a.get("sellerName", ""),
+                    "url": a.get("sellerUrl") or "", "rating": a.get("averageUserRating"),
+                    "count": a.get("userRatingCount") or 0, "genre": a.get("primaryGenreName", ""), "src": "App Store"})
+    return out
+
+
+def _domain_age(d):
+    from merchant_check import get_json, parse_date
+    import datetime as _dt
+    import time as _t
+    for attempt in range(2):
+        try:
+            r = get_json(f"https://rdap.org/domain/{d}", timeout=25, accept="application/rdap+json, application/json")
+            break
+        except Exception as e:
+            if "429" not in str(e) or attempt:
+                return None
+            _t.sleep(2.5)
+    try:
+        ev = {e.get("eventAction"): e.get("eventDate") for e in r.get("events", [])}
+        c = parse_date(ev.get("registration"))
+        if c:
+            return (_dt.datetime.now(c.tzinfo) - c).days
+    except Exception:
+        pass
+    return None
+
+
+def smart_search(text, records=None):
+    """Name / descriptor -> list of candidate merchants with facts, best first.
+    Only the name goes out (Wikidata, App Store); then the found domains (RDAP, DNS)."""
+    import urllib.parse as up
+    from concurrent.futures import ThreadPoolExecutor
+    from merchant_check import _name_tokens, _resolves, registrable, NOT_MERCHANT, clean_descriptor
+    import history
+    query = clean_descriptor(text).strip() or text.strip()
+    toks = _name_tokens(text)
+    if not toks:
+        return query, []
+    joined = "".join(toks)
+    cand = {}
+
+    def host(u):
+        try:
+            h = up.urlparse(u if "://" in u else "https://" + u).hostname or ""
+        except ValueError:
+            return ""
+        return registrable(h.lower()) if h else ""
+
+    def add(d, score, src, **info):
+        if not d or "." not in d or any(d == x or d.endswith("." + x) for x in NOT_MERCHANT):
+            return
+        if d.split(".")[0] in ("gov", "go", "gob", "gouv", "edu", "ac", "mil", "co", "com", "org", "net"):
+            return                                # public suffix (gov.uk, com.az …), not a merchant site
+        lbl = d.split(".")[0].replace("-", "")
+        if src in ("Wikidata", "App Store") and not any(t in lbl or lbl in t for t in toks if len(t) >= 3):
+            score = 1                             # the name matches, the website does not: keep it low
+        c = cand.setdefault(d, {"domain": d, "score": 0, "src": [], "title": "", "desc": "", "facts": []})
+        c["score"] += score
+        if src not in c["src"]:
+            c["src"].append(src)
+        for k, v in info.items():
+            if v and not c.get(k):
+                c[k] = v
+
+    labels = {joined, "-".join(toks), toks[0]}
+    if len(toks) >= 2:
+        labels.add("".join(toks[-2:]))
+    guesses = [f"{l}.{t}" for l in labels if len(l) >= 3 for t in ("com", "net", "io", "app", "co", "az", "org", "shop", "eu")]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        f_wd = ex.submit(_wikidata, query)
+        f_as = ex.submit(_appstore, query)
+        res = dict(zip(guesses, ex.map(_resolves, guesses)))
+        try:
+            wd = f_wd.result()
+        except Exception:
+            wd = []
+        try:
+            apps = f_as.result()
+        except Exception:
+            apps = []
+    for w in wd:
+        d = host(w["url"])
+        add(d, 6, "Wikidata", title=w["title"], desc=w["desc"], country=w["country"], cc=w["cc"], year=w["year"])
+    for a in apps:
+        d = host(a["url"])
+        nm = re.sub(r"[^a-z0-9]", "", (a["title"] + a["seller"]).lower())
+        if d and any(t in nm for t in toks if len(t) >= 3):
+            add(d, 4, "App Store", title=a["title"], app=a)
+    for d, ok in res.items():
+        if ok:
+            add(registrable(d), 1, "DNS")
+    recs = records if records is not None else history.load()
+    for c in cand.values():
+        lbl = c["domain"].split(".")[0].replace("-", "")
+        if lbl == joined:
+            c["score"] += 4
+        elif any(len(t) >= 4 and t in lbl for t in toks):
+            c["score"] += 2
+        prev = [r for r in recs if r.get("domain") == c["domain"]]
+        if prev:
+            c["history"] = prev[-1].get("verdict", "")
+            c["score"] += 1
+    best = sorted(cand.values(), key=lambda c: -c["score"])[:8]
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for c, age in zip(best, ex.map(_domain_age, [c["domain"] for c in best[:6]])):
+            c["age_days"] = age
+    for c in best:
+        if c["src"] == ["DNS"] and (c.get("age_days") or 9999) < 365:
+            c["score"] -= 1                       # a young domain that only matches by name: keep it low
+    best.sort(key=lambda c: -c["score"])
+    return query, best

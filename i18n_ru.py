@@ -2,6 +2,22 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    'Şüşə görünüş': 'Стеклянный вид',
+    'Kartlarda şüşə kənarı; proqram yenidən açılır': 'Стеклянные края карточек; перезапуск',
+    'Künclər': 'Углы',
+    'Kəskin, orta və ya dairəvi; proqram yenidən açılır': 'Острые, средние или круглые; перезапуск',
+    'Kəskin': 'Острые',
+    'Orta': 'Средние',
+    'Dairəvi': 'Круглые',
+    'Axtarılır…': 'Поиск…',
+    'Birini seçin və ya Enter basın: ən uyğun sayt yoxlanacaq': 'Выберите или нажмите Enter: проверим лучшее совпадение',
+    'Ən uyğun': 'Лучшее',
+    'Ölkə': 'Страна',
+    'Yaradılıb': 'Основана',
+    'Əvvəl': 'Ранее',
+    'Mənbə': 'Источник',
+    'Heç nə tapılmadı': 'Ничего не найдено',
+    'Domeni özünüz yazın, məs. wolt.com': 'Введите домен сами, напр. wolt.com',
     "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak": "напр. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak",
     "Təmizlə, yeni yoxlama  ·  Esc": "Очистить, новая проверка  ·  Esc",
     "Merchant-ı hər 24 saatdan bir avtomatik yoxla": "Проверять мерчанта автоматически каждые 24 часа",
@@ -215,6 +231,8 @@ EXACT = {
 }
 
 PARTS = {
+    'şirkət bazası, App Store və DNS-də axtarılır': 'поиск: база компаний, App Store и DNS',
+    ' nəticə tapıldı': ' найдено',
     "ŞÜBHƏLİ": "ПОДОЗРИТЕЛЬНО",
     "dispute riski: Yüksək": "риск диспута: высокий",
     "dispute riski: Orta": "риск диспута: средний",
