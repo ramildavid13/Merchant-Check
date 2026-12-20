@@ -1917,6 +1917,68 @@ class Check:
             self.data["urlscan_bad"] = True               # no "old clean domain" bonus
         self.deep["Təhdid bazaları (abuse.ch)"] = ("; ".join(parts) or "yoxlanmadı", pts)
 
+    def gsb(self):
+        """Google Safe Browsing: is the site on Google's phishing / malware list (the red Chrome warning)?"""
+        if not apikeys.get("gsb"):
+            return
+        d = self.domain
+        urls = [f"http://{d}/", f"https://{d}/"]
+        raw = (self.raw or "").strip()
+        if "/" in raw.split("://", 1)[-1] and " " not in raw:      # full URL given: check the exact page too
+            urls.append(raw if "://" in raw else "http://" + raw)
+        try:
+            matches = apikeys.gsb_lookup(urls)
+        except Exception as e:
+            self.failed.append(f"Google Safe Browsing ({e})"[:120])
+            return
+        names = {"SOCIAL_ENGINEERING": "phishing (aldadıcı sayt)", "MALWARE": "zərərli proqram (malware)",
+                 "UNWANTED_SOFTWARE": "arzuolunmaz proqram", "POTENTIALLY_HARMFUL_APPLICATION": "zərərli tətbiq"}
+        kinds = sorted({names.get(m.get("threatType"), m.get("threatType", "?")) for m in matches})
+        if kinds:
+            self.add(40, "Google Safe Browsing bu saytı təhlükəli kimi siyahıya alıb: " + ", ".join(kinds))
+            self.data["urlscan_bad"] = True               # no "old clean domain" bonus
+            self.data["gsb_bad"] = True
+            self.deep["Google Safe Browsing"] = ("siyahıdadır: " + ", ".join(kinds) + " (Chrome xəbərdarlıq göstərir)", 40)
+        else:
+            self.deep["Google Safe Browsing"] = ("siyahıda yoxdur", 0)
+
+    def otx(self):
+        """AlienVault OTX: community threat reports (pulses) that list this domain."""
+        if not apikeys.get("otx"):
+            return
+        reg = registrable(self.domain)
+        if any(reg in doms for doms in OFFICIAL_SITES.values()):
+            self.deep["AlienVault OTX"] = ("rəsmi bank / brend saytıdır, yoxlanmadı", 0)
+            return
+        try:
+            j = apikeys.otx_domain(reg)
+        except Exception as e:
+            self.failed.append(f"AlienVault OTX ({e})"[:120])
+            return
+        if not isinstance(j, dict):
+            return
+        info = j.get("pulse_info") or {}
+        n = int(info.get("count") or 0)
+        pulses = info.get("pulses") or []
+        allow = [v.get("name") or v.get("source") for v in (j.get("validation") or []) if isinstance(v, dict)]
+        tags = sorted({str(t).lower() for p in pulses for t in (p.get("tags") or [])})
+        phishy = [t for t in tags if any(k in t for k in ("phish", "scam", "fraud", "carding", "skimm", "fake"))]
+        names = "; ".join(str(p.get("name", ""))[:60] for p in pulses[:2])
+        if not n:
+            self.deep["AlienVault OTX"] = ("təhdid hesabatı yoxdur", 0)
+        elif allow:                                         # popular / allow-listed domain: info only
+            self.deep["AlienVault OTX"] = (f"{n} hesabatda adı keçir, amma domen etibarlı siyahıdadır "
+                                           f"({', '.join(map(str, allow[:2]))}) — bal verilmədi", 0)
+        elif n > 50:                                        # shared platform mentioned everywhere
+            self.deep["AlienVault OTX"] = (f"{n} hesabatda adı keçir — böyük / paylaşılan platformadır, bal verilmədi", 0)
+        else:
+            pts = 30 if phishy else 15
+            what = f"phishing / fraud teqləri: {', '.join(phishy[:3])}" if phishy else "zərərli infrastruktur kimi"
+            self.add(pts, f"AlienVault OTX-də {n} təhdid hesabatında qeyd olunub ({what})")
+            self.data["urlscan_bad"] = True
+            self.data["otx_bad"] = True
+            self.deep["AlienVault OTX"] = (f"{n} təhdid hesabatı ({what}): {names}", pts)
+
     def ipintel(self):
         """The site's IP: AbuseIPDB reports (key) + Shodan InternetDB open ports / tags (no key)."""
         d = self.data
@@ -2343,7 +2405,8 @@ class Check:
             bad = [r["domain"] for r in lk if r["feed"] or r["malicious"]]
             facts.append(("Bağlı saytlar (şəbəkə)", (f"{len(lk)} domen" + (f", {len(bad)} phishing" if bad else "") + ": " +
                                                      ", ".join(r["domain"] for r in lk[:5])) if lk else "tapılmadı"))
-        for key in ("Cloudflare Radar", "Cloudflare URL Scanner", "Təhdid bazaları (abuse.ch)", "IP reputasiyası",
+        for key in ("Cloudflare Radar", "Cloudflare URL Scanner", "Google Safe Browsing", "AlienVault OTX",
+                    "Təhdid bazaları (abuse.ch)", "IP reputasiyası",
                     "Şirkət reyestri (UK)", "Rəylərdə şikayətlər"):
             if key in self.deep:
                 facts.append((key, self.deep[key][0]))
@@ -2566,6 +2629,8 @@ STEP_NAMES = {
     "cf_scan": "Cloudflare URL Scanner (sayt Cloudflare-də açılır)",
     "cf_followup": "Cloudflare / urlscan skanında kart / kit yoxlaması",
     "abusech": "abuse.ch: URLhaus + ThreatFox",
+    "gsb": "Google Safe Browsing",
+    "otx": "AlienVault OTX təhdid hesabatları",
     "ipintel": "IP reputasiyası: AbuseIPDB + Shodan",
 }
 
@@ -2597,7 +2662,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     background = [c.crtsh] + ([c.wayback, c.cf_scan] if deep else [])
     waves = [
         [c.normalize],
-        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech],
+        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore] if deep else []),
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription, c.kit] + ([c.registry, c.complaints] if deep else []),

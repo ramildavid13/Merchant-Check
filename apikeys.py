@@ -1,11 +1,12 @@
 """
-Merchant Check — pulsuz təhdid kəşfiyyatı API-ları: urlscan.io, abuse.ch (URLhaus + ThreatFox), AbuseIPDB.
+Merchant Check — pulsuz təhdid kəşfiyyatı API-ları: urlscan.io, abuse.ch (URLhaus + ThreatFox), AbuseIPDB,
+Google Safe Browsing, AlienVault OTX.
 Shodan InternetDB açarsız işləyir, burada saxlanmır.
 
 Bu servislərə YALNIZ domen və ya saytın IP ünvanı göndərilir.
 
 Açarlar haradan götürülür (birinci tapılan):
-  1. Windows mühit dəyişənləri: URLSCAN_API_KEY, ABUSECH_AUTH_KEY, ABUSEIPDB_API_KEY
+  1. Windows mühit dəyişənləri: URLSCAN_API_KEY, ABUSECH_AUTH_KEY, ABUSEIPDB_API_KEY, GSB_API_KEY, OTX_API_KEY
   2. %LOCALAPPDATA%\\MerchantCheck\\apikeys.dat — proqramdakı "⚙ API açarları" pəncərəsindən saxlanır,
      Windows DPAPI ilə şifrələnir (yalnız həmin Windows istifadəçisi aça bilir). Setup-a və git-ə düşmür.
 """
@@ -28,6 +29,11 @@ SERVICES = {
                 "gives": "zərərli URL və phishing / malware infrastrukturu bazaları"},
     "abuseipdb": {"title": "AbuseIPDB", "env": "ABUSEIPDB_API_KEY", "site": "abuseipdb.com → Account → API → Create Key",
                   "gives": "saytın IP ünvanına gələn şikayətlər (fraud, hücum, spam)"},
+    "gsb": {"title": "Google Safe Browsing", "env": "GSB_API_KEY",
+            "site": "console.cloud.google.com → Safe Browsing API → Enable → Credentials → API key",
+            "gives": "Google-un phishing və zərərli sayt siyahısı (Chrome-un qırmızı xəbərdarlığı)"},
+    "otx": {"title": "AlienVault OTX", "env": "OTX_API_KEY", "site": "otx.alienvault.com → Settings → OTX Key",
+            "gives": "domen haqqında təhdid hesabatları (pulse), əlaqəli zərərli fayllar"},
 }
 
 
@@ -141,6 +147,25 @@ def abuseipdb_check(ip):
     return (j or {}).get("data") or {}
 
 
+GSB_TYPES = ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "POTENTIALLY_HARMFUL_APPLICATION"]
+
+
+def gsb_lookup(urls):
+    """Google Safe Browsing v4 Lookup API. Only the URLs are sent. Returns the list of matches ([] = clean)."""
+    body = {"client": {"clientId": "merchantcheck", "clientVersion": "1.0"},
+            "threatInfo": {"threatTypes": GSB_TYPES, "platformTypes": ["ANY_PLATFORM"],
+                           "threatEntryTypes": ["URL"], "threatEntries": [{"url": u} for u in urls]}}
+    j = call("https://safebrowsing.googleapis.com/v4/threatMatches:find?key=" + urllib.parse.quote(get("gsb") or ""),
+             json_body=body)
+    return (j or {}).get("matches") or [] if isinstance(j, dict) else []
+
+
+def otx_domain(domain):
+    """AlienVault OTX: pulses (threat reports) that mention the domain + allow-list validation."""
+    return call(f"https://otx.alienvault.com/api/v1/indicators/domain/{urllib.parse.quote(domain)}/general",
+                headers={"X-OTX-API-KEY": get("otx") or ""}, timeout=25)
+
+
 def internetdb(ip):
     """Shodan InternetDB: open ports, tags, known vulnerabilities. No key. None when Shodan has nothing."""
     try:
@@ -176,6 +201,13 @@ def verify(name, key):
         if name == "abuseipdb":
             abuseipdb_check("1.1.1.1")
             return True, "işləyir"
+        if name == "gsb":
+            gsb_lookup(["http://example.com/"])
+            return True, "işləyir"
+        if name == "otx":
+            j = call("https://otx.alienvault.com/api/v1/user/me", headers={"X-OTX-API-KEY": get("otx") or ""})
+            ok = isinstance(j, dict) and bool(j.get("username"))
+            return ok, "işləyir" if ok else "açar qəbul olunmadı"
     except APIError as e:
         return False, ("açar qəbul olunmadı" if e.status in (401, 403) else str(e))[:160]
     except Exception as e:

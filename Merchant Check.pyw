@@ -910,10 +910,14 @@ def tile_values(c):
         age_sub = (f"yaradılıb {created:%d.%m.%Y}" if age is not None and age < 365 else f"yaradılıb {created:%Y}")
     except Exception:
         age_sub = "WHOIS məlumatı yoxdur"
-    hits = d.get("feed_hits")
-    feed_txt, feed_col = ("var", RED) if hits else ("təmiz", GREEN) if hits is not None else ("—", MUTED)
-    n_bases = 2 + (1 if "Təhdid bazaları (abuse.ch)" in c.rows else 0)
-    feed_sub = (", ".join(hits)[:26] if hits else f"{n_bases} bazada yoxdur" if hits is not None else "yüklənmədi")
+    hits = list(d.get("feed_hits") or [])
+    for flag, name in (("gsb_bad", "Google"), ("abusech_bad", "abuse.ch"), ("otx_bad", "OTX")):
+        if d.get(flag):
+            hits.append(name)
+    loaded = d.get("feed_hits") is not None
+    feed_txt, feed_col = ("var", RED) if hits else ("təmiz", GREEN) if loaded else ("—", MUTED)
+    n_bases = 2 + sum(1 for k in ("Təhdid bazaları (abuse.ch)", "Google Safe Browsing", "AlienVault OTX") if k in c.deep)
+    feed_sub = (", ".join(hits)[:26] if hits else f"{n_bases} bazada yoxdur" if loaded else "yüklənmədi")
     brand_bad = any(k in t for _, t in c.findings for k in ("Brend təqlidi", "bank / scheme", "favicon", "3-D Secure"))
     brand_txt, brand_col = ("var", RED) if brand_bad else ("yoxdur", GREEN)
     brand_sub = "brend təqlidi əlaməti" if brand_bad else "oxşar brend tapılmadı"
@@ -1513,7 +1517,8 @@ def show_net(c):
     alarm = alarm or cf_bad
     if d.get("kit_source"):
         net_rows["kit"].config(text=net_rows["kit"].cget("text") + f"\n(mənbə: {d['kit_source']})")
-    intel = [c.deep[k] for k in ("Təhdid bazaları (abuse.ch)", "IP reputasiyası") if k in c.deep]
+    intel = [c.deep[k] for k in ("Google Safe Browsing", "AlienVault OTX", "Təhdid bazaları (abuse.ch)", "IP reputasiyası")
+             if k in c.deep]
     intel_bad = any(p > 0 for _, p in intel)
     if intel:
         net_rows["intel"].config(text="\n".join(x[:220] for x, _ in intel), fg=RED if intel_bad else INK)
@@ -1772,10 +1777,31 @@ elif "Segoe MDL2 Assets" not in _fams:                 # very old Windows: plain
 for _n in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
     tkfont.nametofont(_n).configure(family=F, size=10)
 root.title("Merchant Check — ABB Anti-Fraud")
-try:
-    root.iconbitmap(default=str(Path(__file__).resolve().parent / "merchant_check.ico"))   # all windows
-except Exception:
-    pass
+def _load_icon():
+    """Window + taskbar icon. The .ico holds a separately drawn PNG for every size (16…256 px), so Windows
+    never has to stretch a small one (that is what made the taskbar icon blurry at 125–150 % scaling)."""
+    import base64
+    import struct
+    ico = Path(__file__).resolve().parent / "merchant_check.ico"
+    try:
+        root.iconbitmap(default=str(ico))
+        raw = ico.read_bytes()
+        n = struct.unpack_from("<H", raw, 4)[0]
+        imgs = []
+        for i in range(n):
+            size, off = struct.unpack_from("<II", raw, 6 + 16 * i + 8)
+            png = raw[off:off + size]
+            if png[:4] == b"\x89PNG":
+                imgs.append(tk.PhotoImage(data=base64.b64encode(png).decode()))
+        imgs.sort(key=lambda im: -im.width())       # biggest first: Tk picks the best one per use
+        if imgs:
+            root.iconphoto(True, *imgs)
+            root._mc_icons = imgs                   # keep references
+    except Exception:
+        pass
+
+
+_load_icon()
 root.configure(bg=BG)
 COMPACT = bool(UI.get("compact"))
 root.geometry("1120x780" if COMPACT else "1260x900")
