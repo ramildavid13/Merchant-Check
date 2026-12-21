@@ -2259,107 +2259,6 @@ def build_history(win):
     win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
 
 
-def build_logs(win):
-    """What the program did and what went wrong: checks, services that did not answer, errors with traceback."""
-    top = tk.Frame(win, bg=BG)
-    top.pack(fill="x", padx=12, pady=10)
-    q_box, q = field(top, icon="search")
-    q_box.pack(side="left", fill="x", expand=True, padx=(0, 8))
-    lvl = {"v": "all"}
-    chips = {}
-    for k, label in (("all", "Hamısı"), ("ERROR", "Xətalar"), ("WARNING", "Xidmətlər"), ("check", "Yoxlamalar")):
-        b = tk.Label(top, text=label, bg=CARD2, fg=TEXT2, font=(F, 9, "bold"), padx=10, pady=4, cursor="hand2")
-        b.pack(side="left", padx=(0, 4))
-        b.bind("<Button-1>", lambda e, k=k: (lvl.update(v=k), fill()))
-        chips[k] = b
-    foot_bar = tk.Frame(win, bg=BG)
-    foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
-    info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
-    info.pack(side="left")
-    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(MONO, 9), anchor="w", justify="left", wraplength=980)
-    detail.pack(side="bottom", fill="x", padx=12, pady=(4, 4))
-    cols = ("Vaxt", "Səviyyə", "Növ", "Məlumat")
-    tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
-    for col, w in zip(cols, (170, 95, 95, 680)):
-        tree.heading(col, text=col)
-        tree.column(col, width=w, anchor="w", stretch=(col == "Məlumat"))
-    tree.tag_configure("ERROR", foreground=RED)
-    tree.tag_configure("WARNING", foreground=AMBER)
-    tree._key = "logs"
-    sortable(tree)
-    table_columns(tree, "logs")
-    sb = SlimScrollbar(win, command=tree.yview)
-    tree.configure(yscrollcommand=sb.set)
-    data = {"rows": [], "shown": []}
-    LV = {"INFO": "info", "WARNING": "xəbərdarlıq", "ERROR": "XƏTA"}
-
-    def fill(*_):
-        for k, b in chips.items():
-            on = k == lvl["v"]
-            b.config(bg=ABB_TINT if on else CARD2, fg=ABB_LIGHT if on else TEXT2)
-        s = q.get().strip().lower()
-        v = lvl["v"]
-        rows = [r for r in data["rows"]
-                if (v == "all" or r["level"] == v or (v == "check" and r["kind"] == applog.KINDS["check"]))
-                and (not s or s in (r["text"] + r["kind"] + r["detail"]).lower())]
-        data["shown"] = rows
-        tree.delete(*tree.get_children())
-        for i, r in enumerate(rows[:3000]):
-            tree.insert("", "end", iid=str(i), tags=(r["level"],),
-                        values=(r["ts"], LV.get(r["level"], r["level"]), r["kind"], r["text"][:300]))
-        n_err = sum(1 for r in data["rows"] if r["level"] == "ERROR")
-        info.config(text=f"{len(rows)} qeyd · {n_err} xəta · fayl: {applog.log_file()}")
-        detail.config(text="")
-        tree._resort()
-
-    def on_select(_=None):
-        sel = tree.selection()
-        if sel:
-            r = data["shown"][int(sel[0])]
-            detail.config(text=(r["text"] + ("\n" + r["detail"].rstrip() if r["detail"] else "")).replace(" ⏎ ", "\n")[:4000])
-
-    def copy_sel():
-        sel = tree.selection()
-        rows = [data["shown"][int(i)] for i in sel] or data["shown"][:200]
-        txt = "\n".join(f"{r['ts']} | {r['level']} | {r['kind']} | {r['text']}" + ("\n" + r["detail"].rstrip() if r["detail"] else "")
-                        for r in rows)
-        root.clipboard_clear()
-        root.clipboard_append(txt)
-        toast(f"{len(rows)} qeyd kopyalandı", "info")
-
-    def open_file():
-        try:
-            os.startfile(applog.log_file())
-        except Exception as e:
-            toast(f"Fayl açılmadı: {str(e)[:60]}", "err")
-
-    def clear_all():
-        if not messagebox.askyesno("Merchant Check", "Bütün loglar silinsin? Bu geri qaytarıla bilməz.", parent=root):
-            return
-        applog.clear()
-        applog.info("settings", "loglar təmizləndi")
-        refresh()
-
-    def refresh():
-        data["rows"] = applog.read()
-        fill()
-
-    btns = tk.Frame(top, bg=BG)
-    btns.pack(side="right")
-    for text, icon, cmd in (("Yenilə", "refresh", refresh), ("Kopyala", "copy", copy_sel),
-                            ("Faylı aç", "open", open_file), ("Təmizlə", "remove", clear_all)):
-        RoundButton(btns, text=text, icon=icon, kind="primary" if text == "Yenilə" else "secondary", size=9,
-                    command=cmd).pack(side="left", padx=(6, 0))
-    tree.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(0, 4))
-    sb.pack(side="left", fill="y", pady=(0, 4), padx=(0, 12))
-    q.bind("<KeyRelease>", fill)
-    tree.bind("<<TreeviewSelect>>", on_select)
-    refresh()
-    win._refresh = refresh
-    win._search = q
-    win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
-
-
 # ---------------------------------------------------------------- watchlist + updates
 watch_state = {"running": False}
 
@@ -2990,7 +2889,7 @@ def _tk_error(*exc):
     """A button or page that fails: written to the Logs page with the traceback, and a short note on screen."""
     applog.error("Pəncərədə xəta", exc)
     try:
-        toast("Xəta baş verdi — ətraflı: Logs səhifəsi", "err", 4000)
+        toast("Xəta baş verdi və jurnala yazıldı (Settings → Loglar)", "err", 4000)
     except Exception:
         pass
 
@@ -4595,6 +4494,51 @@ def build_general(win):
         tk.Label(cell, text=d, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(side="left", padx=(4, 0))
     tk.Label(kb, text="Rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold")).pack(anchor="w", pady=(6, 0))
 
+    # ---- logs: not shown in the app, downloaded as a file when IT / the team lead needs them
+    section_title(win, "LOGS", bg=BG, icon="doc").pack(anchor="w", padx=18, pady=(0, 6))
+    lt, lb_ = _tile(win)
+    lt.pack(fill="x", padx=18, pady=(0, 16))
+    n_all, n_err, n_warn = applog.stats()
+    tk.Label(lb_, text="Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar", bg=CARD, fg=INK,
+             font=(F, 10, "bold"), anchor="w").pack(fill="x")
+    tk.Label(lb_, text=f"{n_all} qeyd · {n_err} xəta · {n_warn} xidmət xəbərdarlığı  ·  yalnız bu kompüterdə saxlanır, "
+                       f"kart nömrələri maskalanır", bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(2, 8))
+    lrow = tk.Frame(lb_, bg=CARD)
+    lrow.pack(fill="x")
+
+    only_err = {"v": False}
+
+    def log_export(fmt):
+        def job():
+            try:
+                path, n = applog.export(fmt, errors_only=only_err["v"])
+            except Exception as e:
+                applog.error("Log faylı yaradılmadı", True)
+                root.after(0, toast, f"Fayl yaradılmadı: {str(e)[:60]}", "err")
+                return
+            applog.info("settings", f"loglar yükləndi: {path.name}")
+
+            def done():
+                toast(f"Hazırdır: {path.name}" + (f" · {n} qeyd" if n is not None else ""))
+                try:
+                    os.startfile(path)
+                except Exception:
+                    pass
+            root.after(0, done)
+        toast("Log faylı hazırlanır…", "info", 1500)
+        threading.Thread(target=job, daemon=True).start()     # PDF needs Edge: a few seconds, the window stays free
+
+    tk.Label(lrow, text="Yüklə:", bg=CARD, fg=TEXT2, font=(F, 9, "bold")).pack(side="left", padx=(0, 8))
+    for fmt, text, icon, kind in (("xlsx", "Excel", "excel", "primary"), ("csv", "CSV", "doc", "secondary"),
+                                  ("pdf", "PDF", "doc", "secondary"), ("json", "JSON", "doc", "secondary"),
+                                  ("txt", "TXT", "doc", "secondary")):
+        RoundButton(lrow, text=text, icon=icon, kind=kind, size=9, padx=10,
+                    command=lambda f=fmt: log_export(f)).pack(side="left", padx=(0, 6))
+    Switch(lrow, False, lambda v: only_err.update(v=v)).pack(side="right")
+    tk.Label(lrow, text="Yalnız xətalar", bg=CARD, fg=TEXT2, font=(F, 9, "bold")).pack(side="right", padx=8)
+    tk.Label(lb_, text="Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.", bg=CARD, fg=MUTED,
+             font=(FM, 9), anchor="w").pack(fill="x", pady=(8, 0))
+
     # ---- about
     at, ab = _tile(win)
     at.pack(fill="x", padx=18, pady=(0, 12))
@@ -5190,8 +5134,6 @@ PAGE_INFO = {
              build_bulk),
     "watch": ("Watchlist", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
     "settings": ("Settings", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
-    "logs": ("Logs", "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar (yalnız bu kompüterdə)",
-             build_logs),
 }
 
 
@@ -5282,8 +5224,7 @@ for _grp, _k, _ic, _lb, _tip in (("ANALYSIS", "check", "search", "Check", "Yoxla
                                  (None, "watch", "eye", "Watchlist", "Nəzarət siyahısı  ·  Ctrl+3"),
                                  (None, "bulk", "list", "Bulk check", "Bir neçə merchant birdən: siyahı, Excel, email"),
                                  ("RECORDS", "history", "history", "History", "Tarixçə  ·  Ctrl+H"),
-                                 ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4"),
-                                 (None, "logs", "doc", "Logs", "Jurnal: xətalar və cavab verməyən xidmətlər")):
+                                 ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
     if _grp:
         nav_group(_grp)
     NAV[_k] = NavItem(nav, _ic, _lb, lambda k=_k: show_page(k))
