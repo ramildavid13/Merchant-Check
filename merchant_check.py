@@ -184,6 +184,21 @@ PIN_FIELD = re.compile(r"\bpin(code)?\b", re.I)
 BAIT_TEXT = re.compile(r"(kartınızı təsdiq|verify your card|confirm your card|enter the code sent|"
                        r"sms kod|hədiyyə|cərimə|your account (has been|is) (suspended|blocked)|"
                        r"çatdırılma haqqı|delivery fee|claim your (prize|reward|bonus))", re.I)
+# free hosting / app platforms: anyone gets a subdomain; the parent domain's age and history say nothing
+SHARED_HOSTS = ("appspot.com", "web.app", "firebaseapp.com", "vercel.app", "netlify.app", "github.io", "pages.dev",
+                "workers.dev", "herokuapp.com", "onrender.com", "zeabur.app", "glitch.me", "repl.co", "replit.app",
+                "weebly.com", "wixsite.com", "blogspot.com", "wordpress.com", "webflow.io", "framer.app", "carrd.co",
+                "000webhostapp.com", "azurewebsites.net", "cloudfront.net", "amazonaws.com", "r2.dev", "surge.sh",
+                "ngrok.io", "ngrok-free.app", "trycloudflare.com", "square.site", "mystrikingly.com", "godaddysites.com",
+                "sites.google.com", "notion.site", "gitbook.io", "translate.goog", "ipfs.io", "fleek.co")
+
+
+def on_shared_host(host):
+    h = (host or "").lower()
+    return any(h != s and h.endswith("." + s) for s in SHARED_HOSTS)
+
+
+WEAK_BAIT = re.compile(r"hədiyyə|cərimə|çatdırılma haqqı|delivery fee", re.I)   # normal words for real shops
 SUBSCRIPTION_TEXT = re.compile(r"(free trial|trial|subscription|auto.?renew|per month|/month|"
                                r"per week|/week|billed|abunə)", re.I)
 COMPANY_RE = re.compile(
@@ -283,6 +298,21 @@ KIT_PHP_RE = re.compile(r"<form[^>]+action=[\"'][^\"']*?\b(next|send|post|mail(e
                         r"step\d?|process|submit|res(ult)?|billing|confirm|pay)\.php", re.I)
 ANTIBOT_RE = re.compile(r"anti-?bot|blocker\.php|\bbots?\.php|crawlerdetect|killbot|phishtank|netcraft|"
                         r"\bisbot\s*\(|blacklist(ed)?_ips?|banned_ips", re.I)
+# a list of search-engine / SEO crawler names (isbot, Next.js, Vercel…): ordinary sites have it, it is not a kit
+CRAWLER_LIST_RE = re.compile(r"googlebot|bingbot|yandexbot|ahrefsbot|semrushbot|baiduspider|duckduckbot|slurp|"
+                             r"facebookexternalhit|twitterbot|applebot|petalbot|mj12bot|screaming frog", re.I)
+
+
+def antibot_hit(code):
+    """An anti-bot / scanner-blocking trace that is NOT just a crawler user-agent list (those are everywhere)."""
+    for m in ANTIBOT_RE.finditer(code):
+        around = code[max(0, m.start() - 400):m.end() + 400]
+        if len(set(x.lower() for x in CRAWLER_LIST_RE.findall(around))) >= 3:
+            continue                                   # inside a list like ["googlebot","yandexbot","bot.php",…]
+        return m
+    return None
+
+
 GEOIP_RE = re.compile(r"ipapi\.co/json|ip-api\.com/json|ipinfo\.io/json|api\.ipify\.org|geoplugin\.net|ipwho\.is", re.I)
 OPENDIR_RE = re.compile(r"<title>\s*Index of /", re.I)
 SINKHOLE_IPS = {"198.135.184.22", "72.5.65.111"}   # Palo Alto DNS Security sinkhole (the bank's DNS blocks the domain)
@@ -2063,6 +2093,9 @@ class Check:
         """#12 Domain history: was this (old) domain parked / for sale or another business until recently?
         An old domain bought for fraud keeps its age, so the age must not count as trust then."""
         d = registrable(self.domain)
+        if on_shared_host(self.domain):
+            self.deep["Wayback tarixçəsi"] = (f"{d} ortaq hostinq platformasıdır: onun tarixçəsi bu sayta aid deyil", 0)
+            return
         try:
             j = _cached_json(f"wayback6_{re.sub(r'[^a-z0-9.-]', '_', d)}.json",
                              f"https://web.archive.org/cdx/search/cdx?url={d}&output=json&fl=timestamp,statuscode"
@@ -2498,12 +2531,20 @@ class Check:
         elif n > 50:                                        # shared platform mentioned everywhere
             self.deep["AlienVault OTX"] = (f"{n} hesabatda adı keçir — böyük / paylaşılan platformadır, bal verilmədi", 0)
         else:
-            pts = 30 if phishy else 15
+            # one community report is a weak signal: big IOC dumps often list ordinary domains too
+            if n == 1:
+                pts = 10 if phishy else 5
+            elif n <= 3:
+                pts = 20 if phishy else 10
+            else:
+                pts = 30 if phishy else 15
             what = f"phishing / fraud teqləri: {', '.join(phishy[:3])}" if phishy else "zərərli infrastruktur kimi"
-            self.add(pts, f"AlienVault OTX-də {n} təhdid hesabatında qeyd olunub ({what})")
-            self.data["urlscan_bad"] = True
-            self.data["otx_bad"] = True
-            self.deep["AlienVault OTX"] = (f"{n} təhdid hesabatı ({what}): {names}", pts)
+            weak = " — tək hesabat, zəif siqnal: hesabatı açıb baxın" if n == 1 else ""
+            self.add(pts, f"AlienVault OTX-də {n} təhdid hesabatında qeyd olunub ({what}){weak}")
+            if n >= 2:
+                self.data["urlscan_bad"] = True
+                self.data["otx_bad"] = True
+            self.deep["AlienVault OTX"] = (f"{n} təhdid hesabatı ({what}): {names}{weak}", pts)
 
     def ipintel(self):
         """The site's IP: AbuseIPDB reports (key) + Shodan InternetDB open ports / tags (no key)."""
@@ -2665,7 +2706,7 @@ class Check:
             if d.get("own_card_form"):
                 pts += 15
                 self.add(15, f"Kart forması {php.group(1)}.php faylına göndərilir (phishing kit-lərdə tipik ad)")
-        bot = ANTIBOT_RE.search(code)
+        bot = antibot_hit(code)
         if bot:
             found.append(f"antibot / skaner bloklama kodu (\"{bot.group(0)}\")")
             pts += 15
@@ -3136,8 +3177,32 @@ class Check:
         if self.data.get("sinkhole"):
             self.failed = [("Sayt açılmadı: bankın DNS qoruması bu domeni bloklayıb (sinkhole), səhifənin məzmunu "
                             "yoxlanmadı" if f.startswith("Sayt açılmadı") else f) for f in self.failed]
-        s = sum(p for p, _ in self.findings)
+        # An old, established domain that does not imitate a brand: weak signals that real companies also show
+        # ("delivery fee" on a delivery site, verification. / account. subdomains of a big company) do not count.
         age = self.data.get("age_days")
+        fc = self.data.get("first_cert")
+        cert_days = (now() - fc).days if fc else 0
+        established = max(age or 0, cert_days) > 2 * 365 and not self.data.get("repurposed") and \
+            not on_shared_host(self.domain)
+        brand_pts = self.rows.get("Brend təqlidi / TLD", ("", 0))[1]
+        if established and brand_pts < 30:
+            def weak(f):
+                p_, t_ = f
+                if t_.startswith("Şübhəli subdomainlər"):
+                    return True
+                return "tələ mətni" in t_.lower() and bool(WEAK_BAIT.search(t_))
+            dropped = [f for f in self.findings if weak(f)]
+            if dropped:
+                self.findings = [f for f in self.findings if not weak(f)]
+                for name in ("Saytın məzmunu", "SSL tarixçəsi", "Saytın tam görünüşü (JS)"):
+                    if name in self.rows:
+                        txt_, p_ = self.rows[name]
+                        minus = sum(p for p, t_ in dropped if (name == "SSL tarixçəsi") == t_.startswith("Şübhəli subdomain"))
+                        if minus and name != "Saytın tam görünüşü (JS)":
+                            self.rows[name] = (txt_ + " (köhnə domen: zəif siqnal, bal verilmədi)", max(0, p_ - minus))
+                self.notes.append("Köhnə domen olduğu üçün zəif siqnallar sayılmadı: " +
+                                  "; ".join(t_[:60] for _, t_ in dropped))
+        s = sum(p for p, _ in self.findings)
         if age and age > 3 * 365 and not self.data.get("urlscan_bad") and not self.data.get("repurposed") and s < 30:
             self.add(-20, f"Domen {age // 365} ildən çoxdur aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
