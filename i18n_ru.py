@@ -2,6 +2,7 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816": "напр. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816",
     'aşağı': 'низкий',
     'yüksək': 'высокий',
     'Şüşə görünüş': 'Стеклянный вид',
@@ -211,7 +212,7 @@ EXACT = {
     "Arxa planda işləsin": "Работать в фоне",
     "Bağlayanda saatın yanında qalır və nəzarəti davam etdirir": "При закрытии остаётся у часов, контроль работает",
     "Dil / Language": "Язык / Dil",
-    "Proqramın dili; proqram yenidən açılır": "Язык программы; программа перезапустится",
+    "Proqramın dili; dərhal dəyişir": "Язык программы; меняется сразу",
     "Tema": "Тема", "Animasiyalar": "Анимации",
     "təmizlə": "очистить", "axtarış": "поиск", "tarixçə": "история", "yenidən yoxla": "проверить снова",
     "ticket üçün kopyala": "копировать для тикета", "səhifələr": "страницы",
@@ -322,6 +323,12 @@ EXACT = {
 }
 
 PARTS = {
+    "YOXLANMADI — yoxlamalar alınmadı": "НЕ ПРОВЕРЕНО — проверки не удались",
+    "əsas yoxlamalar alınmadı": "основные проверки не удались",
+    " yoxlama alınmadı: ": " проверок не удалось: ",
+    "YOXLANMADI": "НЕ ПРОВЕРЕНО",
+    " yoxlanmadı": " не проверено",
+    "Proqramın dili; dərhal dəyişir": "Язык программы; меняется сразу",
     "Tapılmadı (": "Не найдено (",
     " domen yoxlandı)": " доменов проверено)",
     "Filtr: ": "Фильтр: ",

@@ -3,6 +3,7 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816": "e.g. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816",
     'aşağı': 'low',
     'yüksək': 'high',
     'Şüşə görünüş': 'Glass look',
@@ -211,7 +212,7 @@ EXACT = {
     "Arxa planda işləsin": "Run in the background",
     "Bağlayanda saatın yanında qalır və nəzarəti davam etdirir": "Stays by the clock when closed, watchlist keeps running",
     "Dil / Language": "Language / Dil",
-    "Proqramın dili; proqram yenidən açılır": "App language; the app restarts",
+    "Proqramın dili; dərhal dəyişir": "App language; changes at once",
     "Tema": "Theme", "Animasiyalar": "Animations",
     "təmizlə": "clear", "axtarış": "search", "tarixçə": "history", "yenidən yoxla": "check again",
     "ticket üçün kopyala": "copy for ticket", "səhifələr": "pages",
@@ -323,6 +324,12 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "YOXLANMADI — yoxlamalar alınmadı": "NOT CHECKED — checks failed",
+    "əsas yoxlamalar alınmadı": "key checks failed",
+    " yoxlama alınmadı: ": " checks failed: ",
+    "YOXLANMADI": "NOT CHECKED",
+    " yoxlanmadı": " not checked",
+    "Proqramın dili; dərhal dəyişir": "App language; changes at once",
     "Tapılmadı (": "Not found (",
     " domen yoxlandı)": " domains checked)",
     "Filtr: ": "Filter: ",

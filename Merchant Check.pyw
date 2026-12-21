@@ -98,66 +98,184 @@ def save_ui():
         pass
 
 
-# ---------------------------------------------------------------- 2: language (AZ / EN)
+# ---------------------------------------------------------------- 2: language (AZ / EN / RU)
+# The hooks below are always on: every text given to a widget is remembered in Azerbaijani (the source) and
+# shown through T(). Switching the language (set_lang) only re-applies the remembered texts: no restart.
 LANG = UI.get("lang", "az")
+try:
+    import i18n
+except Exception:
+    i18n = None
 
 
 def T(s):
+    if LANG in ("en", "ru") and i18n is not None and isinstance(s, str) and s:
+        try:
+            return i18n.tr(s, LANG)
+        except Exception:
+            return s
     return s
 
 
-if LANG in ("en", "ru"):
-    try:
-        import i18n
-        T = (lambda s: i18n.tr(s, "ru")) if LANG == "ru" else i18n.tr
-
-        def _tr_opts(d):
-            if d:
-                for k in ("text", "label"):
-                    if isinstance(d.get(k), str):
-                        d[k] = T(d[k])
-            return d
-        _base_init = tk.BaseWidget.__init__
-
-        def _bw_init(self, master, widgetName, cnf={}, kw={}, extra=()):
-            _base_init(self, master, widgetName, _tr_opts(dict(cnf)) if cnf else cnf, _tr_opts(dict(kw)) if kw else kw, extra)
-        tk.BaseWidget.__init__ = _bw_init
-        _misc_conf = tk.Misc.configure
-
-        def _conf(self, cnf=None, **kw):
-            return _misc_conf(self, _tr_opts(dict(cnf)) if isinstance(cnf, dict) else cnf, **_tr_opts(kw))
-        tk.Misc.configure = tk.Misc.config = _conf
-        _i18n_ct, _i18n_ic = tk.Canvas.create_text, tk.Canvas.itemconfigure
-
-        def _create_text(self, *a, **kw):
-            return _i18n_ct(self, *a, **_tr_opts(kw))
-
-        def _itemconf(self, tag, cnf=None, **kw):
-            return _i18n_ic(self, tag, cnf, **_tr_opts(kw))
-        tk.Canvas.create_text = _create_text
-        tk.Canvas.itemconfigure = tk.Canvas.itemconfig = _itemconf
-        _title = tk.Wm.title
-        tk.Wm.title = tk.Wm.wm_title = lambda self, s=None: _title(self, T(s) if s else s)
-        _heading = ttk.Treeview.heading
-        ttk.Treeview.heading = lambda self, col, option=None, **kw: _heading(self, col, option, **_tr_opts(kw))
-        _tv_ins, _tv_item = ttk.Treeview.insert, ttk.Treeview.item
-
-        def _vals(kw):
-            if isinstance(kw.get("values"), (list, tuple)):
-                kw["values"] = [T(v) if isinstance(v, str) else v for v in kw["values"]]
-            return kw
-        ttk.Treeview.insert = lambda self, parent, index, iid=None, **kw: _tv_ins(self, parent, index, iid, **_vals(kw))
-        ttk.Treeview.item = lambda self, item, option=None, **kw: _tv_item(self, item, option, **_vals(kw))
-    except Exception:
-        LANG = LANG + "-failed"
+def _keep_src(store, key, val):
+    """Remember the source text; a text read back with cget() and set again (already translated) keeps the old one."""
+    old = store.get(key)
+    if not (isinstance(old, str) and T(old) == val):
+        store[key] = val
 
 
+def _tr_opts(d, store=None):
+    if d:
+        for k in ("text", "label"):
+            if isinstance(d.get(k), str):
+                if store is not None:
+                    _keep_src(store, k, d[k])
+                d[k] = T(d[k])
+    return d
+
+
+_base_init = tk.BaseWidget.__init__
+
+
+def _bw_init(self, master, widgetName, cnf={}, kw={}, extra=()):
+    src = {}
+    _base_init(self, master, widgetName, _tr_opts(dict(cnf), src) if cnf else cnf,
+               _tr_opts(dict(kw), src) if kw else kw, extra)
+    if src:
+        self._mc_src = src
+
+
+tk.BaseWidget.__init__ = _bw_init
+_misc_conf = tk.Misc.configure
+
+
+def _conf(self, cnf=None, **kw):
+    if not (isinstance(cnf, dict) or kw):
+        return _misc_conf(self, cnf)
+    src = self.__dict__.setdefault("_mc_src", {})
+    return _misc_conf(self, _tr_opts(dict(cnf), src) if isinstance(cnf, dict) else cnf, **_tr_opts(kw, src))
+
+
+tk.Misc.configure = tk.Misc.config = _conf
+_i18n_ct, _i18n_ic = tk.Canvas.create_text, tk.Canvas.itemconfigure
+
+
+def _create_text(self, *a, **kw):
+    src = kw.get("text")
+    item = _i18n_ct(self, *a, **_tr_opts(kw))
+    if isinstance(src, str) and src:
+        self.__dict__.setdefault("_mc_items", {})[item] = src
+    return item
+
+
+def _itemconf(self, tag, cnf=None, **kw):
+    if isinstance(kw.get("text"), str) and isinstance(tag, (int, str)):
+        _keep_src(self.__dict__.setdefault("_mc_items", {}), tag, kw["text"])
+    return _i18n_ic(self, tag, cnf, **_tr_opts(kw))
+
+
+tk.Canvas.create_text = _create_text
+tk.Canvas.itemconfigure = tk.Canvas.itemconfig = _itemconf
+_title = tk.Wm.title
+
+
+def _wm_title(self, s=None):
+    if s:
+        self.__dict__["_mc_title"] = s
+    return _title(self, T(s) if s else s)
+
+
+tk.Wm.title = tk.Wm.wm_title = _wm_title
+_heading = ttk.Treeview.heading
+
+
+def _tv_heading(self, col, option=None, **kw):
+    if isinstance(kw.get("text"), str):
+        self.__dict__.setdefault("_mc_heads", {})[col] = kw["text"]
+    return _heading(self, col, option, **_tr_opts(kw))
+
+
+ttk.Treeview.heading = _tv_heading
+_tv_ins, _tv_item = ttk.Treeview.insert, ttk.Treeview.item
+
+
+def _vals(self, iid, kw):
+    v = kw.get("values")
+    if isinstance(v, (list, tuple)):
+        if iid is not None:
+            self.__dict__.setdefault("_mc_rows", {})[iid] = list(v)
+        kw["values"] = [T(x) if isinstance(x, str) else x for x in v]
+    return kw
+
+
+def _tv_insert(self, parent, index, iid=None, **kw):
+    v = kw.get("values")
+    out = _tv_ins(self, parent, index, iid, **_vals(self, None, kw))
+    if isinstance(v, (list, tuple)):
+        self.__dict__.setdefault("_mc_rows", {})[out] = list(v)
+    return out
+
+
+ttk.Treeview.insert = _tv_insert
+ttk.Treeview.item = lambda self, item, option=None, **kw: _tv_item(self, item, option, **_vals(self, item, kw))
+
+
+def retranslate(w):
+    """Shows every remembered source text of w and its children in the current language."""
+    if isinstance(w, RoundButton):
+        w._layout()
+    elif isinstance(w, SelLabel):
+        w._set(w._src)
+    else:
+        src = w.__dict__.get("_mc_src")
+        if src:
+            try:
+                _conf(w, **src)
+            except tk.TclError:
+                pass
+        for item, txt in list((w.__dict__.get("_mc_items") or {}).items()):
+            try:
+                _i18n_ic(w, item, text=T(txt))
+            except tk.TclError:
+                w._mc_items.pop(item, None)
+    if isinstance(w, ttk.Treeview):
+        for col, txt in (w.__dict__.get("_mc_heads") or {}).items():
+            try:
+                _heading(w, col, text=T(txt))
+            except tk.TclError:
+                pass
+        rows = w.__dict__.get("_mc_rows") or {}
+        for iid in list(rows):
+            if w.exists(iid):
+                _tv_item(w, iid, values=[T(x) if isinstance(x, str) else x for x in rows[iid]])
+            else:
+                rows.pop(iid, None)
+    if w.__dict__.get("_mc_title"):
+        _title(w, T(w._mc_title))
+    for ch in w.winfo_children():
+        retranslate(ch)
 def set_lang(v):
+    """Changes the language in place: the window stays open, the current result and lists stay."""
+    global LANG
     if v == UI.get("lang", "az"):
         return
     UI["lang"] = v
     save_ui()
-    restart_app()
+    LANG = v
+    root.config(cursor="watch")
+    try:
+        retranslate(root)
+    finally:
+        root.config(cursor="")
+    for fn in LANG_HOOKS:
+        try:
+            fn()
+        except Exception:
+            applog.error("Dil dəyişəndə panel yenilənmədi", True, kind="ui")
+    toast({"az": "Dil: Azərbaycanca", "en": "Language: English", "ru": "Язык: русский"}[v], "ok", 2200)
+
+
+LANG_HOOKS = []          # panels that draw their own texts register a redraw here
 
 
 PURPLE, PURPLE_TINT = "#B79CFF", "#221B38"           # header badges (Live 24/7, ABB ANTI-FRAUD)
@@ -440,6 +558,7 @@ class RoundButton(tk.Canvas):
         elif radius >= 8:
             radius = max(3, round(radius * RADIUS_K))
         self._text, self._icon, self._kind, self._cmd, self._state = text, icon, kind, command, state
+        self._src = text
         self._padx, self._pady, self._radius, self._hover, self._fixed_h = padx, pady, radius, False, None
         self._ht = 0.0                     # 0 = normal … 1 = hover colour (animated)
         self.font = tkfont.Font(root=master, family=F if bold else FM, size=size, weight="bold" if bold else "normal")
@@ -472,7 +591,7 @@ class RoundButton(tk.Canvas):
             self._cmd()
 
     def _layout(self):
-        self._text = T(self._text)
+        self._text = T(self._src)
         ic = ICONS.get(self._icon, self._icon or "")
         tw = self.font.measure(self._text) if self._text else 0
         iw = self.ifont.measure(ic) if ic else 0
@@ -522,9 +641,11 @@ class RoundButton(tk.Canvas):
         if cnf:
             kw.update(cnf)
         relayout = False
-        for k, attr in (("text", "_text"), ("icon", "_icon"), ("kind", "_kind")):
+        for k, attr in (("text", "_src"), ("icon", "_icon"), ("kind", "_kind")):
             if k in kw:
-                setattr(self, attr, kw.pop(k))
+                val = kw.pop(k)
+                if not (k == "text" and val == self._text and val != self._src):     # cget() value set back
+                    setattr(self, attr, val)
                 relayout = True
         if "command" in kw:
             self._cmd = kw.pop("command")
@@ -1266,7 +1387,7 @@ class SelLabel(tk.Text):
 
     def __init__(self, master, text="", wraplength=0, anchor=None, justify="left", font=None, width=None, **kw):
         self._font = tkfont.Font(root=master, font=font or (FM, 10))
-        self._wrap_px, self._text = wraplength, ""
+        self._wrap_px, self._text, self._src = wraplength, "", ""
         kw.setdefault("bg", CARD)
         kw.setdefault("fg", INK)
         super().__init__(master, font=self._font, relief="flat", bd=0, highlightthickness=0, padx=0, pady=0,
@@ -1287,7 +1408,9 @@ class SelLabel(tk.Text):
         self._set(text)
 
     def _set(self, text):
-        text = T(text)
+        if not (text == self._text and text != self._src):
+            self._src = text
+        text = T(self._src)
         self._text = "" if text is None else str(text)
         super().configure(state="normal")
         self.delete("1.0", "end")
@@ -3226,8 +3349,17 @@ Tooltip(clear_btn, "Təmizlə, yeni yoxlama  ·  Esc")
 
 PLACEHOLDER = "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816"
 ph = {"on": True}
-entry.insert(0, PLACEHOLDER)
+entry.insert(0, T(PLACEHOLDER))
 entry.config(fg=MUTED)
+
+
+def ph_lang():
+    if ph["on"]:                                  # the hint text follows the language; a typed text is kept
+        entry.delete(0, "end")
+        entry.insert(0, T(PLACEHOLDER))
+
+
+LANG_HOOKS.append(ph_lang)
 
 
 def ph_in(_):
@@ -3239,7 +3371,7 @@ def ph_in(_):
 
 def ph_out(_):
     if not entry.get():
-        entry.insert(0, PLACEHOLDER)
+        entry.insert(0, T(PLACEHOLDER))
         entry.config(fg=MUTED)
         ph["on"] = True
 
@@ -4529,11 +4661,19 @@ def build_general(win):
 
     def lang_buttons(r):
         f = tk.Frame(r, bg=CARD)
-        cur = UI.get("lang", "az")
-        for key in ("az", "en", "ru"):
-            on = key == cur
-            RoundButton(f, text=key.upper(), kind="primary" if on else "secondary", size=9, padx=12,
-                        command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))
+
+        def draw():
+            if not f.winfo_exists():
+                return
+            for ch in f.winfo_children():
+                ch.destroy()
+            cur = UI.get("lang", "az")
+            for key in ("az", "en", "ru"):
+                on = key == cur
+                RoundButton(f, text=key.upper(), kind="primary" if on else "secondary", size=9, padx=12,
+                            command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))
+        draw()
+        LANG_HOOKS.append(draw)
         return f
 
     def theme_buttons(r):
@@ -4551,7 +4691,7 @@ def build_general(win):
              lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
             (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır və nəzarəti davam etdirir",
              lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui()))),
-            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons)]
+            (CYAN, "Dil / Language", "Proqramın dili; dərhal dəyişir", lang_buttons)]
     for i, (acc, title, sub, fn) in enumerate(rows):
         t, b = _tile(sg, accent=acc)
         t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
@@ -5398,4 +5538,14 @@ def _on_root_configure(e):
 
 
 root.after(2500, lambda: root.bind("<Configure>", _on_root_configure, add="+"))
+def _lang_refresh():
+    """Texts that are measured or counted after they are set: fit them again in the new language."""
+    for fn in (fit_verdict, refresh_side, update_watch_count, refresh_watch_notice, bulk_info):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+LANG_HOOKS.append(_lang_refresh)
 root.mainloop()
