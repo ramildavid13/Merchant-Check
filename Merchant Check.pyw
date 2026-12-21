@@ -11,6 +11,7 @@ import inspect
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1597,6 +1598,7 @@ def start(event=None):
     gauge.start_spin()
     set_tiles([(n, "…", MUTED) for n, _, _ in tile_values_empty()])
     details.pack_forget()
+    more_bar.pack_forget()
     root.after_idle(skeleton_start)
     progress.pack(fill="x", padx=24, pady=(0, 6), before=result)
     progress.start(12)
@@ -1804,6 +1806,7 @@ def new_search(event=None):
     shot_box.pack_forget()
     set_tiles(tile_values_empty())
     details.pack_forget()
+    more_bar.pack_forget()
     grid.pack_forget()
     welcome.pack(fill="x", padx=24, pady=(12, 0), before=bottom)
     prev_lbl.config(text="")
@@ -1815,28 +1818,56 @@ def new_search(event=None):
     timer_lbl.config(text="")
 
 
+def short_reason(txt, limit=96):
+    """One short line for the result card; the full text stays in "Bütün səbəblər", the PDF and the tabs."""
+    s = str(txt)
+    for cut in (" — ", " - ", "; "):
+        if cut in s and s.index(cut) > 20:
+            s = s[:s.index(cut)]
+    if len(s) > limit and "(" in s and s.index("(") > 20:
+        s = s[:s.index("(")].rstrip(" :,")
+    if len(s) > limit and ":" in s and s.index(":") > 20:
+        s = s[:s.index(":")]
+    return s if len(s) <= limit else s[:limit - 1].rstrip(" ,.:") + "…"
+
+
+REASONS = {"open": False}
+
+
 def show_reasons(c, tint):
-    """Top findings as a short list inside the result card: +40 card + OTP form, −30 official site…"""
+    """The 3 most important findings as short lines; the rest behind "Bütün səbəblər (N)"."""
     for w in reasons_box.winfo_children():
         w.destroy()
-    pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])[:4]
-    neg = sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])[:2 if pos else 3]
-    items = pos + neg                            # risks first, then what speaks for the merchant
-    if not items:
+    pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])
+    neg = sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])
+    every = pos + neg                            # risks first, then what speaks for the merchant
+    if not every:
         reasons_box.pack_forget()
         return
-    tk.Label(reasons_box, text="KEY REASONS", bg=tint, fg=MUTED, font=(F, 8, "bold")).pack(anchor="w", pady=(10, 4))
+    top = pos[:3] + neg[:1 if pos else 3] if not pos[:3] or len(pos) < 3 else pos[:3]
+    full = REASONS["open"]
+    items = every if full else top
     for pts, txt in items:
         col = RED if pts >= 30 else AMBER if pts >= 10 else GREEN if pts < 0 else TEXT2
         r = tk.Frame(reasons_box, bg=tint)
-        r.pack(fill="x", pady=2)
-        b = Card(r, fill=blend(col, tint, 0.16), border=blend(col, tint, 0.3), radius=6, fit_width=True)
-        b.pack(side="left", anchor="n")
-        tk.Label(b.body, text=f"{int(pts):+d}".replace("-", "−"), bg=blend(col, tint, 0.16), fg=col,
-                 font=(MONO, 8, "bold"), width=4).pack()
-        SelLabel(r, text=str(txt), bg=tint, fg=INK, font=(FM, 10), anchor="w", justify="left",
-                 wraplength=410).pack(side="left", fill="x", padx=(8, 0))
-    reasons_box.pack(fill="x")
+        r.pack(fill="x", pady=1)
+        tk.Label(r, text=f"{int(pts):+d}".replace("-", "−"), bg=tint, fg=col, font=(MONO, 9, "bold"),
+                 width=4, anchor="e").pack(side="left", anchor="n")
+        lbl = SelLabel(r, text=str(txt) if full else short_reason(txt), bg=tint, fg=INK, font=(FM, 10),
+                       anchor="w", justify="left", wraplength=820)
+        lbl.pack(side="left", fill="x", padx=(8, 0))
+        if not full and short_reason(txt) != str(txt):
+            Tooltip(lbl, str(txt))
+    if len(every) > len(top):
+        more = tk.Label(reasons_box, text=("▴ Qısa göstər" if full else f"▾ Bütün səbəblər ({len(every)})"),
+                        bg=tint, fg=ABB_LIGHT, font=(FM, 9), cursor="hand2")
+        more.pack(anchor="w", padx=(44, 0), pady=(3, 0))
+
+        def flip(e=None):
+            REASONS["open"] = not REASONS["open"]
+            show_reasons(c, tint)
+        more.bind("<Button-1>", flip)
+    reasons_box.pack(fill="x", padx=(12, 16), pady=(0, 10), after=res_row)
 
 
 steps_state = {"rows": {}}
@@ -1976,25 +2007,22 @@ def show_apps(c):
         if not a:
             continue
         r = f" {a['rating']:.1f}★" if a.get("rating") else ""
-        extra = f" · {a['installs']}" if a.get("installs") else ""
-        mark = "✓ rəsmi" if a.get("official") else "rəsmi olduğu təsdiqlənmədi"
-        parts.append(f"{store}: {a.get('name')} ({a.get(who)}){r}{extra} — {mark}")
-    apps_lbl.config(text=("📱 " + "   |   ".join(parts)) if parts else "", fg=TEXT2)
+        parts.append(f"{store} ✓{r}" if a.get("official") else f"{store}: «{str(a.get('name'))[:30]}» (təsdiqlənmədi)")
+    apps_lbl.config(text=("📱 " + "  ·  ".join(parts)) if parts else "", fg=TEXT2)
 
 
 def show_prev(prev, c):
     """Line under the result: was this merchant checked before, and did the verdict change?"""
     if not prev:
-        prev_lbl.config(text="Bu merchant əvvəl yoxlanmayıb" if c else "", fg=TEXT2, bg=BG)
+        prev_lbl.config(text="", fg=TEXT2, bg=BG)
         return
     last = prev[0]
-    txt = (f"⟲ Əvvəl {len(prev)} dəfə yoxlanıb · son: {history.when(last)} · {last.get('verdict', '')} "
-           f"(score {last.get('score')}) · {last.get('user', '')}")
+    txt = f"⟲ Əvvəl {len(prev)} dəfə yoxlanıb · son: {history.when(last)}"
     color = ABB
     if c is not None:
         old, new = (last.get("verdict") or "?").split()[0], (c.verdict or "?").split()[0]
         if old != new:
-            txt += f"\n⚠ Nəticə dəyişib: əvvəl {last.get('verdict')}  →  indi {c.verdict}"
+            txt = f"⚠ Nəticə dəyişib: əvvəl {old} {(last.get('verdict') or '').split(' ')[1] if ' ' in (last.get('verdict') or '') else ''} → indi {new} {c.verdict.split(' ')[1] if ' ' in c.verdict else ''} · {history.when(last)}"
             color = AMBER
     prev_lbl.config(text=txt, fg=color, bg=BG)
 
@@ -2353,13 +2381,14 @@ def show_net(c):
     lk = d.get("linked")
     if lk:
         lines = []
-        for r in lk[:6]:
+        lk = sorted(lk, key=lambda r: not (r["feed"] or r["malicious"] or r.get("team_bad") or r["bait"]))
+        for r in lk[:3]:
             tag = f"  ⛔ {r['feed']}" if r["feed"] else "  ⛔ malicious" if r["malicious"] else \
                 "  ⛔ əvvəl PHISHING" if r.get("team_bad") else "  ⚠ brend/tələ" if r["bait"] else \
                 f"  ({r['verdict'].split(' ', 1)[-1][:14]})" if r.get("verdict") else ""
             lines.append(f"{r['domain']} — {r['why'][0]}{tag}")
-        if len(lk) > 6:
-            lines.append(f"… daha {len(lk) - 6} domen (PDF-də)")
+        if len(lk) > 3:
+            lines.append(f"… daha {len(lk) - 3} domen — xəritədə və PDF-də")
         bad = any(r["feed"] or r["malicious"] or r.get("team_bad") for r in lk)
         net_rows["linked"].config(text="\n".join(lines), fg=RED if bad else INK)
         alarm = alarm or bad
@@ -2597,6 +2626,7 @@ def show_details(c):
     net_info = c is not None and any(k in c.data for k in ("kit", "linked", "sinkhole", "mcc"))
     if not p and not s.get("detected") and not net_info:
         details.pack_forget()
+        more_bar.pack_forget()
         return
     show_net(c)
     # payment tab
@@ -2639,7 +2669,44 @@ def show_details(c):
         sub_warn.config(text="")
         tabs["sub"][0].config(text="Abunəlik")
     select_tab("pay" if p else "net")
-    details.pack(fill="x", padx=24, pady=(12, 0), after=grid)
+    map_info = link_map.pack_info() if link_map.winfo_manager() else None
+    for v in net_rows.values():                     # empty network rows are hidden, the rest keep their order
+        v.master.pack_forget()
+    link_map.pack_forget()
+    clean = []
+    for key, v in net_rows.items():
+        txt_ = v.cget("text").strip()
+        if txt_ in ("", "—", "-"):
+            continue
+        if "\n" not in txt_ and re.search(r"(tapılmadı|yoxdur)\s*$", txt_) and v.cget("fg") != RED:
+            clean.append(NET_TITLES[key])            # "nothing found" rows: one short line at the end
+            continue
+        v.master.pack(fill="x", anchor="w", pady=(0, 6))
+        if key == "linked" and map_info is not None:
+            link_map.pack(fill="x", pady=(0, 6))
+    net_clean.config(text=("✓ Problem tapılmadı: " + ", ".join(clean)) if clean else "")
+    net_clean.pack_forget()
+    if clean:
+        net_clean.pack(anchor="w", pady=(2, 4))
+    risky = not str(c.verdict).startswith("✅")
+    DETAILS["c"] = c
+    set_details(risky or DETAILS["open"])
+
+
+DETAILS = {"open": False, "c": None}
+
+
+def set_details(show, user=False):
+    """The tabs card (payment / subscription / network) is closed for a REAL result: one line opens it."""
+    if user:
+        DETAILS["open"] = show
+    if show:
+        details.pack(fill="x", padx=24, pady=(12, 0), after=grid)
+        more_bar.config(text="▴ Ətraflı məlumatı gizlət")
+    else:
+        details.pack_forget()
+        more_bar.config(text="▾ Ətraflı məlumat: ödəniş sistemi · abunəlik · şəbəkə və kit")
+    more_bar.pack(anchor="w", padx=28, pady=(10, 0), after=grid)
 
 
 def make_pdf():
@@ -3351,7 +3418,7 @@ verdict_lbl.pack(side="left", anchor="w")
 sub_lbl = SelLabel(res_body, text="Saytı və ya adı yazıb Enter basın", font=(FM, 10), bg=CARD, fg=TEXT2,
                    anchor="w", justify="left", wraplength=470)
 sub_lbl.pack(anchor="w", pady=(4, 0))
-reasons_box = tk.Frame(res_body, bg=CARD)
+reasons_box = tk.Frame(result.body, bg=CARD)          # full card width, under the verdict row
 skel = tk.Canvas(res_body, bg=CARD, height=118, highlightthickness=0, bd=0)   # 88: placeholder while a check runs
 sr_box = tk.Frame(result.body, bg=CARD)
 steps_wrap = tk.Frame(result.body, bg=CARD)
@@ -3577,7 +3644,7 @@ sub_warn = SelLabel(sub_frame, text="", bg=CARD, fg=AMBER, font=(F, 10, "bold"),
                     wraplength=570)
 sub_warn.pack(anchor="w")
 
-net_rows = {}
+net_rows, NET_TITLES = {}, {}
 for key, title in (("mcc", "MCC / məzmun"), ("kit", "Phishing kit izləri"), ("linked", "Bağlı saytlar"), ("payid", "Ödəniş hesabları"),
                    ("hist", "Domen tarixçəsi"), ("cf", "Cloudflare"), ("intel", "Təhdid bazaları / IP"),
                    ("reg", "Şirkət reyestrləri"), ("addr", "Ünvan (xəritə)"), ("contact", "Əlaqə məlumatları"),
@@ -3588,9 +3655,14 @@ for key, title in (("mcc", "MCC / məzmun"), ("kit", "Phishing kit izləri"), ("
     v = SelLabel(row, text="—", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w", justify="left", wraplength=420)
     v.pack(side="left", anchor="w")
     net_rows[key] = v
+    NET_TITLES[key] = title
     if key == "linked":                         # 9: a small clickable map of the linked sites under the list
         link_map = tk.Canvas(net_frame, bg=CARD, height=0, highlightthickness=0, bd=0)
         link_map.pack(fill="x", pady=(0, 6))
+
+net_clean = SelLabel(net_frame, text="", bg=CARD, fg=GREEN, font=(F, 9), anchor="w", justify="left", wraplength=600)
+more_bar = tk.Label(main, text="", bg=BG, fg=ABB_LIGHT, font=(FM, 10), cursor="hand2")
+more_bar.bind("<Button-1>", lambda e: set_details(not details.winfo_manager(), user=True))
 
 # bottom
 welcome = Card(main, radius=14)

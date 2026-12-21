@@ -93,6 +93,9 @@ EXACT = {
     "Geri qaytar": "Undo",
     "Təkrarla": "Redo",
     "Yapışdır; yazı sahəsindən kənarda basılsa: səhifənin axtarış qutusuna": "Paste; outside a field: into the page's search box",
+    "▴ Qısa göstər": "▴ Show less",
+    "▴ Ətraflı məlumatı gizlət": "▴ Hide details",
+    "▾ Ətraflı məlumat: ödəniş sistemi · abunəlik · şəbəkə və kit": "▾ Details: payment system · subscription · network and kit",
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -281,6 +284,11 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "domen — xəritədə və PDF-də": "domains: on the map and in the PDF",
+    "✓ Problem tapılmadı:": "✓ No problems found:",
+    "Bütün səbəblər": "All reasons",
+    "Nəticə dəyişib: əvvəl": "Verdict changed: was",
+    "→ indi": "→ now",
     'şirkət bazaları, App Store, Google Play, tarixçə və saytların özündə axtarılır': 'searching company data, App Store, Google Play, history and the sites themselves',
     ' nəticə': ' results',
     'Bunu nəzərdə tuturdunuz: ': 'Did you mean: ',

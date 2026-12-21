@@ -92,6 +92,9 @@ EXACT = {
     "Geri qaytar": "Отменить",
     "Təkrarla": "Повторить",
     "Yapışdır; yazı sahəsindən kənarda basılsa: səhifənin axtarış qutusuna": "Вставить; вне поля: в поиск на странице",
+    "▴ Qısa göstər": "▴ Свернуть",
+    "▴ Ətraflı məlumatı gizlət": "▴ Скрыть подробности",
+    "▾ Ətraflı məlumat: ödəniş sistemi · abunəlik · şəbəkə və kit": "▾ Подробно: платёжная система · подписка · сеть и kit",
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -280,6 +283,11 @@ EXACT = {
 }
 
 PARTS = {
+    "domen — xəritədə və PDF-də": "доменов: на карте и в PDF",
+    "✓ Problem tapılmadı:": "✓ Проблем не найдено:",
+    "Bütün səbəblər": "Все причины",
+    "Nəticə dəyişib: əvvəl": "Вердикт изменился: был",
+    "→ indi": "→ сейчас",
     'şirkət bazaları, App Store, Google Play, tarixçə və saytların özündə axtarılır': 'поиск в реестрах, App Store, Google Play, истории и на самих сайтах',
     ' nəticə': ' результатов',
     'Bunu nəzərdə tuturdunuz: ': 'Возможно, вы имели в виду: ',
