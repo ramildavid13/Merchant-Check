@@ -127,6 +127,14 @@ EXACT = {
     "Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.": "The file is saved to Downloads\\Merchant Reports and opened.",
     "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar": "The app's log: checks, services that did not answer and errors",
     "Xəta baş verdi və jurnala yazıldı (Settings → Logs)": "An error occurred and was logged (Settings → Logs)",
+    "Bu gün · bütün yoxlamalar": "Today · all checks",
+    "Bu gün · Phishing": "Today · Phishing",
+    "Bu gün · Şübhəli": "Today · Suspicious",
+    "Filtri götür": "Remove the filter",
+    "Bugünkü bütün yoxlamaları göstər": "Show all of today's checks",
+    "Bugünkü phishing nəticələrini göstər": "Show today's phishing results",
+    "Bugünkü şübhəli nəticələri göstər": "Show today's suspicious results",
+    "Nəzarət siyahısını aç": "Open the watchlist",
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -315,6 +323,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "Filtr: ": "Filter: ",
     "domen — xəritədə və PDF-də": "domains: on the map and in the PDF",
     "✓ Problem tapılmadı:": "✓ No problems found:",
     "Bütün səbəblər": "All reasons",

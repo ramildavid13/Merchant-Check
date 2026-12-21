@@ -2185,6 +2185,12 @@ def table_columns(tree, key, hidden=()):
     return tree
 
 
+HIST_PRESET = {}                 # set by the SHIFT tiles just before History opens: "total" / "phish" / "susp"
+HIST_PRESETS = {"total": ("Bu gün · bütün yoxlamalar", "", "INK"),
+                "phish": ("Bu gün · Phishing", "❌", "RED"),
+                "susp": ("Bu gün · Şübhəli", "⚠", "AMBER")}
+
+
 def build_history(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
@@ -2210,11 +2216,39 @@ def build_history(win):
     table_columns(tree, "history", hidden=("Dispute", "Giriş", "Şirkət", "Əsas səbəb"))
     sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
-    data = {"recs": [], "shown": []}
+    data = {"recs": [], "shown": [], "preset": None}
+    chip = tk.Label(top, text="", bg=CARD2, font=(F, 9, "bold"), padx=10, pady=3, cursor="hand2",
+                    highlightthickness=1, highlightbackground=LINE2)
+    Tooltip(chip, "Filtri götür")
+
+    def show_chip():
+        kind = data["preset"]
+        if kind in HIST_PRESETS:
+            label, _, col = HIST_PRESETS[kind]
+            chip.config(text=f"Filtr: {label}   ✕", fg=globals()[col], bg=CARD2)
+            chip.pack(side="left", padx=(0, 8), before=q_box)
+        else:
+            chip.pack_forget()
+
+    def clear_preset(_=None):
+        data["preset"] = None
+        show_chip()
+        fill()
+
+    chip.bind("<Button-1>", clear_preset)
+
+    def preset_recs():
+        kind = data["preset"]
+        if kind not in HIST_PRESETS:
+            return data["recs"]
+        today = dt.date.today().isoformat()
+        mark = HIST_PRESETS[kind][1]
+        return [r for r in data["recs"] if (r.get("ts") or "").startswith(today)
+                and (r.get("verdict") or "").startswith(mark)]
 
     def fill(*_):
         tree.delete(*tree.get_children())
-        data["shown"] = history.search(q.get(), data["recs"])
+        data["shown"] = history.search(q.get(), preset_recs())
         for i, r in enumerate(data["shown"][:2000]):
             v = r.get("verdict") or ""
             tree.insert("", "end", iid=str(i), tags=(v.split()[0] if v else "",),
@@ -2251,9 +2285,17 @@ def build_history(win):
     tree.bind("<Double-1>", rerun)
     tree.bind("<Return>", rerun)
     data["recs"] = history.load()
+    data["preset"] = HIST_PRESET.pop("kind", None)
+    show_chip()
     fill()
     q.focus_set()
-    win._refresh = lambda: (data.update(recs=history.load()), fill(), q.focus_set())
+
+    def refresh():
+        data.update(recs=history.load(), preset=HIST_PRESET.pop("kind", None))   # menu / Ctrl+H: no filter
+        show_chip()
+        fill()
+        q.focus_set()
+    win._refresh = refresh
     win._search = q
     win._export = export
     win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
@@ -3940,6 +3982,18 @@ for i, (key, label, col, ic) in enumerate((("total", "Yoxlanıb", INK, "done"), 
     v.pack(anchor="w", padx=12, pady=(0, 8))
     stat_lbls[key] = v
     hover_card(box)
+
+    def open_tile(_=None, key=key):
+        if key == "watch":
+            show_page("watch")
+            return
+        HIST_PRESET["kind"] = key
+        show_page("history")
+    for w_ in (box, box.body, top_, v, *top_.winfo_children()):
+        w_.configure(cursor="hand2")
+        w_.bind("<Button-1>", open_tile, add="+")
+    Tooltip(box, {"total": "Bugünkü bütün yoxlamaları göstər", "phish": "Bugünkü phishing nəticələrini göstər",
+                  "susp": "Bugünkü şübhəli nəticələri göstər", "watch": "Nəzarət siyahısını aç"}[key])
 week_card = Card(stats, radius=12)
 week_card.grid(row=2, column=0, columnspan=2, sticky="nsew")
 _wh = tk.Frame(week_card.body, bg=CARD)

@@ -126,6 +126,14 @@ EXACT = {
     "Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.": "Файл сохраняется в Downloads\\Merchant Reports и открывается.",
     "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar": "Журнал программы: проверки, неответившие сервисы и ошибки",
     "Xəta baş verdi və jurnala yazıldı (Settings → Logs)": "Произошла ошибка, она записана в журнал (Settings → Logs)",
+    "Bu gün · bütün yoxlamalar": "Сегодня · все проверки",
+    "Bu gün · Phishing": "Сегодня · Phishing",
+    "Bu gün · Şübhəli": "Сегодня · Подозрительные",
+    "Filtri götür": "Снять фильтр",
+    "Bugünkü bütün yoxlamaları göstər": "Показать все проверки за сегодня",
+    "Bugünkü phishing nəticələrini göstər": "Показать phishing за сегодня",
+    "Bugünkü şübhəli nəticələri göstər": "Показать подозрительные за сегодня",
+    "Nəzarət siyahısını aç": "Открыть список контроля",
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -314,6 +322,7 @@ EXACT = {
 }
 
 PARTS = {
+    "Filtr: ": "Фильтр: ",
     "domen — xəritədə və PDF-də": "доменов: на карте и в PDF",
     "✓ Problem tapılmadı:": "✓ Проблем не найдено:",
     "Bütün səbəblər": "Все причины",
