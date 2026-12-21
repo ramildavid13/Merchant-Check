@@ -164,7 +164,7 @@ def build_html(s):
             "<div class='muted'>Saytda dövrlü qiymət tapılmadı.</div>"
         iap = ""
         if sb.get("iap"):
-            prices = sorted({p for _, p in sb["iap"]}, key=lambda x: float(re.sub(r"[^\d.]", "", x) or 0))
+            prices = sorted({p for _, p in sb["iap"]}, key=_price_num)
             iap = (f"<div class='kv'><b>App Store abunə qiymətləri:</b> {e(', '.join(prices))} "
                    f"<span class='muted'>(dövr App Store-da göstərilmir)</span></div>")
         info = []
@@ -300,11 +300,21 @@ Score: 0–29 REAL · 30–59 ŞÜBHƏLİ · 60+ PHISHING.</div>
 </body></html>"""
 
 
+def _price_num(x):
+    """Sort key for prices written in any format: "$9.99", "1.299,00 ₼", "1.299.000 ₽" (never fails)."""
+    d = re.sub(r"[^\d.,]", "", str(x))
+    d = re.sub(r"[.,](?=\d{3}(?:\D|$))", "", d).replace(",", ".")     # thousands separators out, decimal comma -> dot
+    try:
+        return float(re.findall(r"\d+(?:\.\d+)?", d)[0])
+    except (IndexError, ValueError):
+        return 0.0
+
+
 def save_pdf(summary, out_dir=None):
     """Returns the path of the created PDF (or HTML if Edge is not available)."""
     out_dir = Path(out_dir) if out_dir else reports_dir()
     safe = re.sub(r"[^A-Za-z0-9.\-]", "_", summary["domain"])
-    base = out_dir / f"MerchantCheck_{safe}_{dt.datetime.now():%Y%m%d_%H%M}"
+    base = out_dir / f"MerchantCheck_{safe}_{dt.datetime.now():%Y%m%d_%H%M%S}"
     page = build_html(summary)
     return render_pdf(page, base)
 
@@ -316,15 +326,22 @@ def render_pdf(page, base):
         path = Path(str(base) + ".html")
         path.write_text(page, encoding="utf-8")
         return path
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(prefix="mc_pdf_", ignore_cleanup_errors=True) as tmp:   # Edge may still hold a file
         src = Path(tmp) / "report.html"
         src.write_text(page, encoding="utf-8")
         pdf = Path(str(base) + ".pdf")
         flags = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
-        subprocess.run([edge, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-                        "--print-to-pdf-no-header", f"--user-data-dir={Path(tmp) / 'edge'}",
-                        f"--print-to-pdf={pdf}", src.as_uri()],
-                       capture_output=True, timeout=90, creationflags=flags)
+        from merchant_check import popen_edge, _kill_tree
+        proc = popen_edge([edge, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+                           "--print-to-pdf-no-header", f"--user-data-dir={Path(tmp) / 'edge'}",
+                           f"--print-to-pdf={pdf}", src.as_uri()],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        try:
+            proc.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            _kill_tree(proc)                                    # a hung Edge and all its children
         if pdf.exists() and pdf.stat().st_size > 0:
             return pdf
     path = Path(str(base) + ".html")

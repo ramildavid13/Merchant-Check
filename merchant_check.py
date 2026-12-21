@@ -30,7 +30,9 @@ except Exception:                                    # the skill can run this fi
 import hashlib
 import html
 import json
+import os
 import re
+import unicodedata
 import socket
 import ssl
 import sys
@@ -82,6 +84,14 @@ def cap_first(s):
 
 def cap_lines(text):
     return "\n".join(cap_first(x) for x in str(text).split("\n"))
+
+# letters of other scripts that look like Latin ones (homoglyph domains: аbb-bank.az with a Cyrillic а)
+CONFUSABLE = str.maketrans({
+    "а": "a", "в": "b", "е": "e", "ё": "e", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p", "с": "c", "т": "t",
+    "у": "y", "х": "x", "і": "i", "ї": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "һ": "h", "ӏ": "l", "ԛ": "q", "ԝ": "w",
+    "ɡ": "g", "ı": "i", "ɑ": "a", "ł": "l", "ø": "o", "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "ν": "v",
+    "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "ω": "w", "ә": "e", "ğ": "g", "ş": "s", "ç": "c", "ö": "o", "ü": "u",
+})
 
 BRANDS = {
     "abb": ["abb-bank.az"], "kapitalbank": ["kapitalbank.az"], "birbank": ["birbank.az"],
@@ -810,6 +820,102 @@ EDGE_FLAGS = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-ex
               "--disable-features=msEdgeStartupBoost,Translate,OptimizationHints,MediaRouter"]
 
 
+
+
+_JOB = {"h": None, "tried": False}
+
+
+def _kill_on_exit_job():
+    """Windows job object: every Edge we start is put in it, and Windows stops them all when this program ends
+    in any way (closed in the middle of a check, killed, crashed). Without it a hung Edge can run for days."""
+    if os.name != "nt":
+        return None
+    if _JOB["tried"]:
+        return _JOB["h"]
+    _JOB["tried"] = True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class EXT(ctypes.Structure):
+            _fields_ = [("Basic", BASIC), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        h = k32.CreateJobObjectW(None, None)
+        if not h:
+            return None
+        info = EXT()
+        info.Basic.LimitFlags = 0x2000                       # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(h, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            return None
+        _JOB["h"] = h
+    except Exception:
+        _JOB["h"] = None
+    return _JOB["h"]
+
+
+def popen_edge(args, **kw):
+    """subprocess.Popen for Edge: started paused, put in the job, then let go (so its child processes are in it too)."""
+    import subprocess
+    job = _kill_on_exit_job()
+    if job is None:
+        return subprocess.Popen(args, **kw)
+    kw["creationflags"] = kw.get("creationflags", 0) | 0x4      # CREATE_SUSPENDED
+    proc = subprocess.Popen(args, **kw)
+    try:
+        import ctypes
+        ctypes.windll.kernel32.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(proc._handle)))
+    finally:
+        import ctypes
+        ctypes.windll.ntdll.NtResumeProcess(ctypes.c_void_p(int(proc._handle)))
+    return proc
+
+
+def remove_dirs_later(dirs):
+    """Edge keeps its profile files locked for a moment after it is stopped: retry in the background
+    (each left-over profile is 20-30 MB in %TEMP%)."""
+    import os
+    import shutil
+
+    def job():
+        for _ in range(20):
+            left = [d for d in dirs if os.path.exists(d)]
+            for d in left:
+                shutil.rmtree(d, ignore_errors=True)
+            if not any(os.path.exists(d) for d in left):
+                return
+            time.sleep(1.5)
+    threading.Thread(target=job, daemon=True).start()
+
+
+def sweep_temp(max_age_h=2):
+    """Left-overs of earlier runs (the program closed in the middle of a check): Edge profiles and PDF folders."""
+    import tempfile
+    tmp = Path(tempfile.gettempdir())
+    old = []
+    for d in list(tmp.glob("mc_edge_*")) + list(tmp.glob("mc_pdf_*")):
+        try:
+            if d.is_dir() and time.time() - d.stat().st_mtime > max_age_h * 3600:
+                old.append(str(d))
+        except OSError:
+            pass
+    if old:
+        remove_dirs_later(old)
+    return len(old)
+
+
 def _kill_tree(proc):
     """Stops Edge and all its child processes."""
     import os
@@ -848,8 +954,8 @@ def edge_run(url, mode, out_png=None, timeout=20, cancel=None, hedge_after=7.0):
         if mode in ("shot", "both"):
             args.append(f"--screenshot={png}")
         f = open(out_path, "w", encoding="utf-8", errors="replace")
-        proc = subprocess.Popen(args + [url], stdout=f, stderr=subprocess.DEVNULL,
-                                creationflags=0x08000000 if os.name == "nt" else 0)
+        proc = popen_edge(args + [url], stdout=f, stderr=subprocess.DEVNULL,
+                          creationflags=0x08000000 if os.name == "nt" else 0)
         attempts.append((proc, tmp, out_path, png, f))
 
     def cleanup():
@@ -859,8 +965,7 @@ def edge_run(url, mode, out_png=None, timeout=20, cancel=None, hedge_after=7.0):
                 f.close()
             except Exception:
                 pass
-        for _, tmp, _, _, _ in attempts:
-            shutil.rmtree(tmp, ignore_errors=True)
+        remove_dirs_later([tmp for _, tmp, _, _, _ in attempts])
 
     t0 = _time.time()
     launch()
@@ -1032,10 +1137,22 @@ def extract_domain(text):
     if not re.match(r"^[a-z]+://", t):
         t = clean_descriptor(text).lower()
     t = re.sub(r"^[a-z]+://", "", t)
-    m = re.findall(r"((?:[a-z0-9-]+\.)+[a-z]{2,24})", t)
-    if not m:
+    t = re.sub(r"[\u00ad\u200b-\u200f\u2060\ufeff]", "", t)          # invisible characters inside a pasted name
+    t = t.replace("\u3002", ".").replace("\uff0e", ".").replace("\uff61", ".")    # other scripts' "dots"
+    # letters of any script: a look-alike Cyrillic "а" in "аbb-bank.az" must not be dropped (that would check bb-bank.az)
+    m = re.findall(r"(?<![\w-])((?:[^\W_](?:[\w-]{0,61}[^\W_])?\.)+(?:xn--[a-z0-9-]{2,59}|[^\W\d_]{2,24}))(?![\w-])", t)
+    hosts = []
+    for h in m:
+        h = h.strip(".")
+        if not h.isascii():
+            try:
+                h = h.encode("idna").decode("ascii")      # пример.рф -> xn--e1afmkfd.xn--p1ai (checked as punycode)
+            except UnicodeError:
+                continue
+        hosts.append(h)
+    if not hosts:
         return None
-    hosts = [h.strip(".")[4:] if h.strip(".").startswith("www.") else h.strip(".") for h in m]
+    hosts = [h[4:] if h.startswith("www.") else h for h in hosts]
     hosts = [h for h in hosts if h not in PSP_HOSTS] or ([] if DESCRIPTOR_PREFIX.match(text) else hosts)
     return hosts[0] if hosts else None
 
@@ -1261,6 +1378,16 @@ class Check:
         d = registrable(self.domain)
         label = d.split(".")[0]
         tld = d.split(".")[-1]
+        shown = label
+        if label.startswith("xn--"):                 # аbb-bank (Cyrillic а) is read as abb-bank for the brand check
+            try:
+                uni = label.encode("ascii").decode("idna")
+            except Exception:
+                uni = ""
+            skel = "".join(ch for ch in unicodedata.normalize("NFKD", uni.translate(CONFUSABLE).lower())
+                           if not unicodedata.combining(ch))
+            if skel and re.fullmatch(r"[a-z0-9-]+", skel):
+                shown, label = uni, skel
         norm = label.replace("rn", "m").replace("vv", "w").replace("0", "o").replace("1", "l")
         tokens = [t for t in re.split(r"[^a-z0-9]", label) if t]
         found = []
@@ -1281,7 +1408,9 @@ class Check:
             pts += 30
             self.add(30, f"Brend təqlidi ola bilər: domen `{', '.join(found)}` brendinə bənzəyir, amma rəsmi domen deyil")
             txt.append("bənzəyir: " + ", ".join(found))
-            if norm != label:
+            if shown != label:                      # the punycode step already gave +20 for the look-alike letters
+                txt.append(f"homoglyph: {shown} → {label}")
+            elif norm != label:
                 pts += 20
                 self.add(20, f"Hərf əvəzlənməsi (typosquatting): `{label}` → `{norm}`")
         bait = [w for w in tokens if w in BAIT_WORDS]

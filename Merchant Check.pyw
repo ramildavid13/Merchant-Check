@@ -22,7 +22,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merchant_check import analyze, STEP_NAMES, extract_domain, cap_first, cap_lines  # noqa: E402
+from merchant_check import analyze, STEP_NAMES, extract_domain, cap_first, cap_lines, sweep_temp  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
 import cf  # noqa: E402
@@ -1968,6 +1968,12 @@ def work(raw, scan, cancel):
 def show(c, err, scan=None, record=True):
     if scan is not None and scan != state["scan"]:
         return                                   # result of an old, cancelled search
+    if c is not None and not grid.winfo_manager():
+        # opened from Bulk check / a tab before any check on this page: set up the result layout first
+        for w in (sr_box, welcome, steps_wrap):
+            w.pack_forget()
+        show_gauge()
+        grid.pack(fill="x", padx=24, pady=(12, 0), after=apps_lbl)
     state["busy"] = False
     progress.stop()
     progress.pack_forget()
@@ -2407,7 +2413,7 @@ def recheck_due(force=False):
                         root.after(0, notify, f"Merchant Check: {i['domain']} dəyişib", "; ".join(map(str, ch))[:150])
                     history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
             except Exception:
-                pass
+                applog.error(f"Nəzarət yoxlaması alınmadı: {i.get('domain')}", True, kind="watch")
         watch_state["running"] = False
         root.after(0, refresh_watch_notice)
         root.after(0, lambda: watch_win["refresh"] and watch_win["refresh"]())
@@ -2441,6 +2447,7 @@ def do_update():
 def periodic():
     check_update()
     recheck_due()
+    threading.Thread(target=sweep_temp, daemon=True).start()     # old Edge profiles left in %TEMP%
     root.after(3600 * 1000, periodic)                      # every hour while the program is open
 
 
@@ -2894,13 +2901,14 @@ def set_details(show, user=False):
     """The tabs card (payment / subscription / network) is closed for a REAL result: one line opens it."""
     if user:
         DETAILS["open"] = show
+    anchor = {"after": grid} if grid.winfo_manager() else {}
     if show:
-        details.pack(fill="x", padx=24, pady=(12, 0), after=grid)
+        details.pack(fill="x", padx=24, pady=(12, 0), **anchor)
         more_bar.config(text="▴ Ətraflı məlumatı gizlət")
     else:
         details.pack_forget()
         more_bar.config(text="▾ Ətraflı məlumat: ödəniş sistemi · abunəlik · şəbəkə və kit")
-    more_bar.pack(anchor="w", padx=28, pady=(10, 0), after=grid)
+    more_bar.pack(anchor="w", padx=28, pady=(10, 0), **anchor)
 
 
 def make_pdf():
@@ -4785,7 +4793,7 @@ def open_shift_report():
             try:
                 page, _ = tools.shift_html(period[0])
                 folder = pdf_report.reports_dir()
-                path = pdf_report.render_pdf(page, folder / f"MerchantCheck_novbe_{dt.datetime.now():%Y%m%d_%H%M}")
+                path = pdf_report.render_pdf(page, folder / f"MerchantCheck_novbe_{dt.datetime.now():%Y%m%d_%H%M%S}")
                 root.after(0, lambda: (msg.config(text=""), toast("Növbə hesabatı (PDF) hazırdır"), os.startfile(path)))
             except Exception as e:
                 root.after(0, lambda: msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED))
@@ -4909,7 +4917,8 @@ def bulk_run():
                 auto_watch(c, r["item"])
                 r["c"], r["status"] = c, "done"
         except Exception as e:
-            r["status"] = "xəta: " + str(e)[:40]
+            r["status"] = "Xəta: " + str(e)[:40]
+            applog.error(f"Toplu yoxlama alınmadı: {r['item'][:80]}", True, kind="bulk")
         root.after(0, bulk_row, i)
         root.after(0, bulk_info)
 

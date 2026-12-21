@@ -208,7 +208,7 @@ def export_xlsx(errors_only=False, folder=None):
         "xl/styles.xml": styles,
     }
     folder = Path(folder) if folder else _reports_dir()
-    path = folder / f"MerchantCheck_log{'_xetalar' if errors_only else ''}_{dt.datetime.now():%Y%m%d_%H%M}.xlsx"
+    path = folder / f"MerchantCheck_log{'_xetalar' if errors_only else ''}_{dt.datetime.now():%Y%m%d_%H%M%S}.xlsx"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in files.items():
             z.writestr(name, data)
@@ -230,7 +230,7 @@ def export_txt(folder=None):
         except OSError:
             pass
     folder = Path(folder) if folder else _reports_dir()
-    path = folder / f"MerchantCheck_log_{dt.datetime.now():%Y%m%d_%H%M}.txt"
+    path = folder / f"MerchantCheck_log_{dt.datetime.now():%Y%m%d_%H%M%S}.txt"
     path.write_text("".join(parts), encoding="utf-8-sig")
     return path
 
@@ -255,7 +255,7 @@ def export(fmt, errors_only=False, folder=None):
         return export_txt(folder), None
     rows = _rows(errors_only)
     folder = Path(folder) if folder else _reports_dir()
-    base = folder / f"MerchantCheck_log{'_xetalar' if errors_only else ''}_{dt.datetime.now():%Y%m%d_%H%M}"
+    base = folder / f"MerchantCheck_log{'_xetalar' if errors_only else ''}_{dt.datetime.now():%Y%m%d_%H%M%S}"
     lv = {"INFO": "Info", "WARNING": "Xəbərdarlıq", "ERROR": "XƏTA"}
     if fmt == "csv":
         path = base.with_suffix(".csv")
