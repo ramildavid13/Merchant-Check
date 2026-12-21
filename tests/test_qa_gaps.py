@@ -75,7 +75,8 @@ def test_should_write_no_card_number_to_history_or_log_files():
     for f in d.rglob("*"):
         if f.is_file():
             text = f.read_text(encoding="utf-8", errors="replace")
-            if netsafe.looks_like_pan(text):
+            # line by line: "...1111" at a line end + "2026-12-21 19" on the next line is not a card number
+            if any(netsafe.looks_like_pan(line) for line in text.splitlines()):
                 found.append(f.name)
     assert not found, found
 
@@ -293,6 +294,23 @@ def test_should_mask_card_numbers_inside_a_saved_result():
     _fresh_dir()
     rec = history.add(_sample_check(), "lolaspeak.com")
     raw = gzip.open(history.results_dir() / rec["result"], "rt", encoding="utf-8").read()
+    assert not netsafe.looks_like_pan(raw)
+
+
+def test_should_not_store_a_card_like_timestamp_inside_a_saved_result():
+    # 18:46:45 on 21.12.2026 gives the name 20261221_184645, which passes the card-number (Luhn) check
+    import datetime as real_dt
+    from unittest import mock
+    import history
+    _fresh_dir()
+
+    class At(real_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_dt.datetime(2026, 12, 21, 18, 46, 45)
+    with mock.patch.object(history.dt, "datetime", At):
+        rec = history.add(_sample_check(), "lolaspeak.com")
+    raw = (history.results_dir() / rec["result"]).read_bytes().decode("utf-8", "replace")
     assert not netsafe.looks_like_pan(raw)
 
 

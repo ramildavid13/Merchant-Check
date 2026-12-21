@@ -11,7 +11,7 @@ Mastercard / Visa-dan gələn merchant və ya saytın **real**, yoxsa **phishing
 - Yeni versiya çıxanda eyni faylı yenidən açmaq kifayətdir: tarixçə və `config.json` silinmir.
 - `Install.bat` da eyni quraşdırıcını (`Merchant Check Setup.cmd`) işə salır.
 
-**Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING / ❔ YOXLANMADI.
+**Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Pəncərəni ✕ ilə bağlasanız, proqram saatın yanındakı MC ikonunda işləməyə davam edir (nəzarət siyahısı yoxlanır). Yenidən açanda təmiz **Check** səhifəsi ilə açılır, son baxdığınız səhifə ilə yox. Yoxlama gedirsə, o qalır. Tam bağlamaq: MC ikonuna sağ klik → **Çıx**. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING / ❔ YOXLANMADI.
 
 Kart nömrəsinə oxşayan rəqəm (13–19 rəqəm) yazılsa, proqram yoxlamanı başlatmır.
 

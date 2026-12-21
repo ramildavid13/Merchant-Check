@@ -251,8 +251,9 @@ def save_result(c):
         shutil.copyfile(str(shot), folder / f"{name}.png")
         state["data"]["screenshot"] = f"{name}.png"
     tmp = folder / f"{name}.json.gz.tmp"
-    with gzip.open(tmp, "wt", encoding="utf-8") as f:
-        json.dump({"v": 1, "check": state}, f, ensure_ascii=False)
+    # no file name / time in the gzip header: a "20261221_184645" name can look like a card number to a scanner
+    with open(tmp, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as z:
+        z.write(json.dumps({"v": 1, "check": state}, ensure_ascii=False).encode("utf-8"))
     os.replace(tmp, folder / f"{name}.json.gz")
     prune_results()
     return f"{sub}/{name}.json.gz"

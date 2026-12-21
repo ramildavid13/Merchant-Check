@@ -1690,6 +1690,14 @@ class Check:
             self.data["tls"] = {"error": str(e)}
 
     # --- 4b. crt.sh history
+    def _wait(self, *names, timeout=90):
+        """Inside analyze(): wait until these steps have finished (outside it there is nothing to wait for)."""
+        done = getattr(self, "_done", None) or {}
+        for n in names:
+            ev = done.get(n)
+            if ev is not None:
+                ev.wait(timeout)
+
     def crtsh(self):
         d = registrable(self.domain)
         certs, err = None, None
@@ -1698,6 +1706,7 @@ class Check:
                                  f"https://crt.sh/?q={d}&output=json", timeout=10)
         except Exception as e:
             err = "cavab 10 saniyədə gəlmədi" if "timed out" in str(e).lower() else e
+        self._wait("tls")                            # started before tls: the live certificate is needed below
         live = self.data.get("tls", {})
         live_txt = (f"hazırkı: {live.get('issuer')} ({live['not_before']:%Y-%m-%d} tarixindən)"
                     if live.get("not_before") else f"hazırkı: {live.get('error', '?')}")
@@ -2163,6 +2172,7 @@ class Check:
     def hosting(self):
         ips = self.data.get("dns", {}).get("A", [])
         if self.data.get("sinkhole"):                # the IP is the bank's sinkhole, not the real host
+            self._wait("urlscan")                    # runs beside this step: its IPs are the real host
             real = [ip for ip, _ in self.data.get("urlscan_ips", [])]
             ips = real[:1]
         pts, txt = 0, []
@@ -2733,7 +2743,7 @@ class Check:
 
         def title_of(t_):
             try:
-                _, _, b = http_get(f"https://web.archive.org/web/{t_}id_/http://{d}/", timeout=20, max_bytes=400_000)
+                _, _, b = http_get(f"https://web.archive.org/web/{t_}id_/http://{d}/", timeout=10, max_bytes=400_000)
             except Exception:
                 return t_, None
             tt = re.sub(r"\s+", " ", html.unescape((re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S)
@@ -2743,6 +2753,7 @@ class Check:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=3) as ex:
             titles = dict(ex.map(title_of, picks))
+        self._wait("content", "rdap")                # started with them: today's title and the domain age
         cur = self.data.get("title", "")
         cw = set(re.findall(r"[a-z]{3,}", cur.lower())) - {"the", "and", "for", "com", "www", "home", "page", "official"}
 
@@ -2954,6 +2965,7 @@ class Check:
             return
         d = self.data
         dom_ = registrable(self.domain)
+        self._wait("urlscan", "feeds", "cf_radar", "abusech", "gsb", "otx")   # their points count below
         unreadable = d.get("_blocked") or not (d.get("html") or "").strip()
         suspicious = unreadable or sum(p for p, _ in self.findings) >= 30
         try:
@@ -4203,10 +4215,14 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     c.cancel = cancel
     # Checks run in waves; the checks inside one wave do not depend on each other and run in parallel.
     # crt.sh and Wayback are slow outside services: they run in the background and never hold up the rest.
-    background = [c.crtsh] + ([c.wayback, c.cf_scan] if deep else [])
+    # The archive lookups (crt.sh, Wayback) start with the first wave and wait inside for the data they need.
+    # The reputation lookups run beside wave 2 (screenshot, crawl), which does not use them; they finish before wave 3.
+    early = [c.crtsh] + ([c.wayback] if deep else [])
+    reputation = [c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx]
+    background = [c.cf_scan] if deep else []
     waves = [
         [c.normalize],
-        [c.rdap, c.dns, c.tls, c.brand, c.content, c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx],
+        [c.rdap, c.dns, c.tls, c.brand, c.content],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore, c.crawl] if deep else []),
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
         [c.subscription, c.kit, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
@@ -4214,32 +4230,46 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
         [c.pay_accounts, c.mcc_match],
     ]
 
+    every = [s for w in waves for s in w] + early + reputation + background
+    c._done = {s.__name__: threading.Event() for s in every}
+
     def run_step(step):
-        if cancel is not None and cancel.is_set():
-            return
         try:
-            step_cb(step.__name__)
-        except Exception:
-            pass
-        try:
-            step()
-        except Exception as e:
-            c.failed.append(f"{step.__name__}: {e}")
-            if _applog:                               # a bug in a step: keep the traceback for the Logs page
-                _applog.error(f"{c.domain}: addım '{step.__name__}' xəta verdi", True)
-        try:
-            step_cb(step.__name__ + ":done")
-        except Exception:
-            pass
+            if cancel is not None and cancel.is_set():
+                return
+            try:
+                step_cb(step.__name__)
+            except Exception:
+                pass
+            try:
+                step()
+            except Exception as e:
+                c.failed.append(f"{step.__name__}: {e}")
+                if _applog:                           # a bug in a step: keep the traceback for the Logs page
+                    _applog.error(f"{c.domain}: addım '{step.__name__}' xəta verdi", True)
+            try:
+                step_cb(step.__name__ + ":done")
+            except Exception:
+                pass
+        finally:
+            ev = c._done.get(step.__name__)
+            if ev is not None:                      # also when skipped: nothing may wait for it forever
+                ev.set()
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        bg = []
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        bg, rep = [], []
         for i, wave in enumerate(waves):
+            if i == 1:
+                bg = [pool.submit(run_step, s) for s in early]
+                rep = [pool.submit(run_step, s) for s in reputation]
+            if i == 3:                              # brand_content, fakeshop, ... use the reputation results
+                for f in rep:
+                    f.result()
             list(pool.map(run_step, wave))
-            if i == 1:                              # tls is known now: start the slow lookups
-                bg = [pool.submit(run_step, s) for s in background]
-        for f in bg:
+            if i == 1:                              # cf_scan waits inside for the reputation results
+                bg += [pool.submit(run_step, s) for s in background]
+        for f in rep + bg:
             f.result()
         if deep:                                    # needs crt.sh names + JS hashes + Cloudflare IP
             run_step(c.cf_followup)

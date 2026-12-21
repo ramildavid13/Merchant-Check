@@ -53,6 +53,20 @@ letter = tools.scheme_reply(c)
 check("1 letter does not claim LEGITIMATE", "LEGITIMATE" not in letter)
 check("1 letter does not claim feeds were checked", "Not listed in public" not in letter)
 
+# 1b. a full deep check (every step, incl. the final cf_followup / linked) ends without a crash and in time
+import time as _time  # noqa: E402
+undo = offline()
+_t = _time.perf_counter()
+try:
+    cd, err = m.analyze("wikipedia.org", deep=True, render=False), None
+except Exception as e:                       # the step scheduler itself must never raise
+    cd, err = None, repr(e)
+undo()
+check("1b deep check finishes", cd is not None and err is None, err or (cd and cd.verdict))
+check("1b deep check does not hang", _time.perf_counter() - _t < 60, f"{_time.perf_counter() - _t:.1f} s")
+check("1b no step crashed", cd is not None and not any("Error" in str(f).split(":")[-1][:40] and "KeyError" in str(f)
+                                                       for f in cd.failed), cd and cd.failed[:3])
+
 # 3. registrable
 for h, want in [("abb-bank.pages.dev", "abb-bank.pages.dev"), ("kapitalbank.net.az", "kapitalbank.net.az"),
                 ("shop.co.za", "shop.co.za"), ("www.kapitalbank.az", "kapitalbank.az"),

@@ -5340,6 +5340,15 @@ TRAY = {"icon": None}
 
 
 def show_window():
+    if root.state() == "withdrawn" and not state["busy"]:
+        # closed with ✕ (hidden in the tray) and opened again: start on a clean Check page, as a fresh start would
+        try:
+            show_page("check")
+            new_search()
+            TABS["active"] = None
+            draw_tabs()
+        except Exception:
+            applog.error("pəncərəni təmiz açmaq alınmadı", True)
     root.deiconify()
     if root.state() == "iconic":
         root.state("normal")
