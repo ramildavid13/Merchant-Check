@@ -17,6 +17,7 @@ import shutil
 import argparse
 import base64
 import datetime as dt
+import hashlib
 import io
 import json
 import zipfile
@@ -46,8 +47,11 @@ if (-not $pyw) {
     exit 1
 }
 
-# 2. Açıq Merchant Check pəncərəsini bağla (yenilənmə üçün)
-Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "Merchant Check*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+# 2. Açıq Merchant Check-i bağla (yenilənmə üçün). Pəncərə başlığına görə yox, əmr sətrinə görə:
+#    tray-də gizlənmiş proqramın başlığı boşdur
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*Merchant Check.pyw*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 # 3. Faylları çıxar
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
@@ -151,9 +155,11 @@ def build(shared="", out=None, keys=None):
     out = Path(out) if out else HERE / (TEAM_SETUP if keys else "Merchant Check Setup.cmd")
     if keys and out.name == "Merchant Check Setup.cmd":
         raise SystemExit("Açarlı Setup bu adla saxlanmaz: bu fayl GitHub-a gedir.")
-    out.write_bytes((CMD_HEAD + "##PS-START\r\n" + script.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8"))
+    data = (CMD_HEAD + "##PS-START\r\n" + script.replace("\r\n", "\n").replace("\n", "\r\n")).encode("utf-8")
+    out.write_bytes(data)
     if not keys and out.parent == HERE:
         (HERE / "version.txt").write_text(version, encoding="utf-8")    # read by updater.py from GitHub
+        (HERE / "setup.sha256").write_text(hashlib.sha256(data).hexdigest(), encoding="ascii")
     return out, version
 
 
@@ -161,7 +167,10 @@ def publish(setup_path, version, folder):
     """Puts the Setup + version.txt into the shared folder (version.txt last, so nobody sees a half copy)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(setup_path, folder / setup_path.name)
+    # always the name the clients download (updater.SETUP_NAME), also for the team Setup with keys:
+    # that folder is internal; only the people who publish may write it, and its read access must be limited
+    shutil.copyfile(setup_path, folder / "Merchant Check Setup.cmd")
+    (folder / "setup.sha256").write_text(hashlib.sha256(Path(setup_path).read_bytes()).hexdigest(), encoding="ascii")
     (folder / "version.txt").write_text(version, encoding="utf-8")
     return folder
 

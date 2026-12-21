@@ -204,7 +204,7 @@ def make_theme():  # color, tint, label, word
     return {"✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
             "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
             "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
-            "❔": (TEXT2, CARD2, "YOXLANMADI", "əsas yoxlamalar alınmadı, REAL sayılmaz")}
+            "❔": (TEXT2, CARD2, "YOXLANMADI", "yoxlamalar alınmadı")}
 
 
 THEME = make_theme()
@@ -1518,6 +1518,8 @@ def tile_values(c):
     brand_sub = "brend təqlidi əlaməti" if brand_bad else "oxşar brend tapılmadı"
     if "card_otp" in d.get("counted", set()):
         form_txt, form_col, form_sub = "kart + OTP", RED, "kart və OTP sahəsi var"
+    elif d.get("own_card_form"):
+        form_txt, form_col, form_sub = "kart", AMBER, "saytın öz kart forması var"
     elif d.get("dom") or d.get("html"):
         form_txt, form_col, form_sub = "yoxdur", GREEN, "kart sahəsi tapılmadı"
     else:
@@ -1913,7 +1915,8 @@ def show_reasons(c, tint):
         r = tk.Frame(reasons_box, bg=tint)
         r.pack(fill="x", pady=(4, 1))
         tk.Label(r, text="!", bg=tint, fg=AMBER, font=(MONO, 9, "bold"), width=4, anchor="e").pack(side="left", anchor="n")
-        txt = (f"{len(failed)} yoxlama alınmadı: " + "; ".join(f.split(" (")[0][:40] for f in failed[:4])
+        txt = (f"{len(failed)} yoxlama alınmadı: " + "; ".join(f.split(" (")[0].split(" — ")[0].split(": ")[0][:40]
+                                                         for f in failed[:4])
                + (" …" if len(failed) > 4 else ""))
         lbl = SelLabel(r, text=txt, bg=tint, fg=AMBER, font=(FM, 10), anchor="w", justify="left", wraplength=820)
         lbl.pack(side="left", fill="x", padx=(8, 0))
@@ -2034,6 +2037,9 @@ def show(c, err, scan=None, record=True):
         notify(f"Merchant Check: {key} {label}", f"{c.domain} · risk score {c.total} · {secs:.0f} san.")
         tab_add(c, state["raw"])
     prev = state["prev"] or history.find(c.domain)
+    at = getattr(c, "checked_at", "")
+    if at:                                       # an old tab: compare only with checks made before it
+        prev = [r for r in prev if str(r.get("ts") or "") < at]
     if record:
         try:
             with BULK_LOCK:
@@ -2047,7 +2053,7 @@ def show(c, err, scan=None, record=True):
         apps_lbl.config(text=(apps_lbl.cget("text") + "\n" if apps_lbl.cget("text") else "") + lt,
                         fg=RED if bad else TEXT2)
     try:
-        if auto_watch(c, state["raw"]):
+        if record and auto_watch(c, state["raw"]):          # opening an old tab never changes the watchlist
             toast("Şübhəli sayt nəzarətə alındı · 7 gün sonra yenidən yoxlanacaq", "warn", 4200)
             update_watch_count()
     except Exception:
@@ -2435,7 +2441,14 @@ def recheck_due(force=False):
 
 def check_update(manual=None):
     def job():
-        ver = updater.available()
+        try:
+            ver = updater.available()
+        except Exception as e:                      # a failed check is not "up to date"
+            applog.warn("update", f"yeniləmə yoxlanmadı: {e}")
+            if manual is not None:
+                root.after(0, lambda: manual.winfo_exists() and manual.config(
+                    text=f"⚠ Yeniləmə yoxlanmadı: {str(e)[:80]}", fg=AMBER))
+            return
         if manual is not None:
             root.after(0, lambda: manual.winfo_exists() and manual.config(
                 text=f"⬆ Yeni versiya var: {ver} — yuxarıdakı “Yenilə” düyməsinə basın" if ver else
@@ -2606,7 +2619,7 @@ def show_net(c):
         for r in lk[:3]:
             tag = f"  ⛔ {r['feed']}" if r["feed"] else "  ⛔ malicious" if r["malicious"] else \
                 "  ⛔ əvvəl PHISHING" if r.get("team_bad") else "  ⚠ brend/tələ" if r["bait"] else \
-                f"  ({r['verdict'].split(' ', 1)[-1][:14]})" if r.get("verdict") else ""
+                f"  ({r['verdict'].split(' ', 1)[-1].split(' (')[0]})" if r.get("verdict") else ""
             lines.append(f"{r['domain']} — {r['why'][0]}{tag}")
         if len(lk) > 3:
             lines.append(f"… daha {len(lk) - 3} domen — xəritədə və PDF-də")
@@ -4680,7 +4693,8 @@ def team_links_text(c):
     if not rows:
         return "", False
     bad = any(r["verdict"].startswith("❌") for r in rows)
-    parts = [f"{r['domain']} ({', '.join(r['why'])}; {(r['verdict'] or '?').split(' ', 1)[-1][:18]})" for r in rows[:4]]
+    parts = [f"{r['domain']} ({', '.join(r['why'])}; {(r['verdict'] or '?').split(' ', 1)[-1].split(' (')[0]})"
+             for r in rows[:4]]
     more = f" və daha {len(rows) - 4}" if len(rows) > 4 else ""
     return "🔗  Komanda tarixçəsində bağlı saytlar: " + "  ·  ".join(parts) + more, bad
 
@@ -4787,7 +4801,7 @@ def open_shift_report():
                 path = pdf_report.render_pdf(page, folder / f"MerchantCheck_novbe_{dt.datetime.now():%Y%m%d_%H%M%S}")
                 root.after(0, lambda: (msg.config(text=""), toast("Növbə hesabatı (PDF) hazırdır"), os.startfile(path)))
             except Exception as e:
-                root.after(0, lambda: msg.config(text=f"Alınmadı: {str(e)[:80]}", fg=RED))
+                root.after(0, lambda err=str(e): msg.config(text=f"Alınmadı: {err[:80]}", fg=RED))
         threading.Thread(target=job, daemon=True).start()
 
     def csv_():
@@ -4841,8 +4855,9 @@ def bulk_row(i):
 def bulk_info():
     rows = BULK["rows"]
     done = sum(1 for r in rows if r["status"] not in ("wait", "run"))
-    n = {k: sum(1 for r in rows if r.get("c") and r["c"].verdict.startswith(k)) for k in ("❌", "⚠", "✅")}
-    txt = (f"{done} / {len(rows)} yoxlanıb  ·  ❌ {n['❌']}  ·  ⚠ {n['⚠']}  ·  ✅ {n['✅']}" if rows else
+    n = {k: sum(1 for r in rows if r.get("c") and r["c"].verdict.startswith(k)) for k in ("❌", "⚠", "✅", "❔")}
+    txt = (f"{done} / {len(rows)} yoxlanıb  ·  ❌ {n['❌']}  ·  ⚠ {n['⚠']}  ·  ✅ {n['✅']}"
+           + (f"  ·  ❔ {n['❔']} yoxlanmadı" if n["❔"] else "") if rows else
            "Nəticələr burada görünəcək. Tam nəticəni açmaq üçün iki dəfə klikləyin")
     if BULK["info"] and BULK["info"].winfo_exists():
         BULK["info"].config(text=txt + ("   ·   yoxlanır…" if BULK["running"] else ""))
@@ -4855,7 +4870,8 @@ def bulk_parse(*_):
     if not box or not box.winfo_exists():
         return
     text = box.get("1.0", "end")
-    items, pans = tools.items_from_text(text)
+    st = {}
+    items, pans = tools.items_from_text(text, st)
     if pans:                                              # card numbers are removed from the box at once
         clean, _ = tools.mask_pans(text)
         box.delete("1.0", "end")
@@ -4869,14 +4885,16 @@ def bulk_parse(*_):
             s += ": " + ", ".join(items[:5]) + (" …" if len(items) > 5 else "")
         if pans:
             s += f"   ·   ⚠ {pans} kart nömrəsi silindi"
-        lbl.config(text=s, fg=AMBER if pans else (ABB_LIGHT if items else MUTED))
+        if st.get("skipped"):
+            s += f"   ·   {st['skipped']} sətirdə merchant tapılmadı"
+        lbl.config(text=s, fg=AMBER if pans or st.get("skipped") else (ABB_LIGHT if items else MUTED))
 
 
 def bulk_run():
     if BULK["running"]:
         return
     bulk_parse()
-    items = BULK["items"][:100]
+    items = list(BULK["items"])                    # every merchant, not only the first 100
     if not items:
         return
     ev = threading.Event()
@@ -4902,11 +4920,18 @@ def bulk_run():
             if c is None:
                 r["status"] = "Dayandırıldı" if ev.is_set() else "Sayt tapılmadı"
             else:
-                with BULK_LOCK:
-                    r["rec"] = history.add(c, "[toplu] " + r["item"])
-                r["links"] = tools.team_links(c)
-                auto_watch(c, r["item"])
-                r["c"], r["status"] = c, "done"
+                r["c"], r["status"] = c, "done"          # the verdict is kept even if saving fails below
+                try:
+                    with BULK_LOCK:
+                        r["rec"] = history.add(c, "[toplu] " + r["item"])
+                except Exception as e:
+                    r["status"] = "done"
+                    applog.error(f"Toplu: tarixçəyə yazılmadı: {r['item'][:80]} ({e})", kind="bulk")
+                try:
+                    r["links"] = tools.team_links(c)
+                    auto_watch(c, r["item"])
+                except Exception:
+                    applog.error(f"Toplu: bağlı saytlar / nəzarət alınmadı: {r['item'][:80]}", True, kind="bulk")
         except Exception as e:
             r["status"] = "Xəta: " + str(e)[:40]
             applog.error(f"Toplu yoxlama alınmadı: {r['item'][:80]}", True, kind="bulk")
@@ -4922,7 +4947,8 @@ def bulk_run():
         def fin():
             n = bulk_info()
             applog.info("bulk", f"{len(rows)} merchant · ❌ {n['❌']} · ⚠ {n['⚠']} · ✅ {n['✅']}")
-            toast(f"Toplu yoxlama bitdi · ❌ {n['❌']}  ⚠ {n['⚠']}  ✅ {n['✅']}", "ok", 4500)
+            toast(f"Toplu yoxlama bitdi · ❌ {n['❌']}  ⚠ {n['⚠']}  ✅ {n['✅']}"
+                  + (f"  ❔ {n['❔']}" if n["❔"] else ""), "ok", 4500)
             refresh_side()
             update_watch_count()
             notify("Merchant Check: toplu yoxlama bitdi",

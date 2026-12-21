@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 import history
-from merchant_check import extract_domain, clean_descriptor, registrable, SHARED_NETS, PSP_HOSTS
+from merchant_check import extract_domain, clean_descriptor, registrable, SHARED_NETS, PSP_HOSTS, SINKHOLE_IPS
 
 # ---------------------------------------------------------------- 1 + 19: domains from any text / file
 
@@ -46,22 +46,32 @@ def extract_domains(text):
     return out
 
 
-def items_from_text(text):
-    """A plain list (one merchant per line) keeps names / descriptors; a long text gives only its domains."""
+def items_from_text(text, stats=None):
+    """Decided line by line: a short line is one merchant (domain, name or descriptor); a long line (an e-mail
+    sentence, a ticket) gives only the domains in it. stats (dict) gets 'lines' and 'skipped' counts."""
     text, pans = mask_pans(text)
     lines = [ln.strip(" \t,;") for ln in text.splitlines() if ln.strip(" \t,;")]
-    short_list = lines and len(lines) <= 300 and all(len(ln) <= 70 for ln in lines)
-    items = []
-    if short_list:
-        for ln in lines:
-            if "[kart nömrəsi silindi]" in ln:
-                continue
-            d = extract_domains(ln)
-            it = d[0] if d else clean_descriptor(ln)
-            if it and it.lower() not in (x.lower() for x in items) and re.search(r"[A-Za-z]", it):
-                items.append(it)
-    else:
-        items = extract_domains(text)
+    items, seen, skipped = [], set(), 0
+
+    def put(it):
+        if it and it.lower() not in seen and re.search(r"[A-Za-z]", it):
+            seen.add(it.lower())
+            items.append(it)
+            return True
+        return False
+    for ln in lines:
+        if "[kart nömrəsi silindi]" in ln:
+            skipped += 1
+            continue
+        doms = extract_domains(ln)
+        if len(ln) <= 70 and len(doms) <= 1:
+            got = put(doms[0] if doms else clean_descriptor(ln))
+        else:
+            got = sum(put(d) for d in doms) > 0
+        if not got and not (doms and all(d.lower() in seen for d in doms)):
+            skipped += 1
+    if stats is not None:
+        stats.update(lines=len(lines), skipped=skipped)
     return items, pans
 
 
@@ -96,7 +106,8 @@ def fingerprint(c):
     owner = ((d.get("network") or {}).get("org") or (d.get("network") or {}).get("name") or "").lower()
     ns = " ".join((d.get("dns") or {}).get("NS", [])).lower()
     shared = any(s in owner for s in SHARED_NETS) or "cloudflare" in ns
-    ips = [] if shared else list((d.get("dns") or {}).get("A", []))[:4]
+    # the bank DNS answers every blocked domain with the same sinkhole IP: that IP links nothing
+    ips = [] if shared else [ip for ip in (d.get("dns") or {}).get("A", []) if ip not in SINKHOLE_IPS][:4]
     ids = [i for i in (d.get("tracking_ids") or []) if not i.startswith("GTM-")][:12]   # GTM containers get reused
     emails = [e.lower() for e in (d.get("emails") or []) if not e.lower().split("@")[-1] in NOISE][:6]
     comps = [re.sub(r"\s+", " ", x).strip() for x in (d.get("companies") or [])][:3]
@@ -117,7 +128,8 @@ def team_links(c, records=None, limit=8):
         dom = r.get("domain")
         if not dom or dom == c.domain or registrable(dom) == registrable(c.domain):
             continue
-        rk = {("IP", x) for x in r.get("ips") or []} | {("izləmə kodu", x) for x in r.get("ids") or []} | \
+        rk = {("IP", x) for x in r.get("ips") or [] if x not in SINKHOLE_IPS} | \
+             {("izləmə kodu", x) for x in r.get("ids") or []} | \
              {("email", x) for x in r.get("emails") or []} | {("şirkət", x.lower()) for x in r.get("companies") or []} | \
              {("ödəniş hesabı", x) for x in r.get("pay_ids") or []}
         common = keys & rk

@@ -156,7 +156,8 @@ def build_html(s):
                 rows.append((kind, p["price"], "Bir dəfə", "—", p["src"]))
             else:
                 monthly = f"{p['price']}" if p["period"] == "ay" else (
-                    f"~{p['price'][0]}{p['monthly']:,.2f}" if p.get("monthly") else "—")
+                    f"~{re.match(r'^[^0-9]*', str(p['price'])).group(0).strip()}{p['monthly']:,.2f}"
+                    if p.get("monthly") else "—")                 # the whole currency prefix, or none
                 rows.append(("Abunəlik", p["price"], p["period"] or "—", monthly, p["src"]))
         trs = "".join(f"<tr><td>{e(a)}</td><td><b>{e(b)}</b></td><td>{e(c)}</td><td><b>{e(d)}</b></td>"
                       f"<td class='src'>{e(f)}</td></tr>" for a, b, c, d, f in rows)

@@ -11,7 +11,7 @@ Mastercard / Visa-dan gələn merchant və ya saytın **real**, yoxsa **phishing
 - Yeni versiya çıxanda eyni faylı yenidən açmaq kifayətdir: tarixçə və `config.json` silinmir.
 - `Install.bat` da eyni quraşdırıcını (`Merchant Check Setup.cmd`) işə salır.
 
-**Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING.
+**Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING / ❔ YOXLANMADI.
 
 Kart nömrəsinə oxşayan rəqəm (13–19 rəqəm) yazılsa, proqram yoxlamanı başlatmır.
 
@@ -223,6 +223,9 @@ Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+3
 | 0–29 | ✅ REAL (aşağı risk) |
 | 30–59 | ⚠️ ŞÜBHƏLİ (əlavə yoxlama) |
 | 60+ və ya kart + OTP forması | ❌ PHISHING / FRAUD |
+| risk az, amma sayt açılmadı, phishing bazaları yüklənmədi və ya domen yaşı bilinmir | ❔ YOXLANMADI: REAL sayılmaz, yenidən və ya əl ilə yoxlayın |
+
+Alınmayan yoxlamalar nəticə kartında sarı sətirdə göstərilir. **−20** (köhnə domen) yalnız reputasiya mənbələri cavab verəndə verilir; VAT, LEI və şirkət reyestri uyğunluğu yalnız məlumatdır (0 bal).
 
 **Dispute riski** ayrıca göstərilir (Aşağı / Orta / Yüksək). Abunəlik modelli real merchant ✅ REAL ola bilər, amma müştəri şikayətləri ("bu əməliyyatı tanımıram") çox olar. Bu fraud deyil, subscription dispute-dur.
 

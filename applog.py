@@ -47,6 +47,12 @@ def _mask(text):
     return _PAN.sub(one, str(text))
 
 
+def _csv_safe(v):
+    """A cell that Excel would run as a formula (=, +, -, @) gets a leading apostrophe."""
+    s = "" if v is None else str(v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
 def setup():
     if _READY["on"]:
         return
@@ -263,7 +269,8 @@ def export(fmt, errors_only=False, folder=None):
             w = csv.writer(f, delimiter=";")
             w.writerow(["Vaxt", "Səviyyə", "Növ", "Məlumat", "Texniki detal"])
             for r in rows:
-                w.writerow([r["ts"], lv.get(r["level"], r["level"]), r["kind"], r["text"], r["detail"].rstrip()])
+                w.writerow([_csv_safe(x) for x in (r["ts"], lv.get(r["level"], r["level"]), r["kind"], r["text"],
+                                                     r["detail"].rstrip())])
         return path, len(rows)
     if fmt == "json":
         path = base.with_suffix(".json")

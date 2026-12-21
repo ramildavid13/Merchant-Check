@@ -194,6 +194,14 @@ def when(rec):
         return str(rec.get("ts") or "")
 
 
+def csv_safe(v):
+    """A cell that Excel would run as a formula (=, +, -, @, tab, CR) gets a leading apostrophe."""
+    if isinstance(v, (int, float)):
+        return v
+    s = "" if v is None else str(v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
 def export_csv(records, folder=None):
     """Write the records to a CSV (opens in Excel). Returns the path."""
     folder = Path(folder) if folder else Path.home() / "Downloads" / "Merchant Reports"
@@ -204,6 +212,7 @@ def export_csv(records, folder=None):
         w.writerow(["Tarix", "Yoxlayan", "Daxil edilən", "Domen", "Nəticə", "Score", "Dispute riski",
                     "PSP", "Abunəlik", "Əsas səbəblər"])
         for r in records:
-            w.writerow([when(r), r.get("user"), r.get("input"), r.get("domain"), r.get("verdict"), r.get("score"),
-                        r.get("dispute"), r.get("psp"), r.get("subscription"), " | ".join(r.get("reasons", []))])
+            w.writerow([csv_safe(x) for x in (
+                when(r), r.get("user"), r.get("input"), r.get("domain"), r.get("verdict"), r.get("score"),
+                r.get("dispute"), r.get("psp"), r.get("subscription"), " | ".join(r.get("reasons", [])))])
     return path

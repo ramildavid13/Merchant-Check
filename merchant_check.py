@@ -102,11 +102,20 @@ BRANDS = {
     "million": ["million.az"], "goldenpay": ["goldenpay.az"], "azericard": ["azericard.com"],
     "visa": ["visa.com"], "mastercard": ["mastercard.com"], "egov": ["e-gov.az"],
     "asan": ["asan.gov.az"], "taxes": ["taxes.gov.az"], "azerpost": ["azerpost.az"],
-    "amazon": ["amazon.com"], "aliexpress": ["aliexpress.com"], "temu": ["temu.com"],
-    "paypal": ["paypal.com"], "apple": ["apple.com"], "icloud": ["icloud.com"],
-    "booking": ["booking.com"], "wildberries": ["wildberries.ru"], "tapaz": ["tap.az"],
-    "olx": ["olx.com"], "dhl": ["dhl.com"], "fedex": ["fedex.com"], "ups": ["ups.com"],
+    "amazon": ["amazon.com", "amazon.de", "amazon.co.uk", "amazon.fr", "amazon.it", "amazon.es", "amazon.nl",
+               "amazon.pl", "amazon.se", "amazon.com.tr", "amazon.ca", "amazon.com.mx", "amazon.com.br", "amazon.in",
+               "amazon.co.jp", "amazon.com.au", "amazon.ae", "amazon.sa", "amazon.sg", "amazon.com.be", "amazon.eg"],
+    "aliexpress": ["aliexpress.com", "aliexpress.ru", "aliexpress.us"], "temu": ["temu.com"],
+    "paypal": ["paypal.com", "paypal.me"], "apple": ["apple.com"], "icloud": ["icloud.com"],
+    "booking": ["booking.com"], "wildberries": ["wildberries.ru", "wildberries.by", "wildberries.kz", "wildberries.am",
+                                                 "wildberries.uz", "wb.ru"], "tapaz": ["tap.az"],
+    "olx": ["olx.com", "olx.pl", "olx.ua", "olx.kz", "olx.uz", "olx.ro", "olx.pt", "olx.bg", "olx.in", "olx.com.br"],
+    "dhl": ["dhl.com", "dhl.de"], "fedex": ["fedex.com"], "ups": ["ups.com"],
 }
+# names that are also ordinary words or parts of words ("booking" ~ "cooking", "apple" in "pineapple"):
+# only an exact word in the domain counts for them, no "one letter away" or "inside a word" rule
+COMMON_WORD_BRANDS = {"booking", "apple", "million", "asan", "taxes", "yelo", "ups", "olx", "dhl", "visa", "abb",
+                      "temu", "m10", "egov", "icloud", "tapaz", "fedex", "azerpost", "unibank"}
 BAIT_WORDS = {"secure", "verify", "verification", "login", "signin", "account", "update",
               "bonus", "gift", "hediyye", "prize", "refund", "support", "pay", "payment",
               "wallet", "3ds", "otp", "confirm", "cerime", "fine", "delivery", "track"}
@@ -224,10 +233,55 @@ PSP_WORDS = re.compile(r"\b(stripe|solidgate|paddle|adyen|braintree|primer|charg
                        r"checkout\.com|unlimint|ecommpay|nuvei|rapyd)\b", re.I)
 THREEDS_CODE = re.compile(r"3-?d[\s-]?secure|threeds|three_d_secure|\b3ds2?\b|cardinalcommerce|songbird", re.I)
 
-CARD_FIELD = re.compile(r"(cc-?number|card-?number|cardnumber|card_number|cardno|\bpan\b|kart.?n(o|ömrə))", re.I)
-CVV_FIELD = re.compile(r"\b(cvv2?|cvc2?|cc-csc|csc|security.?code)\b", re.I)
-OTP_FIELD = re.compile(r"\b(otp|one.?time|sms.?(code|kod)|verification.?code|3ds|təsdiq.?kodu)\b", re.I)
-PIN_FIELD = re.compile(r"\bpin(code)?\b", re.I)
+# card / OTP / PIN fields, matched on field names split into words (otpCode / otp_code / one-time-code -> "otp code", "one time code")
+CARD_W = re.compile(r"\b(cc ?num(ber)?|card ?(number|num|no)|cardnumber|cardno|pan|kart ?n(o|ömrə)|credit ?card)\b")
+CVV_W = re.compile(r"\b(cvv2?|cvc2?|cc ?csc|csc|cvn|security ?code|card ?code|card ?verification)\b")
+OTP_W = re.compile(r"\b(otp|one ?time ?(code|password|pin|passcode)|sms ?(code|kod|kodu)|verification ?code|"
+                   r"confirm(ation)? ?code|3ds ?code|təsdiq ?kodu|secure ?code)\b")
+PIN_W = re.compile(r"\b(pin|pin ?code|pincode|card ?pin|atm ?pin)\b")
+ADDRESS_W = re.compile(r"\b(address|street|city|state|district|landmark|postal|postcode|zip|country|shipping|"
+                       r"billing ?address|delivery)\b")
+LOGIN_W = re.compile(r"\b(password|passwd|pwd|login|username|user ?name|iban|account ?number)\b")
+_SKIP_TYPES = {"radio", "checkbox", "hidden", "submit", "button", "image", "reset", "file", "color", "range"}
+
+
+def _field_words(v):
+    v = re.sub(r"([a-z])([A-Z0-9])", r"\1 \2", v or "")
+    v = re.sub(r"([0-9])([a-zA-Z])", r"\1 \2", v)
+    return re.sub(r"[_\-.\[\]:/]+", " ", v).lower().strip()
+
+
+def form_fields(page):
+    """What the page's input fields ask for, from their name, id, autocomplete and placeholder only
+    (not their value, not radio / checkbox options, not hidden fields). Returns a dict of booleans."""
+    out = dict(card=False, cvv=False, otp=False, pin=False, password=False, login=False, address=False)
+    pins = []
+    for tag in re.findall(r"<input\b[^>]{0,2000}>", page or "", re.I):
+        typ = (re.search(r"\btype\s*=\s*[\"']?([\w-]+)", tag, re.I) or [None, "text"])[1].lower()
+        if typ in _SKIP_TYPES:
+            continue
+        if typ == "password":
+            out["password"] = True
+        words = " ".join(_field_words(m.group(2)) for m in re.finditer(
+            r"\b(name|id|autocomplete|placeholder|aria-label|data-testid)\s*=\s*[\"']([^\"']{0,120})[\"']", tag, re.I))
+        if not words:
+            continue
+        if CARD_W.search(words):
+            out["card"] = True
+        if CVV_W.search(words):
+            out["cvv"] = True
+        if OTP_W.search(words):
+            out["otp"] = True
+        if PIN_W.search(words):
+            pins.append(words)
+        if LOGIN_W.search(words):
+            out["login"] = True
+        if ADDRESS_W.search(words):
+            out["address"] = True
+    # "pincode" / "pin code" next to address fields is an Indian postal code, not a card PIN
+    out["pin"] = any(not (re.search(r"pin ?code", w) and out["address"]) for w in pins)
+    out["sensitive"] = any(out[k] for k in ("card", "cvv", "otp", "pin", "password", "login"))
+    return out
 BAIT_TEXT = re.compile(r"(kartınızı təsdiq|verify your card|confirm your card|enter the code sent|"
                        r"sms kod|hədiyyə|cərimə|your account (has been|is) (suspended|blocked)|"
                        r"çatdırılma haqqı|delivery fee|claim your (prize|reward|bonus))", re.I)
@@ -317,7 +371,7 @@ OFFICIAL_SITES = {  # brand -> official domains (favicon + content check)
 BRAND_TEXT = re.compile(
     r"(abb[\s\-]?bank|kapital[\s\-]?bank|birbank|pasha[\s\-]?bank|leobank|unibank|xalq[\s\-]?bank|"
     r"bank[\s\-]?respublika|access[\s\-]?bank|yelo[\s\-]?bank|azericard|goldenpay|e-gov\.az|asan[\s\-]?xidmət|"
-    r"azərpoçt|azerpost|visa secure|verified by visa|mastercard id check|mastercard securecode|identity check)",
+    r"azərpoçt|azerpost)",                 # 3-D Secure phrases live in THREEDS_TEXT only (no double count)
     re.I)
 THREEDS_TEXT = re.compile(r"(visa secure|verified by visa|mastercard id check|mastercard securecode|"
                           r"identity check|3-?d secure)", re.I)
@@ -481,8 +535,51 @@ def _short_id(x):
     return x if len(x) <= 22 else f"{x[:14]}…{x[-5:]}"
 
 
+def strip_code(text, repl=" "):
+    """Removes <script>…</script> and <style>…</style> with a linear scan. The regex '<script.*?</script>' takes
+    seconds on a page with many unclosed <script tags (and freezes the window, the regex holds the GIL)."""
+    text = text or ""
+    low = text.lower()
+    out, i, n = [], 0, len(text)
+    while i < n:
+        js, cs = low.find("<script", i), low.find("<style", i)
+        cands = [x for x in (js, cs) if x >= 0]
+        if not cands:
+            out.append(text[i:])
+            break
+        start = min(cands)
+        out.append(text[i:start])
+        end_tag = "</script>" if start == js else "</style>"
+        end = low.find(end_tag, start)
+        if end < 0:                      # unclosed: the rest is code
+            break
+        out.append(repl)
+        i = end + len(end_tag)
+    return "".join(out)
+
+
+def script_bodies(text):
+    """Contents of inline <script> tags (linear scan, see strip_code)."""
+    text = text or ""
+    low = text.lower()
+    out, i = [], 0
+    while True:
+        start = low.find("<script", i)
+        if start < 0:
+            break
+        gt = low.find(">", start)
+        if gt < 0:
+            break
+        end = low.find("</script>", gt)
+        if end < 0:
+            break
+        out.append(text[gt + 1:end])
+        i = end + 9
+    return out
+
+
 def _plain(html_text):
-    t = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html_text or "", flags=re.S | re.I)
+    t = strip_code(html_text or "")
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
 
 
@@ -1095,6 +1192,26 @@ def rdap_tld_supported(domain):
         return None
 
 
+CHALLENGE_RE = re.compile(r"cf-chl|challenge-platform|just a moment\.\.\.|attention required! \| cloudflare|"
+                          r"ddos-guard|checking your browser|sgcaptcha|_incapsula_resource|px-captcha|"
+                          r"verify you are human", re.I)
+
+
+EDGE_ERROR_RE = re.compile(r'id="main-frame-error"|class="neterror"|chrome-error://|edge-error|'
+                           r"ERR_(?:NAME_NOT_RESOLVED|CONNECTION_\w+|TIMED_OUT|ADDRESS_UNREACHABLE|CERT_\w+|"
+                           r"SSL_\w+|INTERNET_DISCONNECTED|TUNNEL_CONNECTION_FAILED|PROXY_\w+)|"
+                           r"Hmmm\W+can.t reach this page", re.I)
+
+
+def is_challenge(body):
+    return bool(CHALLENGE_RE.search((body or "")[:20000]))
+
+
+def is_error_page(status, body):
+    """HTTP 400+ or a bot-challenge page: not the merchant's own page."""
+    return (status or 0) >= 400 or is_challenge(body)
+
+
 def parse_date(s):
     if not s:
         return None
@@ -1174,7 +1291,7 @@ def public_suffix(host):
 def registrable(host):
     """eTLD+1 by the Public Suffix List: abb-bank.pages.dev, kapitalbank.net.az, shop.co.za."""
     h = (host or "").lower().strip(".")
-    if not h:
+    if not h or is_ip(h):
         return h
     suf = public_suffix(h)
     if h == suf:
@@ -1211,7 +1328,7 @@ def clean_descriptor(text):
     for _ in range(2):                                         # "PAYPAL *GOOGLE *APP" has two prefixes
         t = DESCRIPTOR_PREFIX.sub("", t)
     t = re.sub(r"\b(?:g\.co/helppay#?|apple\.com/bill|itunes\.com/bill)\S*", " ", t, flags=re.I)
-    t = re.sub(r"\+?\d[\d\s().-]{6,}\d", " ", t)                # phone numbers
+    t = re.sub(r"(?<![\w.-])\+?\d[\d\s().-]{6,}\d(?![\w-]|\.\w)", " ", t)   # phone numbers (not shop-12345678.com)
     t = re.sub(r"\s+(?:[A-Z]{2}|[A-Z]{3})\s*$", "", t.strip())    # trailing country code: CY, GBR
     return re.sub(r"\s+", " ", t).strip(" *#-") or (text or "").strip()
 
@@ -1263,8 +1380,49 @@ HIGH_RISK_CATS = {"adult", "gambling", "crypto", "pharma", "dating"}
 MCC_IN_TEXT = re.compile(r"\bmcc\s*[:=#-]?\s*(\d{4})\b|(?<![\d*])(\d{4})(?![\d*])\s*$", re.I)
 
 
+URL_TOKEN = re.compile(r"(?:[a-z][a-z0-9+.-]*://\S+|(?<!\S)[^\s/@]+(?:@[^\s/]+)?\.[a-z0-9-]+(?::\d{1,5})?/\S*)", re.I)
+
+
+def parse_url(text):
+    """A pasted URL: (host, port, path) by the URL rules (user@host, IP hosts, ports); None if there is none.
+    'https://kapitalbank.az@evil-example.com/login' -> ('evil-example.com', None, '/login')."""
+    m = URL_TOKEN.search((text or "").strip())
+    if not m:
+        return None
+    u = m.group(0).rstrip(".,;)")
+    if "://" not in u:
+        u = "http://" + u
+    try:
+        sp = urllib.parse.urlsplit(u)
+        host, port = sp.hostname, sp.port
+    except ValueError:
+        return None
+    if not host or "." not in host and ":" not in host:
+        return None
+    host = host.rstrip(".")
+    if not host.isascii():
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    return host[4:] if host.startswith("www.") else host, port, sp.path or "/"
+
+
+def is_ip(host):
+    try:
+        import ipaddress
+        ipaddress.ip_address((host or "").strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def extract_domain(text):
-    """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped."""
+    """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped.
+    A pasted URL is read by the URL rules: the host after 'user@', IP hosts, and never a file name from the path."""
+    pu = parse_url(text or "")
+    if pu and (is_ip(pu[0]) or "://" in text or "@" in text.split("/")[0] or pu[1]):
+        return pu[0]
     t = text.strip().lower()
     if not re.match(r"^[a-z]+://", t):
         t = clean_descriptor(text).lower()
@@ -1314,10 +1472,14 @@ class Check:
 
     def __init__(self, raw):
         self.raw = raw
-        mm = MCC_IN_TEXT.search(raw or "")
+        pu = parse_url(raw or "")
+        self.port = pu[1] if pu else None
+        self.path = pu[2] if pu and pu[2] not in ("", "/") else None      # exact page of a pasted URL
+        mm = MCC_IN_TEXT.search(URL_TOKEN.sub(" ", raw or ""))             # never a number from the URL path
         self.mcc = (mm.group(1) or (mm.group(2) if mm.group(2) in MCC_MAP else None)) if mm else None
         if self.mcc:
-            raw = MCC_IN_TEXT.sub(" ", raw).strip()
+            raw = MCC_IN_TEXT.sub(" ", raw, count=1).strip() if not pu else re.sub(
+                r"\bmcc\s*[:=#-]?\s*\d{4}\b|(?<=\s)\d{4}\s*$", " ", raw, flags=re.I).strip()
         self.domain = extract_domain(raw)
         self.findings = []          # (points, text)
         self.rows = {}              # table rows: name -> (result, points)
@@ -1553,6 +1715,9 @@ class Check:
     # --- 5. typosquatting / brand
     def brand(self):
         d = registrable(self.domain)
+        suffix = public_suffix(self.domain)
+        host_labels = self.domain.lower()[:-len(suffix) - 1].split(".") if self.domain.lower() != suffix else []
+        sub_labels = [x for x in host_labels[:-1] if x not in ("www", "m")]     # kapitalbank.az.secure-login.com
         label = d.split(".")[0]
         tld = d.split(".")[-1]
         shown = label
@@ -1567,16 +1732,22 @@ class Check:
                 shown, label = uni, skel
         norm = label.replace("rn", "m").replace("vv", "w").replace("0", "o").replace("1", "l")
         tokens = [t for t in re.split(r"[^a-z0-9]", label) if t]
-        found = []
+        sub_tokens = [t for x in sub_labels for t in re.split(r"[^a-z0-9]", x) if t]
+        found, swapped = [], []
         for b, official in BRANDS.items():
             if d in official:
                 self.data["is_official_brand"] = b
                 continue
-            hit = False
-            if b in tokens or (len(b) >= 5 and (b in label.replace("-", "") or b in norm.replace("-", ""))):
-                hit = True
-            elif len(b) >= 5 and any(levenshtein(t, b) == 1 for t in tokens + [norm.replace("-", "")]):
-                hit = True
+            plain_hit = b in tokens or b in sub_tokens or any(x.replace("-", "") == b for x in sub_labels)
+            hit = plain_hit
+            if not hit and b not in COMMON_WORD_BRANDS and len(b) >= 5:
+                if b in label.replace("-", "") or any(b in x.replace("-", "") for x in sub_labels):
+                    hit = True
+                elif any(levenshtein(t, b) == 1 for t in tokens + sub_tokens + [label.replace("-", "")]):
+                    hit = True
+                elif b in norm.replace("-", ""):              # only after a letter swap: rn -> m, 0 -> o …
+                    hit = True
+                    swapped.append(b)
             if hit:
                 found.append(b)
         pts = 0
@@ -1587,7 +1758,7 @@ class Check:
             txt.append("bənzəyir: " + ", ".join(found))
             if shown != label:                      # the punycode step already gave +20 for the look-alike letters
                 txt.append(f"homoglyph: {shown} → {label}")
-            elif norm != label:
+            elif swapped:                           # the brand appears only after the swap (not "returns" -> "retums")
                 pts += 20
                 self.add(20, f"Hərf əvəzlənməsi (typosquatting): `{label}` → `{norm}`")
         bait = [w for w in tokens if w in BAIT_WORDS]
@@ -1600,21 +1771,52 @@ class Check:
         self.rows["Brend təqlidi / TLD"] = ("; ".join(txt) or "brend təqlidi tapılmadı", pts)
 
     # --- 6. page content (static HTML only)
+    def _fetch(self, path="/"):
+        """The page over https, then http. Returns (status, final_url, body)."""
+        host = self.domain + (f":{self.port}" if getattr(self, "port", None) else "")
+        try:
+            return http_get(f"https://{host}{path}")
+        except Exception as e:
+            try:
+                return http_get(f"http://{host}{path}")
+            except Exception:
+                raise e from None
+
     def content(self):
-        url = f"https://{self.domain}/"
         if self._blocked():
             self.failed.append("Sayt açılmadı (sinkhole)")
             self.rows["Saytın məzmunu"] = ("bankın DNS qoruması bloklayıb, məzmun yoxlanmadı", 0)
             return
         try:
-            status, final, body = http_get(url)
+            status, final, body = self._fetch("/")
         except Exception as e:
+            status, final, body, err = None, None, "", e
+        exact = None
+        if getattr(self, "path", None):             # a pasted URL: phishing often sits on one page of a hacked site
             try:
-                status, final, body = http_get(f"http://{self.domain}/")
+                exact = self._fetch(self.path)
             except Exception:
-                self.failed.append(f"Sayt açılmadı ({e}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
-                self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
-                return
+                exact = None
+        if status is None and not exact:
+            self.failed.append(f"Sayt açılmadı ({err}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
+            self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
+            return
+        if status is None:
+            status, final, body = exact
+            exact = None
+        if is_error_page(status, body) and not (exact and not is_error_page(exact[0], exact[2])):
+            # an error or bot-challenge page is not the merchant's page: "not checked", never "clean"
+            self.data["final_url"] = final
+            self.data["error_status"] = status
+            self.failed.append(f"Saytın səhifəsi alınmadı (HTTP {status}"
+                               f"{', bot qoruması' if is_challenge(body) else ''}) — məzmun yoxlanmadı")
+            self.rows["Saytın məzmunu"] = (f"HTTP {status}: xəta / bot qoruması səhifəsi, məzmun yoxlanmadı", 0)
+            if is_challenge(body):
+                self.notes.append("Sayt bot qorumasına görə skriptə məzmunu göstərmədi — brauzerdə əl ilə baxın.")
+            return
+        if exact and not is_error_page(exact[0], exact[2]):
+            self.data["exact_url"] = exact[1]
+            body = exact[2] + "\n" + (body if not is_error_page(status, body) else "")
         self.data["final_url"] = final
         self.data["html"] = body
         final_host = urllib.parse.urlparse(final).hostname or ""
@@ -1630,13 +1832,8 @@ class Check:
             txt.append(f"yönləndirmə → {final_host}")
 
         # forms
-        inputs = re.findall(r"<input\b[^>]*>", body, re.I)
-        attrs = " ".join(inputs)
-        has_card = bool(CARD_FIELD.search(attrs))
-        has_cvv = bool(CVV_FIELD.search(attrs))
-        has_otp = bool(OTP_FIELD.search(attrs))
-        has_pin = bool(PIN_FIELD.search(attrs))
-        has_pwd = 'type="password"' in attrs.lower() or "type='password'" in attrs.lower()
+        ff = form_fields(body)
+        has_card, has_cvv, has_otp, has_pin, has_pwd = ff["card"], ff["cvv"], ff["otp"], ff["pin"], ff["password"]
         counted = self.data.setdefault("counted", set())
         if has_card and (has_otp or has_pin or has_cvv and has_otp):
             pts += 40
@@ -1673,7 +1870,7 @@ class Check:
                     legal_text += "\n" + re.sub(r"<[^>]+>", " ", b)
             except Exception:
                 pass
-        plain = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.S | re.I)
+        plain = strip_code(body)
         plain = html.unescape(re.sub(r"<[^>]+>", " ", plain))
         all_text = plain + "\n" + html.unescape(legal_text)
         self.data["legal_text"] = re.sub(r"\s+", " ", html.unescape(legal_text))
@@ -1749,8 +1946,7 @@ class Check:
         if not pages:
             self.deep["Saytın səhifələri"] = (f"{len(cand)} səhifə açılmadı", 0)
             return
-        extra = "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ",
-                                                                         b, flags=re.S | re.I))) for _, b in pages)
+        extra = "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", strip_code(b))) for _, b in pages)
         raw = "\n".join(b for _, b in pages)
         d = self.data
         d["all_text"] = (d.get("all_text") or "") + "\n" + extra
@@ -1782,7 +1978,7 @@ class Check:
     def render(self):
         from concurrent.futures import ThreadPoolExecutor
         import tempfile
-        url = self.data.get("final_url") or f"https://{self.domain}/"
+        url = self.data.get("exact_url") or self.data.get("final_url") or f"https://{self.domain}/"
         if self._blocked():
             self.data["render_note"] = "bankın DNS qoruması bloklayıb — render edilmədi"
             return
@@ -1811,17 +2007,19 @@ class Check:
             self.failed.append(f"Tam səhifə render ({e})")
         if not dom or len(dom) < 200:
             return
+        if EDGE_ERROR_RE.search(dom[:30000]) or is_challenge(dom):
+            # Edge's own "can't reach this page" screen or a bot challenge: not the site's content
+            self.failed.append("Tam səhifə render: Edge saytı aça bilmədi və ya bot qoruması göstərildi")
+            self.data.pop("screenshot", None)
+            return
         self.data["dom"] = dom
         self._scan_dom(dom, "ana səhifə")
 
     def _scan_dom(self, dom, where):
         """Checks a JavaScript-rendered page; adds only what the static check did not already count."""
         counted = self.data.setdefault("counted", set())
-        inputs = " ".join(re.findall(r"<input\b[^>]*>", dom, re.I))
-        has_card = bool(CARD_FIELD.search(inputs))
-        has_cvv = bool(CVV_FIELD.search(inputs))
-        has_otp = bool(OTP_FIELD.search(inputs))
-        has_pin = bool(PIN_FIELD.search(inputs))
+        ff = form_fields(dom)
+        has_card, has_cvv, has_otp, has_pin = ff["card"], ff["cvv"], ff["otp"], ff["pin"]
         if has_card and (has_otp or has_pin) and "card_otp" not in counted:
             counted.add("card_otp")
             self.add(40, f"Tam səhifədə ({where}) kart nömrəsi + OTP / PIN forması var (klassik phishing)")
@@ -1834,7 +2032,7 @@ class Check:
         if "apk" not in counted and re.search(r"href=[\"'][^\"']+\.(apk|exe)\b", dom, re.I):
             counted.add("apk")
             self.add(15, f"Tam səhifədə ({where}) APK / EXE yükləmə linki var")
-        if "pwd" not in counted and re.search(r"type=[\"']password", inputs, re.I) \
+        if "pwd" not in counted and ff["password"] \
                 and self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30:
             counted.add("pwd")
             self.add(10, "Brend təqlid edən saytda login/parol forması var")
@@ -1998,12 +2196,12 @@ class Check:
             return
         pts, txt = 0, []
         title = self.data.get("title", "")
-        plain = re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ", page,
-                                               flags=re.S | re.I))
+        plain = re.sub(r"<[^>]+>", " ", strip_code(page))
         brand_counted = self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30
         m_title = BRAND_TEXT.search(title)
         m_text = BRAND_TEXT.search(plain)
-        has_form = bool(re.search(r"<input\b[^>]*(card|cvv|cvc|otp|sms|pin|password|login|iban|pan)", page, re.I))
+        ff = form_fields(page)
+        has_form = ff["sensitive"]
         if m_title and not brand_counted:
             pts += 30
             self.add(30, f"Səhifə başlığında bank / scheme adı var, domen rəsmi deyil: \"{m_title.group(0)}\"")
@@ -2015,7 +2213,7 @@ class Check:
         elif m_text:
             txt.append(f"mətndə adı keçir: {m_text.group(0)} (forma yoxdur — zəif siqnal)")
         m3 = THREEDS_TEXT.search(plain)
-        if m3 and has_form:
+        if m3 and (ff["otp"] or ff["password"]):        # a 3-D Secure page asks for a code or password
             pts += 30
             self.add(30, f"Sayt 3-D Secure (\"{m3.group(0)}\") səhifəsini təqlid edir — real merchant 3DS səhifəsini "
                          f"öz domenində göstərmir")
@@ -2043,8 +2241,7 @@ class Check:
         if not page.strip():
             return
         pts, txt = 0, []
-        plain = re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ", page,
-                                               flags=re.S | re.I))
+        plain = re.sub(r"<[^>]+>", " ", strip_code(page))
         age = self.data.get("age_days")
         young = age is not None and age < 180
         discounts = DISCOUNT_RE.findall(plain)
@@ -2200,7 +2397,7 @@ class Check:
         pages = d.get("pay_pages") or [(base, d.get("html", "")), (base, d.get("dom", ""))]
         plans, found_by = [], []
         # 3) data embedded in the page: __NEXT_DATA__, __NUXT__, initial state, JSON-LD, inline config
-        inline = "\n".join(s for _, b in pages for s in re.findall(r"<script[^>]*>(.*?)</script>", b or "", re.S | re.I))
+        inline = "\n".join(s for _, b in pages for s in script_bodies(b or ""))
         p3 = extract_code_plans(inline, "saytın daxili məlumatı")
         root_ = f"{urllib.parse.urlparse(base).scheme or 'https'}://{urllib.parse.urlparse(base).hostname or self.domain}"
 
@@ -2257,7 +2454,7 @@ class Check:
                 opened.append(path)
                 p2 += extract_prices(_plain(b), f"gizli səhifə {path}")
                 hidden_texts.append(_plain(b))
-                p2 += extract_code_plans("\n".join(re.findall(r"<script[^>]*>(.*?)</script>", b, re.S | re.I)),
+                p2 += extract_code_plans("\n".join(script_bodies(b)),
                                          f"gizli səhifə {path} (daxili məlumat)")
         # 3b) Shopify: subscription "selling plans" in the public product feed
         p3b = []
@@ -2480,7 +2677,7 @@ class Check:
             psp_txt = "PSP tapılmadı (ödəniş forması email və ya qeydiyyatdan sonra açılır)"
         else:
             psp_txt = "statik HTML-də PSP tapılmadı (ödəniş səhifəsi JavaScript ilə açılır — brauzerdə əl ilə yoxlayın)"
-        if self.data.get("own_card_form") and not psps:
+        if self.data.get("own_card_form") and not [n for n in psps if not n.endswith("(kodda adı keçir)")]:
             pts = 20
             self.add(20, "Kart sahələri saytın öz formasındadır, tanınmış PSP tapılmadı")
         self.data["psp"] = sorted(psps)
@@ -2588,8 +2785,8 @@ class Check:
                 self.failed.append(f"App Store axtarışı ({e})")
                 break
             for app in j.get("results", []):
-                su = (app.get("sellerUrl") or "").lower()
-                if d in su or label in app.get("trackName", "").lower().replace(" ", ""):
+                su_host = (urllib.parse.urlsplit(app.get("sellerUrl") or "").hostname or "").lower()
+                if (su_host and registrable(su_host) == d) or label in app.get("trackName", "").lower().replace(" ", ""):
                     found = app
                     break
             if found:
@@ -2609,7 +2806,8 @@ class Check:
                     complaints += 1
         except Exception:
             pass
-        seller_match = d in (found.get("sellerUrl") or "").lower()
+        seller_host = (urllib.parse.urlsplit(found.get("sellerUrl") or "").hostname or "").lower()
+        seller_match = bool(seller_host) and registrable(seller_host) == d and not on_shared_host(self.domain)
         pts = -15 if seller_match else 0
         if seller_match:
             self.add(-15, f"App Store-da rəsmi tətbiq var: \"{found['trackName']}\" (satıcı: {found.get('sellerName')})")
@@ -2658,7 +2856,7 @@ class Check:
                     continue
                 site = re.search(r'aria-label="Website (https?://[^" ]+)', ap)
                 site_host = (urllib.parse.urlparse(site.group(1)).hostname or "") if site else ""
-                official = registrable(site_host) == d if site_host else False
+                official = (registrable(site_host) == d and not on_shared_host(self.domain)) if site_host else False
                 if not official and label not in app_id.lower().split("."):
                     continue
                 name = re.search(r"<title[^>]*>(.*?)( - Apps on Google Play)?</title>", ap, re.S)
@@ -2891,9 +3089,8 @@ class Check:
             return
         d = self.domain
         urls = [f"http://{d}/", f"https://{d}/"]
-        raw = (self.raw or "").strip()
-        if "/" in raw.split("://", 1)[-1] and " " not in raw:      # full URL given: check the exact page too
-            urls.append(raw if "://" in raw else "http://" + raw)
+        if getattr(self, "path", None):        # the exact page too, but only host + path: no query, no user@,
+            urls.append(f"http://{d}{self.path}")     # so no e-mail or token from the pasted URL leaves the bank
         try:
             matches = apikeys.gsb_lookup(urls)
         except Exception as e:
@@ -3072,6 +3269,15 @@ class Check:
             return self.data["js_text"], bundles
 
     # ---------------------------------------------------------------- phishing kit traces
+    def _kit_add(self, points, text):
+        """kit() runs twice (own pages, then Cloudflare / urlscan pages): the same trace is counted once."""
+        keys = self.data.setdefault("kit_keys", set())
+        key = re.sub(r"\W+", " ", str(text)).strip().lower()[:60]
+        if key in keys:
+            return
+        keys.add(key)
+        self.add(points, text)
+
     def kit(self, pages=None):
         d = self.data
         base = d.get("final_url", f"https://{self.domain}/")
@@ -3092,36 +3298,36 @@ class Check:
             found.append(f"Telegram ({label})" if tok else label)
             if form:
                 pts += 40
-                self.add(40, f"Saytın kodu məlumatı birbaşa Telegram-a göndərir ({label}) və saytda {what_form} "
+                self._kit_add(40, f"Saytın kodu məlumatı birbaşa Telegram-a göndərir ({label}) və saytda {what_form} "
                              f"forması var (phishing kit əlaməti: oğurlanan məlumat Telegram-a gedir)")
             else:
                 pts += 15
-                self.add(15, f"Saytın kodu məlumatı brauzerdən birbaşa Telegram-a göndərir ({label}) "
+                self._kit_add(15, f"Saytın kodu məlumatı brauzerdən birbaşa Telegram-a göndərir ({label}) "
                              f"(kiçik mağazalar bundan sifariş bildirişi üçün də istifadə edir)")
         if DISCORD_RE.search(code):
             found.append("Discord webhook")
             p = 40 if form else 15
             pts += p
-            self.add(p, "Saytın kodu məlumatı Discord webhook-a göndərir" +
+            self._kit_add(p, "Saytın kodu məlumatı Discord webhook-a göndərir" +
                      (f" və saytda {what_form} forması var (phishing kit əlaməti)" if form else ""))
         ex = [name for rx, name in EXFIL_SERVICES if re.search(rx, code, re.I)]
         if ex:
             found.append("forma məlumatı xarici servisə: " + ", ".join(ex))
             if form:
                 pts += 25
-                self.add(25, f"{what_form.capitalize()} forması məlumatı öz serverinə yox, xarici servisə göndərir: "
+                self._kit_add(25, f"{what_form.capitalize()} forması məlumatı öz serverinə yox, xarici servisə göndərir: "
                              f"{', '.join(ex)}")
         php = KIT_PHP_RE.search(src)
         if php:
             found.append(f"forma {php.group(1)}.php faylına göndərilir")
             if d.get("own_card_form"):
                 pts += 15
-                self.add(15, f"Kart forması {php.group(1)}.php faylına göndərilir (phishing kit-lərdə tipik ad)")
+                self._kit_add(15, f"Kart forması {php.group(1)}.php faylına göndərilir (phishing kit-lərdə tipik ad)")
         bot = antibot_hit(code)
         if bot:
             found.append(f"antibot / skaner bloklama kodu (\"{bot.group(0)}\")")
             pts += 15
-            self.add(15, f"Saytda bot və təhlükəsizlik skanerlərini bloklayan kod var (\"{bot.group(0)}\") — "
+            self._kit_add(15, f"Saytda bot və təhlükəsizlik skanerlərini bloklayan kod var (\"{bot.group(0)}\") — "
                          f"phishing kit-lərdə tipikdir")
         geo = GEOIP_RE.search(code)
         if geo:
@@ -3129,7 +3335,7 @@ class Check:
         if OPENDIR_RE.search(src):
             found.append("açıq qovluq siyahısı (Index of /)")
             pts += 10
-            self.add(10, "Saytda açıq qovluq siyahısı (Index of /) görünür")
+            self._kit_add(10, "Saytda açıq qovluq siyahısı (Index of /) görünür")
         d["kit"] = found
         self.rows["Phishing kit izləri"] = ("; ".join(found) if found else "tapılmadı", pts)
 
@@ -3427,8 +3633,9 @@ class Check:
                     pts += 10
                     self.add(10, f"Şirkət cəmi {age} gün əvvəl qeydiyyatdan keçib: {info}")
                 elif age is not None and age > 3 * 365:
-                    pts -= 5
-                    self.add(-5, f"Şirkət UK reyestrində {age // 365} ildir aktivdir: {match['name']}")
+                    # proves the company exists, not that it owns this site: information, 0 points
+                    self.notes.append(f"Şirkət UK reyestrində {age // 365} ildir aktivdir: {match['name']} "
+                                      f"(saytın bu şirkətə aid olduğunu sübut etmir)")
             out.append(info + (f", ünvan: {match['address']}" if match["address"] else ""))
             self.data.setdefault("registry", []).append(match)
         self.deep["Şirkət reyestri (UK)"] = ("; ".join(out) or "yoxlanıla bilmədi", pts)
@@ -3502,8 +3709,8 @@ class Check:
                 key = re.sub(r"[^a-z0-9]", "", CO_SUFFIX.sub("", name.lower()))
                 match = bool(key) and any(c and (c in key or key in c) for c in comps)
                 if match or not comps:
-                    pts -= 10
-                    self.add(-10, f"Saytdakı VAT nömrəsi EU VIES-də aktivdir: {cc}{num} — {name or 'ad gizlidir'}")
+                    self.notes.append(f"Saytdakı VAT nömrəsi EU VIES-də aktivdir: {cc}{num} — {name or 'ad gizlidir'} "
+                                      f"(şirkət mövcuddur, saytın sahibi olduğunu sübut etmir; bal verilmədi)")
                     self.data.setdefault("company_cc", []).append("GR" if cc == "EL" else cc)
                     out.append(f"{cc}{num}: aktiv — {name or 'ad gizlidir'}")
                 else:
@@ -3550,8 +3757,8 @@ class Check:
             since = (reg.get("initialRegistrationDate") or "")[:10]
             info = f"{name} ({country}) — LEI {lei_id}, {status.lower()}, qeydiyyat {since}"
             if status == "ACTIVE" and reg_st == "ISSUED":
-                pts -= 5
-                self.add(-5, f"Şirkət beynəlxalq LEI reyestrində aktivdir: {name} ({country})")
+                self.notes.append(f"Şirkət beynəlxalq LEI reyestrində aktivdir: {name} ({country}) "
+                                  f"(saytın sahibi olduğunu sübut etmir; bal verilmədi)")
                 if country:
                     self.data.setdefault("company_cc", []).append(country.upper())
             elif status == "INACTIVE":
@@ -3626,6 +3833,9 @@ class Check:
             self.add(-20, f"Domen {age // 365} ildən çoxdur ki, aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
             s -= 20
+        if any(p >= 30 for p, _ in self.findings):
+            # trust points (old domain, app, popularity) never pull a strong risk finding below its verdict
+            s = max(s, sum(p for p, _ in self.findings if p > 0))
         self.total = s
         strong = any(p >= 40 for p, _ in self.findings)
         if strong or s >= 60:
@@ -4023,6 +4233,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
             run_step(c.linked)
     if cancel is not None and cancel.is_set():
         return None
+    c.checked_at = dt.datetime.now().isoformat(timespec="seconds")
     c.score()
     c.tidy_text()
     return c

@@ -48,24 +48,31 @@ def installed_version():
         return ""
 
 
+class UpdateCheckError(RuntimeError):
+    """The update source could not be read: this is not the same as "up to date"."""
+
+
 def available():
-    """Newer version in the shared folder (or, without one, on GitHub), or None. Never raises."""
+    """Newer version in the shared folder (or, without one, on GitHub), or None when up to date.
+    Raises UpdateCheckError when the source cannot be read."""
     d = update_dir()
     if not d:
         if not _github_on():
             return None
         try:
             remote = _github_version()
-        except Exception:
-            return None
+        except Exception as e:
+            raise UpdateCheckError(f"GitHub oxunmadı: {e}") from None
+        if not remote:
+            raise UpdateCheckError("GitHub-dakı version.txt tanınmadı")
         mine = installed_version()
-        return remote if remote and (not mine or remote > mine) else None
+        return remote if not mine or remote > mine else None
     try:
         remote = (d / "version.txt").read_text(encoding="utf-8-sig").strip()
-        if not (d / SETUP_NAME).exists():
-            return None
-    except OSError:
-        return None
+    except OSError as e:
+        raise UpdateCheckError(f"ortaq qovluq oxunmadı: {e}") from None
+    if not (d / SETUP_NAME).exists():
+        raise UpdateCheckError(f"ortaq qovluqda {SETUP_NAME} yoxdur")
     mine = installed_version()
     return remote if remote and (not mine or remote > mine) else None   # versions look like 2026.12.19-1500
 
@@ -73,19 +80,31 @@ def available():
 def run_update():
     """Copies the shared Setup to TEMP and runs it; the Setup closes this window, installs and reopens the app."""
     d = update_dir()
+    import hashlib
     tmp = Path(tempfile.mkdtemp(prefix="mc_update_")) / SETUP_NAME
     if d:
-        shutil.copyfile(d / SETUP_NAME, tmp)
+        data = (d / SETUP_NAME).read_bytes()
+        try:
+            want = (d / "setup.sha256").read_text(encoding="ascii").strip().lower()
+        except OSError:
+            raise RuntimeError("ortaq qovluqda setup.sha256 yoxdur: Setup yoxlanmadan işə salınmır") from None
     else:                                        # public Setup from GitHub: has no keys, installed keys are kept
         import urllib.request
         import urllib.parse
-        req = urllib.request.Request(GITHUB_RAW + urllib.parse.quote(SETUP_NAME),
-                                     headers={"User-Agent": "MerchantCheck-updater"})
-        with netsafe.open_url(req, timeout=60) as r:
-            data = r.read()
-        if not data.startswith(b"@") or b"##PS-START" not in data:
-            raise RuntimeError("yüklənən fayl Merchant Check Setup deyil")
-        tmp.write_bytes(data)
+
+        def fetch(name, limit):
+            req = urllib.request.Request(GITHUB_RAW + urllib.parse.quote(name),
+                                         headers={"User-Agent": "MerchantCheck-updater"})
+            with netsafe.open_url(req, timeout=60) as r:
+                return r.read(limit)
+        data = fetch(SETUP_NAME, 50_000_000)
+        want = fetch("setup.sha256", 200).decode("ascii", "replace").strip().lower()
+    if not data.startswith(b"@") or b"##PS-START" not in data:
+        raise RuntimeError("yüklənən fayl Merchant Check Setup deyil")
+    if hashlib.sha256(data).hexdigest() != want:
+        # a damaged or half-copied file, or one replaced without its checksum: never run it
+        raise RuntimeError("Setup faylının SHA-256 yoxlaması alınmadı: fayl işə salınmadı")
+    tmp.write_bytes(data)
     # pythonw has no console: the Setup needs real output handles, otherwise PowerShell stops silently
     log = open(tmp.parent / "update_log.txt", "w", encoding="utf-8", errors="replace")
     subprocess.Popen(["cmd", "/c", str(tmp)], cwd=str(tmp.parent), stdin=subprocess.DEVNULL, stdout=log,
