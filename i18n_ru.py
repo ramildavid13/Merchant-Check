@@ -2,6 +2,10 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    "İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla": "Двойной щелчок: сохранённый результат  ·  правый щелчок: проверить снова",
+    "Köhnə nəticəni aç": "Открыть сохранённый результат",
+    "Yoxlama gedir: bitəndən sonra açın": "Идёт проверка: откройте после её окончания",
+    "Bu yoxlamanın tam nəticəsi saxlanmayıb (köhnə qeyd) · yenidən yoxlanır": "Полный результат этой проверки не сохранён (старая запись) · проверяем снова",
     "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816": "напр. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816",
     'aşağı': 'низкий',
     'yüksək': 'высокий',
@@ -323,6 +327,9 @@ EXACT = {
 }
 
 PARTS = {
+    "Saxlanmış nəticə · ": "Сохранённый результат · ",
+    "F5: indi yenidən yoxla": "F5: проверить снова",
+    " yoxlama · qovluq: ": " проверок · папка: ",
     " · tarixçəyə yazılmadı": " · не сохранено в историю",
     "YOXLANMADI — yoxlamalar alınmadı": "НЕ ПРОВЕРЕНО — проверки не удались",
     "əsas yoxlamalar alınmadı": "основные проверки не удались",

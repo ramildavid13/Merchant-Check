@@ -255,6 +255,80 @@ def test_should_have_the_same_keys_in_english_and_russian_tables():
     assert not missing_exact and not missing_parts, (missing_exact[:10], missing_parts[:10])
 
 
+# ---------------------------------------------------------------- saved results (open an old check)
+def _sample_check():
+    import merchant_check as m
+    c = m.Check("lolaspeak.com")
+    c.findings = [(30, "Brend təqlidi"), (-20, "Köhnə domen")]
+    c.rows = {"Domen yaşı": ("9 il", -20), "Brend": ("kapitalbank", 30)}
+    c.failed = ["crt.sh SSL tarixçəsi (timeout)"]
+    c.data = {"html": "x" * 50_000, "feed_hits": [], "age_na": True, "counted": {"card_otp"},
+              "emails": [f"pay {PAN} support@lolaspeak.com"], "dom": "<html>" + "y" * 30_000}
+    c.checked_at = "2026-12-21T18:00:00"
+    c.score()
+    return c
+
+
+def test_should_reopen_a_saved_check_exactly_as_it_was():
+    import importlib
+    import history
+    _fresh_dir()
+    importlib.reload(history)
+    c = _sample_check()
+    rec = history.add(c, "lolaspeak.com")
+    c2 = history.load_result(history.load()[0])
+    assert c2 is not None and rec["result"]
+    for k in ("domain", "verdict", "total", "dispute", "failed", "findings", "rows", "checked_at"):
+        assert getattr(c2, k) == getattr(c, k), k
+    assert c2.data["counted"] == {"card_otp"}                     # sets and tuples keep their type
+    assert c2.data["dom"]                                          # long page text kept only as a short note
+    assert len(c2.data["dom"]) < 100 and len(c2.data["html"]) < 100
+    masked = [(k, netsafe.mask_pans(v)[0]) for k, v in c.summary()["facts"]]   # the only change: card numbers
+    assert c2.summary()["facts"] == masked
+
+
+def test_should_mask_card_numbers_inside_a_saved_result():
+    import gzip
+    import history
+    _fresh_dir()
+    rec = history.add(_sample_check(), "lolaspeak.com")
+    raw = gzip.open(history.results_dir() / rec["result"], "rt", encoding="utf-8").read()
+    assert not netsafe.looks_like_pan(raw)
+
+
+def test_should_refuse_result_names_that_leave_the_results_folder():
+    import history
+    _fresh_dir()
+    for bad in ("../../secrets.json.gz", "C:/Windows/win.ini", "2026-12/../../x.json.gz", "", None):
+        assert history.load_result({"result": bad}) is None, bad
+
+
+def test_should_return_none_for_a_missing_or_damaged_result():
+    import history
+    d = _fresh_dir()
+    assert history.load_result({"result": "2026-12/nothing_here.json.gz"}) is None
+    folder = history.results_dir() / "2026-12"
+    folder.mkdir(parents=True)
+    (folder / "broken.json.gz").write_bytes(b"not gzip")
+    assert history.load_result({"result": "2026-12/broken.json.gz"}) is None
+
+
+def test_should_remove_only_old_screenshots():
+    import history
+    _fresh_dir()
+    folder = history.results_dir() / "2026-01"
+    folder.mkdir(parents=True)
+    old, new, res = folder / "old.png", folder / "new.png", folder / "old.json.gz"
+    for f in (old, new, res):
+        f.write_bytes(b"x")
+    t = time.time() - 200 * 86400
+    os.utime(old, (t, t))
+    os.utime(res, (t, t))
+    history._PRUNED.clear()
+    assert history.prune_results() == 1
+    assert not old.exists() and new.exists() and res.exists()
+
+
 # ---------------------------------------------------------------- the moved script suites
 def _script(name):
     r = subprocess.run([sys.executable, "-I", str(REPO / "tests" / name)], capture_output=True, text=True,

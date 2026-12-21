@@ -2360,7 +2360,8 @@ def build_history(win):
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
     info.pack(side="left")
-    tk.Label(foot_bar, text="Yenidən yoxlamaq üçün iki dəfə klikləyin  ·  sütunlar üçün başlığa sağ klik edin", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    tk.Label(foot_bar, text="İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla",
+             bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
     cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan", "Dispute", "Giriş", "Şirkət", "Əsas səbəb")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
     for col, w in zip(cols, (120, 230, 170, 60, 180, 100, 80, 200, 180, 320)):
@@ -2413,14 +2414,43 @@ def build_history(win):
                                 r.get("psp", ""), r.get("user", ""), r.get("dispute", ""), r.get("input", ""),
                                 ", ".join((r.get("companies") or [])[:2]),
                                 ((r.get("reasons") or [""])[0] or "")[:120]))
-        info.config(text=f"{len(data['shown'])} yoxlama · fayl: {history.history_file()}")
+        info.config(text=f"{len(data['shown'])} yoxlama · qovluq: {history.history_dir()}")
         tree._resort()
 
-    def rerun(_=None):
+    def selected():
         sel = tree.selection()
-        if not sel:
+        return data["shown"][int(sel[0])] if sel else None
+
+    def open_saved(_=None):
+        r = selected()
+        if not r:
             return
-        r = data["shown"][int(sel[0])]
+        if state["busy"]:
+            toast("Yoxlama gedir: bitəndən sonra açın", "warn")
+            return
+        c = history.load_result(r)
+        if c is None:
+            toast("Bu yoxlamanın tam nəticəsi saxlanmayıb (köhnə qeyd) · yenidən yoxlanır", "warn", 3200)
+            rerun()
+            return
+        show_saved(c, r)
+
+    def row_menu(e):
+        iid = tree.identify_row(e.y)
+        if not iid:
+            return
+        tree.selection_set(iid)
+        r = selected()
+        m = PopupMenu(root)
+        m.add_command(label="Köhnə nəticəni aç", icon="open", command=open_saved,
+                      state="normal" if r and r.get("result") else "disabled")
+        m.add_command(label="Yenidən yoxla", icon="refresh", command=rerun)
+        m.tk_popup(e.x_root, e.y_root)
+
+    def rerun(_=None):
+        r = selected()
+        if not r:
+            return
         ph_in(None)
         entry.delete(0, "end")
         entry.insert(0, r.get("domain") or r.get("input"))
@@ -2439,8 +2469,10 @@ def build_history(win):
     tree.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(0, 4))
     sb.pack(side="left", fill="y", pady=(0, 4), padx=(0, 12))
     q.bind("<KeyRelease>", fill)
-    tree.bind("<Double-1>", rerun)
-    tree.bind("<Return>", rerun)
+    tree.bind("<Double-1>", open_saved)
+    tree.bind("<Return>", open_saved)
+    tree.bind("<Button-3>", row_menu)
+    RoundButton(top, text="Yenidən yoxla", icon="refresh", size=9, command=rerun).pack(side="right", padx=(0, 8))
     data["recs"] = history.load()
     data["preset"] = HIST_PRESET.pop("kind", None)
     show_chip()
@@ -3947,6 +3979,19 @@ def tab_add(c, raw):
     TABS["list"] = lst[-8:]
     TABS["active"] = c.domain
     draw_tabs()
+
+
+def show_saved(c, rec):
+    """A saved result from History, as it was on that day (no new check)."""
+    raw = rec.get("input") or c.domain
+    if raw.startswith("[toplu] "):
+        raw = raw[8:]
+    show_page("check")
+    tab_add(c, raw)
+    tab_open(len(TABS["list"]) - 1)
+    who = rec.get("user") or ""
+    timer_lbl.config(text=f"📁  Saxlanmış nəticə · {history.when(rec)}" + (f" · {who}" if who else "")
+                     + "   ·   F5: indi yenidən yoxla", fg=AMBER)
 
 
 def tab_open(i):

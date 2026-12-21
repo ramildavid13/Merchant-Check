@@ -24,8 +24,10 @@ Nəticədən sonra:
 
 Hər yoxlama avtomatik yadda saxlanır.
 - Eyni merchant yenidən yoxlananda nəticənin altında görünür: **"⟲ Əvvəl 2 dəfə yoxlanıb · son: 12.12.2026 14:20 · ✅ REAL · analitik"**. Nəticə dəyişibsə: **"⚠ Nəticə dəyişib: əvvəl ⚠️ → indi ❌"**.
-- **⟲ Tarixçə** düyməsi: bütün yoxlamaların siyahısı (tarix, merchant, nəticə, score, PSP, yoxlayan), axtarış, **Excel-ə çıxar** (CSV, `Downloads\Merchant Reports`). İki dəfə klik: yenidən yoxla.
-- Yalnız merchant / domen və nəticə saxlanır, müştəri məlumatı saxlanmır.
+- **⟲ Tarixçə** düyməsi: bütün yoxlamaların siyahısı (tarix, merchant, nəticə, score, PSP, yoxlayan), axtarış, **Excel-ə çıxar** (CSV, `Downloads\Merchant Reports`).
+- **Köhnə nəticəyə baxmaq:** Tarixçədə sətrə iki dəfə klikləyin. O günkü tam nəticə saytı yenidən yoxlamadan açılır: səbəblər, plitələr, saytın görünüşü, PDF və scheme cavabı. Altda "📁 Saxlanmış nəticə · tarix · analitik" yazılır. Saytı indi yenidən yoxlamaq üçün **Yenidən yoxla** düyməsini, sağ kliki və ya F5-i istifadə edin. Bu imkan bu versiyadan sonrakı yoxlamalar üçün işləyir; köhnə qeydlər yenidən yoxlanır.
+- Tam nəticələr tarixçə ilə eyni qovluqda, `results\` alt qovluğunda saxlanır. Bir yoxlama təxminən 10 KB tutur, saytın şəkli isə təxminən 100 KB. Şəkillər 180 gündən sonra avtomatik silinir, nəticənin özü qalır.
+- Yalnız merchant / domen və nəticə saxlanır, müştəri məlumatı saxlanmır. Mətnlərdəki kart nömrələri saxlanmadan əvvəl silinir. Səhifələrin xam mətni saxlanmır.
 
 **Ortaq qovluq (bütün komanda üçün):** `config.json`-da ortaq qovluğu yazın:
 ```json

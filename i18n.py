@@ -3,6 +3,10 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    "İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla": "Double-click: saved result  ·  right-click: check again",
+    "Köhnə nəticəni aç": "Open saved result",
+    "Yoxlama gedir: bitəndən sonra açın": "A check is running: open it when it ends",
+    "Bu yoxlamanın tam nəticəsi saxlanmayıb (köhnə qeyd) · yenidən yoxlanır": "The full result of this check was not saved (old record) · checking again",
     "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816": "e.g. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816",
     'aşağı': 'low',
     'yüksək': 'high',
@@ -324,6 +328,9 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "Saxlanmış nəticə · ": "Saved result · ",
+    "F5: indi yenidən yoxla": "F5: check again now",
+    " yoxlama · qovluq: ": " checks · folder: ",
     " · tarixçəyə yazılmadı": " · not saved to history",
     "YOXLANMADI — yoxlamalar alınmadı": "NOT CHECKED — checks failed",
     "əsas yoxlamalar alınmadı": "key checks failed",

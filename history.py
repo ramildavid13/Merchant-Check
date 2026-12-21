@@ -119,6 +119,10 @@ def add(c, raw):
         "reasons": [t for _, t in sorted(c.findings, key=lambda x: -abs(x[0]))[:3]],
         "failed": len(getattr(c, "failed", []) or []),
     }
+    try:                                         # the full result card, to open it later without a new check
+        rec["result"] = save_result(c)
+    except Exception:
+        pass
     try:                                         # IP / tracking IDs / e-mails / company: links between merchants
         from tools import fingerprint
         rec.update(fingerprint(c))
@@ -130,7 +134,7 @@ def add(c, raw):
     return rec
 
 
-_TEXT = ("ts", "user", "input", "domain", "verdict", "dispute", "psp", "subscription")
+_TEXT = ("ts", "user", "input", "domain", "verdict", "dispute", "psp", "subscription", "result")
 _LISTS = ("reasons", "ips", "ids", "emails", "companies", "pay_ids")
 
 
@@ -148,6 +152,142 @@ def _clean(r):
             v = r[k]
             r[k] = [str(x) for x in v if x is not None] if isinstance(v, list) else ([] if v is None else [str(v)])
     return r
+
+
+# ---------------------------------------------------------------- full results (open an old check as it was)
+RESULT_MAX_STR = 20_000          # raw page texts (MBs) are not kept: only what the result card shows
+_SAFE_NAME = re.compile(r"^\d{4}-\d{2}/[A-Za-z0-9._-]{1,120}\.json\.gz$")
+
+
+SHOT_KEEP_DAYS = 180             # screenshots (about 100 KB each) are removed after this; the result itself stays
+_PRUNED = []
+
+
+def results_dir():
+    return history_dir() / "results"
+
+
+def prune_results(days=SHOT_KEEP_DAYS):
+    """Removes saved screenshots older than `days` (once per app run). Returns how many were removed."""
+    if _PRUNED:
+        return 0
+    _PRUNED.append(True)
+    n, limit = 0, time.time() - days * 86400
+    try:
+        for f in results_dir().glob("*/*.png"):
+            try:
+                if f.stat().st_mtime < limit:
+                    f.unlink()
+                    n += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return n
+
+
+def _pack(v):
+    """JSON-safe copy; tuples / sets keep their type; long texts and objects that cannot be stored are left out.
+    A card number in any text is masked."""
+    if isinstance(v, str):
+        if len(v) > RESULT_MAX_STR:              # kept as a short note: "was there" still reads as true
+            return f"[saxlanmayıb: {len(v):,} simvol]"
+        return mask_pans(v)[0]
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    if isinstance(v, (list, tuple, set, frozenset)):
+        items = [x for x in (_pack(i) for i in v) if x is not _SKIP]
+        return items if isinstance(v, list) else {"__t" if isinstance(v, tuple) else "__s": items}
+    if isinstance(v, dict):
+        out = {}
+        for k, x in v.items():
+            x = _pack(x)
+            if x is not _SKIP:
+                out[str(k)] = x
+        return out
+    if isinstance(v, (dt.datetime, dt.date)):
+        return {"__d": v.isoformat()}
+    return _SKIP
+
+
+def _unpack(v):
+    if isinstance(v, list):
+        return [_unpack(x) for x in v]
+    if isinstance(v, dict):
+        if set(v) == {"__t"}:
+            return tuple(_unpack(x) for x in v["__t"])
+        if set(v) == {"__s"}:
+            return set(_unpack(x) for x in v["__s"])
+        if set(v) == {"__d"}:
+            try:
+                return dt.datetime.fromisoformat(v["__d"])
+            except (TypeError, ValueError):
+                return None
+        return {k: _unpack(x) for k, x in v.items()}
+    return v
+
+
+class _Skip:
+    pass
+
+
+_SKIP = _Skip()
+
+
+def save_result(c):
+    """Writes the finished check (and its screenshot) next to the history. Returns the name kept in the record."""
+    import gzip
+    import shutil
+    now = dt.datetime.now()
+    sub = now.strftime("%Y-%m")
+    base = re.sub(r"[^A-Za-z0-9.-]", "_", str(c.domain or "x"))[:60]
+    name = f"{now:%Y%m%d_%H%M%S}_{base}_{random.randrange(16**6):06x}"
+    folder = results_dir() / sub
+    folder.mkdir(parents=True, exist_ok=True)
+    state = {k: v for k, v in c.__dict__.items() if not k.startswith("_") and k not in ("cancel",)}
+    state = _pack(state)
+    shot = c.data.get("screenshot")
+    if shot and Path(str(shot)).is_file():
+        shutil.copyfile(str(shot), folder / f"{name}.png")
+        state["data"]["screenshot"] = f"{name}.png"
+    tmp = folder / f"{name}.json.gz.tmp"
+    with gzip.open(tmp, "wt", encoding="utf-8") as f:
+        json.dump({"v": 1, "check": state}, f, ensure_ascii=False)
+    os.replace(tmp, folder / f"{name}.json.gz")
+    prune_results()
+    return f"{sub}/{name}.json.gz"
+
+
+def load_result(rec):
+    """The saved Check of a history record, or None (old record, file removed or unreadable)."""
+    import gzip
+    name = str((rec or {}).get("result") or "")
+    if not _SAFE_NAME.match(name):               # only our own file names: no path from the record is trusted
+        return None
+    p = results_dir() / name
+    try:
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError, EOFError):
+        return None
+    st = doc.get("check") if isinstance(doc, dict) else None
+    if not isinstance(st, dict) or not st.get("domain"):
+        return None
+    from merchant_check import Check
+    c = Check.__new__(Check)
+    c.__dict__.update({"findings": [], "rows": {}, "deep": {}, "failed": [], "notes": [], "data": {},
+                       "dispute_signals": [], "cancel": None, "total": 0, "verdict": "", "dispute": ""})
+    c.__dict__.update(_unpack(st))
+    c._js_lock = threading.Lock()
+    c.findings = [tuple(x) for x in c.findings if isinstance(x, (list, tuple)) and len(x) == 2]
+    c.rows = {k: tuple(v) if isinstance(v, list) else v for k, v in (c.rows or {}).items()}
+    c.deep = {k: tuple(v) if isinstance(v, list) else v for k, v in (c.deep or {}).items()}
+    shot = c.data.get("screenshot")
+    if shot:
+        sp = p.parent / Path(str(shot)).name
+        c.data["screenshot"] = str(sp) if sp.is_file() else None
+    c.saved_from = rec
+    return c
 
 
 def load():
