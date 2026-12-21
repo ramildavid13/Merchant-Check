@@ -160,8 +160,10 @@ def scheme_reply(c, scheme="Mastercard", ref="", analyst=""):
     d = c.data
     v = c.verdict
     fraud, susp = v.startswith("❌"), v.startswith("⚠")
+    unchecked = not fraud and not susp and not v.startswith("✅")
     concl = ("CONFIRMED FRAUD — phishing / fraudulent website" if fraud else
              "SUSPICIOUS — under monitoring, investigation ongoing" if susp else
+             "ASSESSMENT INCOMPLETE — key checks could not be completed, investigation ongoing" if unchecked else
              "LEGITIMATE MERCHANT — no fraud indicators found")
     facts = []
     a = _age_text(d)
@@ -173,9 +175,14 @@ def scheme_reply(c, scheme="Mastercard", ref="", analyst=""):
     for flag, name in (("gsb_bad", "Google Safe Browsing"), ("abusech_bad", "abuse.ch"), ("otx_bad", "AlienVault OTX")):
         if d.get(flag):
             hits.append(name)
-    facts.append(("Listed in threat intelligence feeds: " + ", ".join(dict.fromkeys(hits))) if hits else
-                 "Not listed in public phishing / malware feeds (Phishing.Database, BlockList Project, Google Safe Browsing, "
-                 "URLhaus, ThreatFox)")
+    from merchant_check import rep_answered
+    answered = rep_answered(d)                     # only the sources that really answered for this check
+    if hits:
+        facts.append("Listed in threat intelligence feeds: " + ", ".join(dict.fromkeys(hits)))
+    elif answered:
+        facts.append("Not listed in the threat intelligence sources checked (" + ", ".join(answered) + ")")
+    else:
+        facts.append("Threat intelligence sources could not be checked")
     if "card_otp" in d.get("counted", set()):
         facts.append("The website collects card details together with OTP / PIN codes (credential harvesting)")
     elif d.get("own_card_form"):
@@ -199,11 +206,14 @@ def scheme_reply(c, scheme="Mastercard", ref="", analyst=""):
     if pay.get("psps"):
         facts.append("Payment processor(s) observed: " + ", ".join(n.replace(" (JS kodunda)", "") for n, _, _ in pay["psps"]))
     if fraud:
-        action = ("The merchant URL has been added to our internal blocklist. Cards used at this merchant are being "
-                  "reviewed as potentially compromised and will be blocked / reissued where required.")
+        action = ("We recommend blocking this merchant URL. Cards used at this merchant should be reviewed as "
+                  "potentially compromised and blocked / reissued where required.")
     elif susp:
         action = ("The merchant has been placed under monitoring and a watchlist rule has been set. "
                   "We will update you if further fraud indicators are identified.")
+    elif unchecked:
+        action = ("Our automated checks could not be completed. The merchant will be reviewed manually and "
+                  "we will update you with the outcome.")
     else:
         action = "No further action is required from our side."
     team = "Mastercard Fraud Management team" if scheme == "Mastercard" else "Visa Risk / Fraud team"

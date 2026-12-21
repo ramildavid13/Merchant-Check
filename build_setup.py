@@ -24,12 +24,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TEAM_SETUP = "Merchant Check Setup (komanda).cmd"     # contains keys: never commit (see .gitignore)
-FILES = ["merchant_check.py", "applog.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "tools.py", "qrgen.py", "i18n.py", "i18n_ru.py", "flags.png",
+FILES = ["merchant_check.py", "netsafe.py", "applog.py", "pdf_report.py", "history.py", "watch.py", "updater.py", "cf.py", "apikeys.py", "tools.py", "qrgen.py", "i18n.py", "i18n_ru.py", "flags.png",
          "Merchant Check.pyw",
          "README.md", "TELIMAT.md", "merchant_check.ico",
          "Rubik-Regular.ttf", "Rubik-Medium.ttf", "Rubik-Bold.ttf", "Rubik-OFL.txt",
          "IBMPlexSans-Regular.ttf", "IBMPlexSans-Medium.ttf", "IBMPlexSans-SemiBold.ttf", "IBMPlexMono-Regular.ttf",
-         "IBMPlex-OFL.txt"]
+         "IBMPlex-OFL.txt", "public_suffix_list.txt"]
 
 PS = r'''
 $ErrorActionPreference = "Stop"

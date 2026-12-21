@@ -203,7 +203,8 @@ if LIGHT:
 def make_theme():  # color, tint, label, word
     return {"✅": (GREEN, TINT_G, "REAL", "aşağı risk"),
             "⚠️": (AMBER, TINT_A, "ŞÜBHƏLİ", "əlavə yoxlama lazımdır"),
-            "❌": (RED, TINT_R, "PHISHING", "yüksək risk")}
+            "❌": (RED, TINT_R, "PHISHING", "yüksək risk"),
+            "❔": (TEXT2, CARD2, "YOXLANMADI", "əsas yoxlamalar alınmadı, REAL sayılmaz")}
 
 
 THEME = make_theme()
@@ -1881,7 +1882,8 @@ def show_reasons(c, tint):
     pos = sorted([f for f in c.findings if f[0] > 0], key=lambda x: -x[0])
     neg = sorted([f for f in c.findings if f[0] < 0], key=lambda x: x[0])
     every = pos + neg                            # risks first, then what speaks for the merchant
-    if not every:
+    failed = [str(f) for f in (getattr(c, "failed", None) or [])]
+    if not every and not failed:
         reasons_box.pack_forget()
         return
     top = pos[:3] + neg[:1 if pos else 3] if not pos[:3] or len(pos) < 3 else pos[:3]
@@ -1907,6 +1909,15 @@ def show_reasons(c, tint):
             REASONS["open"] = not REASONS["open"]
             show_reasons(c, tint)
         more.bind("<Button-1>", flip)
+    if failed:                                   # checks that did not run: shown on the card, not only in the log
+        r = tk.Frame(reasons_box, bg=tint)
+        r.pack(fill="x", pady=(4, 1))
+        tk.Label(r, text="!", bg=tint, fg=AMBER, font=(MONO, 9, "bold"), width=4, anchor="e").pack(side="left", anchor="n")
+        txt = (f"{len(failed)} yoxlama alınmadı: " + "; ".join(f.split(" (")[0][:40] for f in failed[:4])
+               + (" …" if len(failed) > 4 else ""))
+        lbl = SelLabel(r, text=txt, bg=tint, fg=AMBER, font=(FM, 10), anchor="w", justify="left", wraplength=820)
+        lbl.pack(side="left", fill="x", padx=(8, 0))
+        Tooltip(lbl, "\n".join(failed))
     reasons_box.pack(fill="x", padx=(12, 16), pady=(0, 10), after=res_row)
 
 

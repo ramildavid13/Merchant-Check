@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import netsafe
 from merchant_check import load_config
 
 APP_DIR = Path(__file__).resolve().parent
@@ -29,7 +30,7 @@ def _github_on():
 def _github_version():
     import urllib.request
     req = urllib.request.Request(GITHUB_RAW + "version.txt", headers={"User-Agent": "MerchantCheck-updater"})
-    with urllib.request.urlopen(req, timeout=8) as r:
+    with netsafe.open_url(req, timeout=8) as r:
         v = r.read(64).decode("utf-8", "replace").strip()
     return v if len(v) == 15 and v[4] == "." and v[10] == "-" else ""
 
@@ -80,7 +81,7 @@ def run_update():
         import urllib.parse
         req = urllib.request.Request(GITHUB_RAW + urllib.parse.quote(SETUP_NAME),
                                      headers={"User-Agent": "MerchantCheck-updater"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with netsafe.open_url(req, timeout=60) as r:
             data = r.read()
         if not data.startswith(b"@") or b"##PS-START" not in data:
             raise RuntimeError("yüklənən fayl Merchant Check Setup deyil")

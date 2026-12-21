@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import netsafe
 from cf import _dpapi
 
 UA = "MerchantCheck/1.0"
@@ -101,7 +102,7 @@ def call(url, headers=None, data=None, json_body=None, timeout=20):
         h["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=body, headers=h, method="POST" if body is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with netsafe.open_url(req, timeout=timeout) as r:
             raw = r.read(5_000_000).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         msg = ""
@@ -126,7 +127,7 @@ def urlscan_dom(uuid):
     """Saved page code of an existing urlscan scan (read only, no new scan)."""
     req = urllib.request.Request(f"https://urlscan.io/dom/{uuid}/", headers={"User-Agent": UA, **urlscan_headers()})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with netsafe.open_url(req, timeout=20) as r:
             return r.read(3_000_000).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         raise APIError(e.code) from None

@@ -71,6 +71,7 @@ def add(c, raw):
         "psp": ", ".join(n for n, _, _ in pay.get("psps", [])) or "",
         "subscription": s.get("sub_text") or "",
         "reasons": [t for _, t in sorted(c.findings, key=lambda x: -abs(x[0]))[:3]],
+        "failed": len(getattr(c, "failed", []) or []),
     }
     try:                                         # IP / tracking IDs / e-mails / company: links between merchants
         from tools import fingerprint

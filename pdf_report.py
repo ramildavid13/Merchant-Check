@@ -16,7 +16,8 @@ EDGE_PATHS = [
     os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
 ]
 THEME = {"✅": ("#16a34a", "#f0fdf4", "REAL"), "⚠️": ("#d97706", "#fffbeb", "ŞÜBHƏLİ"),
-         "❌": ("#dc2626", "#fef2f2", "PHISHING / FRAUD")}
+         "❌": ("#dc2626", "#fef2f2", "PHISHING / FRAUD"),
+         "❔": ("#525252", "#f4f4f4", "YOXLANMADI")}
 
 
 def reports_dir():
@@ -105,7 +106,7 @@ def build_html(s):
     e = html.escape
     key = s["verdict"].split()[0]
     color, tint, label = THEME.get(key, ("#334155", "#f8fafc", s["verdict"]))
-    icon = {"✅": "✓", "⚠️": "!", "❌": "✕"}.get(key, "?")
+    icon = {"✅": "✓", "⚠️": "!", "❌": "✕", "❔": "?"}.get(key, "?")
     risk_word = re.search(r"\((.*?)\)", s["verdict"])
     risk_word = risk_word.group(1) if risk_word else ""
     now = dt.datetime.now().strftime("%d.%m.%Y %H:%M")

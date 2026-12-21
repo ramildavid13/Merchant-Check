@@ -44,6 +44,7 @@ from pathlib import Path
 
 import apikeys
 import cf
+import netsafe
 
 VERSION = "1.0"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -240,8 +241,12 @@ SHARED_HOSTS = ("appspot.com", "web.app", "firebaseapp.com", "vercel.app", "netl
 
 
 def on_shared_host(host):
-    h = (host or "").lower()
-    return any(h != s and h.endswith("." + s) for s in SHARED_HOSTS)
+    """A tenant of a free hosting / app platform (from the list above or the PSL's private section)."""
+    h = (host or "").lower().strip(".")
+    if any(h != s and h.endswith("." + s) for s in SHARED_HOSTS):
+        return True
+    suf = public_suffix(h) if h else ""
+    return bool(suf) and h != suf and suf in _psl().get("private", ())
 
 
 WEAK_BAIT = re.compile(r"hədiyyə|cərimə|çatdırılma haqqı|delivery fee", re.I)   # normal words for real shops
@@ -664,19 +669,40 @@ def cache_dir():
     return d
 
 
-def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000):
-    """Downloads url once per max_age_h hours into the cache; returns the text ('' if unavailable)."""
+def _plausible_list(text, min_lines=50):
+    """A downloaded domain list, not an HTML block / login page answered with HTTP 200."""
+    head = text.lstrip()[:200].lower()
+    if head.startswith("<") or "<html" in head or "<!doctype" in head:
+        return False
+    return sum(1 for ln in text.splitlines() if ln.strip() and not ln.startswith("#")) >= min_lines
+
+
+def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000, min_lines=50):
+    """Downloads url once per max_age_h hours into the cache; returns the text ('' if unavailable).
+    A download that does not look like a list (block page, error page) never replaces the cached copy."""
     p = cache_dir() / name
     fresh = p.exists() and (dt.datetime.now().timestamp() - p.stat().st_mtime) < max_age_h * 3600
     if not fresh:
         try:
             status, _, text = http_get(url, timeout=90, max_bytes=max_bytes)
-            if status == 200 and len(text) > 100:
-                p.write_text(text, encoding="utf-8")
+            if status == 200 and _plausible_list(text, min_lines):
+                tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, p)                      # never a half-written list
                 return text
         except Exception:
             pass
-    return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+    if not p.exists():
+        return ""
+    text = p.read_text(encoding="utf-8", errors="replace")
+    return text if _plausible_list(text, min_lines) else ""
+
+
+def _file_age_days(name):
+    try:
+        return (dt.datetime.now().timestamp() - (cache_dir() / name).stat().st_mtime) / 86400
+    except OSError:
+        return None
 
 
 def _cached_json(name, url, timeout=10, max_age_h=24):
@@ -696,6 +722,9 @@ def _cached_json(name, url, timeout=10, max_age_h=24):
 
 
 _FEED_SETS = {}
+_FEED_STATUS = {}
+_FEED_LOADED = [0.0]
+_FEED_LOCK = threading.Lock()
 _DISPOSABLE = set()
 
 
@@ -707,15 +736,29 @@ def disposable_domains():
     return _DISPOSABLE
 
 
+def feed_status():
+    """{feed name: problem text} — '' when the list is loaded and fresh."""
+    feed_sets()
+    return dict(_FEED_STATUS)
+
+
 def feed_sets():
-    """{feed name: set(domains)} — loaded once per run."""
-    if not _FEED_SETS:
+    """{feed name: set(domains)} — reloaded every 24 hours (a window left open gets the daily update too),
+    and after 5 minutes when a list could not be loaded."""
+    with _FEED_LOCK:
+        age_h = (time.monotonic() - _FEED_LOADED[0]) / 3600
+        empty = not _FEED_SETS or not all(_FEED_SETS.values())
+        if _FEED_SETS and age_h < 24 and not (empty and age_h > 5 / 60):
+            return _FEED_SETS
         try:
             (cache_dir() / "feed_OpenPhish.txt").unlink(missing_ok=True)   # removed list: drop the old copy
         except OSError:
             pass
         for name, url in FEEDS.items():
             text = _cached_text(f"feed_{name}.txt", url)
+            old = _file_age_days(f"feed_{name}.txt")
+            _FEED_STATUS[name] = ("yüklənmədi" if not text else
+                                  f"köhnədir ({old:.0f} gün əvvəl yüklənib)" if old is not None and old > 3 else "")
             s = set()
             for line in text.splitlines():
                 line = line.strip().lower()
@@ -725,7 +768,8 @@ def feed_sets():
                 if host:
                     s.add(host[4:] if host.startswith("www.") else host)
             _FEED_SETS[name] = s
-    return _FEED_SETS
+        _FEED_LOADED[0] = time.monotonic()
+        return _FEED_SETS
 
 
 def favicon_bytes(domain, html_text=None):
@@ -742,8 +786,8 @@ def favicon_bytes(domain, html_text=None):
     for u in urls[:3]:
         try:
             req = urllib.request.Request(u, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=15, context=ssl.create_default_context()) as r:
-                b = r.read(500_000)
+            with netsafe.open_url(req, timeout=15) as r:      # http(s) to a public address only, also on redirects
+                b = netsafe.read_limited(r, 500_000, time.monotonic() + 30)
                 if r.status == 200 and len(b) > 64 and not b.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):
                     return b
         except Exception:
@@ -1004,15 +1048,30 @@ def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000, extra=None)
         headers["Accept"] = accept
     headers.update(extra or {})
     req = urllib.request.Request(url, headers=headers)
-    ctx = ssl.create_default_context()
+    deadline = time.monotonic() + max(timeout, 20) * 2          # whole download, not only each read
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            raw = r.read(max_bytes)
-            charset = r.headers.get_content_charset() or "utf-8"
-            return r.status, r.geturl(), raw.decode(charset, errors="replace")
+        with netsafe.open_url(req, timeout=timeout) as r:
+            raw = netsafe.read_limited(r, max_bytes, deadline)
+            return r.status, r.geturl(), _decode(raw, r.headers)
     except urllib.error.HTTPError as e:
-        body = e.read(200_000).decode("utf-8", errors="replace") if e.fp else ""
+        body = _decode(e.read(200_000), e.headers) if e.fp else ""
         return e.code, url, body
+
+
+def _decode(raw, headers):
+    """Body bytes to text: undoes gzip / deflate, unknown charsets fall back to UTF-8."""
+    enc = ((headers.get("Content-Encoding") if headers else "") or "").lower()
+    if raw[:2] == b"\x1f\x8b" or "gzip" in enc or "deflate" in enc:
+        import zlib
+        try:
+            raw = zlib.decompressobj(zlib.MAX_WBITS | 32).decompress(raw, 20_000_000)
+        except zlib.error:
+            pass
+    charset = (headers.get_content_charset() if headers else None) or "utf-8"
+    try:
+        return raw.decode(charset, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
 
 
 def get_json(url, timeout=TIMEOUT, accept="application/json", extra=None):
@@ -1023,6 +1082,17 @@ def get_json(url, timeout=TIMEOUT, accept="application/json", extra=None):
     if status != 200:
         raise RuntimeError(f"HTTP {status}")
     return json.loads(text)
+
+
+def rdap_tld_supported(domain):
+    """True / False from IANA's RDAP bootstrap list (cached for a week); None when the list is unavailable."""
+    tld = domain.rsplit(".", 1)[-1].lower()
+    try:
+        j = _cached_json("iana_rdap_dns.json", "https://data.iana.org/rdap/dns.json", timeout=15, max_age_h=24 * 7)
+        tlds = {t.lower() for svc in j.get("services", []) for t in (svc[0] if svc else [])}
+        return tld in tlds if tlds else None
+    except Exception:
+        return None
 
 
 def parse_date(s):
@@ -1042,13 +1112,75 @@ def now():
     return dt.datetime.now(dt.timezone.utc)
 
 
+_PSL = {}
+
+
+def _psl():
+    """Public Suffix List shipped with the app (public_suffix_list.txt, including its private section:
+    pages.dev, github.io, vercel.app …). {'rules', 'wild', 'exc', 'private'} sets; empty when the file is missing."""
+    if _PSL:
+        return _PSL
+    rules, wild, exc, private = set(), set(), set(), set()
+    in_private = False
+    try:
+        text = (Path(__file__).resolve().parent / "public_suffix_list.txt").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if "===BEGIN PRIVATE DOMAINS===" in line:
+            in_private = True
+        if not line or line.startswith("//"):
+            continue
+        rule = line.split()[0].lower()
+        forms = {rule}
+        try:
+            forms.add(rule.lstrip("!*.").encode("idna").decode("ascii") if not rule.isascii() else rule.lstrip("!*."))
+        except UnicodeError:
+            pass
+        for f in forms:
+            f = f.lstrip("!").lstrip("*").lstrip(".")
+            if rule.startswith("!"):
+                exc.add(f)
+            elif rule.startswith("*."):
+                wild.add(f)
+            else:
+                rules.add(f)
+                if in_private:
+                    private.add(f)
+    _PSL.update(rules=rules, wild=wild, exc=exc, private=private)
+    return _PSL
+
+
+def public_suffix(host):
+    """The public suffix of host by the PSL algorithm ('' when unknown)."""
+    psl = _psl()
+    labels = host.lower().strip(".").split(".")
+    if not psl.get("rules"):
+        two_level = {"co.uk", "com.az", "org.az", "gov.az", "net.az", "edu.az", "co.za", "com.tr", "com.au", "co.jp",
+                     "com.br", "com.cy"}
+        return ".".join(labels[-2:]) if len(labels) >= 3 and ".".join(labels[-2:]) in two_level else labels[-1]
+    for i in range(len(labels)):                 # longest matching rule wins; exceptions first
+        cand = ".".join(labels[i:])
+        if cand in psl["exc"]:
+            return ".".join(labels[i + 1:])
+        if cand in psl["rules"]:
+            return cand
+        if i + 1 < len(labels) and ".".join(labels[i + 1:]) in psl["wild"]:
+            return cand
+    return labels[-1]                            # default rule "*"
+
+
 def registrable(host):
-    """Very small eTLD+1 guess (enough for comparisons)."""
-    parts = host.lower().strip(".").split(".")
-    two_level = {"co.uk", "com.az", "org.az", "gov.az", "com.tr", "com.au", "co.jp", "com.br", "com.cy"}
-    if len(parts) >= 3 and ".".join(parts[-2:]) in two_level:
-        return ".".join(parts[-3:])
-    return ".".join(parts[-2:])
+    """eTLD+1 by the Public Suffix List: abb-bank.pages.dev, kapitalbank.net.az, shop.co.za."""
+    h = (host or "").lower().strip(".")
+    if not h:
+        return h
+    suf = public_suffix(h)
+    if h == suf:
+        return h
+    labels = h.split(".")
+    return ".".join(labels[-(suf.count(".") + 2):])
 
 
 def levenshtein(a, b):
@@ -1159,6 +1291,24 @@ def extract_domain(text):
 
 # ---------------------------------------------------------------- checks
 
+INCOMPLETE_VERDICT = "❔ YOXLANMADI (əsas yoxlamalar alınmadı)"
+
+
+def incomplete(c):
+    """True when the main checks did not run: the page did not open, the phishing lists did not load, or the
+    domain age is unknown. Such a check must never end as REAL."""
+    d = c.data
+    page_ok = bool((d.get("html") or "").strip() or d.get("dom") or d.get("cf_dom"))
+    feeds_ok = d.get("feed_hits") is not None
+    age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or bool(d.get("age_na"))
+    return not (page_ok and feeds_ok and age_ok)
+
+
+def rep_answered(d):
+    """Reputation sources that really answered for this check (for the -20 bonus and the scheme letter)."""
+    return list(dict.fromkeys(d.get("rep_sources") or []))
+
+
 class Check:
     cancel = None   # threading.Event set by analyze(); stops Edge when the search is cancelled
 
@@ -1211,9 +1361,20 @@ class Check:
     # --- 2. RDAP
     def rdap(self):
         d = registrable(self.domain)
+        if on_shared_host(self.domain):
+            # a tenant of a hosting platform has no registration of its own; the platform's age says nothing
+            self.data["age_na"] = True
+            self.rows["Domen yaşı"] = ("paylaşılan hostinq platformasıdır: saytın öz domen qeydiyyatı yoxdur", 0)
+            return
         try:
             r = get_json(f"https://rdap.org/domain/{d}", accept="application/rdap+json, application/json")
         except Exception as e:
+            if "404" in str(e) and rdap_tld_supported(d) is False:
+                # rdap.org answers 404 for zones without RDAP (.az and others): unknown, not "unregistered"
+                self.failed.append(f"RDAP/WHOIS: .{d.rsplit('.', 1)[-1]} zonasında RDAP yoxdur — domen yaşını əl ilə "
+                                   f"WHOIS-də yoxlayın")
+                self.rows["Domen yaşı"] = ("yoxlanıla bilmədi (bu zonada RDAP yoxdur)", 0)
+                return
             if "404" in str(e):
                 self.rows["Domen yaşı"] = ("domen qeydiyyatda deyil (mövcud deyil və ya silinib)", 0)
                 self.data["unregistered"] = True
@@ -1274,8 +1435,14 @@ class Check:
             infos = socket.getaddrinfo(self.domain, 443, socket.AF_INET, socket.SOCK_STREAM)
             out["A"] = sorted({i[4][0] for i in infos})
             a_ok = True
-        except socket.gaierror:
-            out["A"], a_ok = [], True       # resolver answered: no such host
+        except socket.gaierror as e:
+            # only "no such name" / "no data" mean the host does not exist; a temporary error is a failed check
+            nohost = {getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA") if hasattr(socket, n)} | {11001, 11004}
+            if e.errno in nohost:
+                out["A"], a_ok = [], True
+            else:
+                out["A"], a_ok = [], False
+                self.failed.append(f"DNS A (müvəqqəti xəta: {e})")
         except Exception as e:
             out["A"], a_ok = [], False
             self.failed.append(f"DNS A ({e})")
@@ -1318,7 +1485,7 @@ class Check:
             self.data["tls"] = {"error": "bankın DNS qoruması bloklayıb"}
             return
         try:
-            ctx = ssl.create_default_context()
+            ctx = netsafe.ssl_context()
             with socket.create_connection((self.domain, 443), timeout=15) as s:
                 with ctx.wrap_socket(s, server_hostname=self.domain) as ss:
                     cert = ss.getpeercert()
@@ -1672,33 +1839,65 @@ class Check:
 
     # --- 7. urlscan (search only, never submit)
     def urlscan(self):
-        d = registrable(self.domain)
+        """urlscan.io search (never submits). Search results have no verdicts for anonymous users, so the
+        newest scans of this exact site are opened one by one; a missing verdict is "unknown", not "clean"."""
+        host = self.domain.lower()
+        reg = registrable(host)
         try:
-            j = get_json(f"https://urlscan.io/api/v1/search/?q=domain:{d}&size=50", extra=apikeys.urlscan_headers())
+            j = get_json(f"https://urlscan.io/api/v1/search/?q=page.domain:{urllib.parse.quote(host)}&size=50",
+                         extra=apikeys.urlscan_headers())
         except Exception as e:
             self.failed.append(f"urlscan.io axtarışı ({e})")
             self.rows["Reputasiya (urlscan)"] = ("yoxlanıla bilmədi", 0)
             return
-        res = j.get("results", [])
-        mal = [r for r in res if (r.get("verdicts") or {}).get("malicious")]
-        times = sorted(r["task"]["time"][:10] for r in res if r.get("task", {}).get("time"))
+
+        def own(r):                      # only scans of this site, not of sites that merely loaded it
+            h = ((r.get("page") or {}).get("domain") or "").lower()
+            return h == host or h == reg or h.endswith("." + reg)
+        res = [r for r in j.get("results", []) if own(r)]
+        newest = sorted(res, key=lambda r: (r.get("task") or {}).get("time", ""), reverse=True)
+        known, mal = 0, []
+        for r in newest:
+            v = (r.get("verdicts") or {})
+            if "malicious" in v or "overall" in v:
+                known += 1
+                if v.get("malicious") or (v.get("overall") or {}).get("malicious"):
+                    mal.append(r)
+        if not known:
+            for r in newest[:3]:         # read the full result of the newest scans
+                uid = r.get("_id") or (r.get("task") or {}).get("uuid")
+                if not uid:
+                    continue
+                try:
+                    full = get_json(f"https://urlscan.io/api/v1/result/{uid}/", extra=apikeys.urlscan_headers())
+                except Exception:
+                    continue
+                ov = ((full or {}).get("verdicts") or {}).get("overall") or {}
+                if "malicious" in ov:
+                    known += 1
+                    if ov.get("malicious"):
+                        mal.append(r)
+        times = sorted(r["task"]["time"][:10] for r in res if (r.get("task") or {}).get("time"))
         pts = 0
         if mal:
             pts = 30
             self.add(30, f"urlscan.io-da {len(mal)} skan 'malicious' kimi işarələnib")
-        self.data["urlscan_bad"] = bool(mal)
+        if known:
+            self.data["urlscan_bad"] = bool(mal) or bool(self.data.get("urlscan_bad"))
+            self.data.setdefault("rep_sources", []).append("urlscan.io")
+        elif mal:
+            self.data["urlscan_bad"] = True
         seen = {}
         for r in res:
             pg = r.get("page") or {}
             if pg.get("ip") and pg["ip"] not in SINKHOLE_IPS:
                 seen.setdefault(pg["ip"], pg.get("asnname", ""))
         self.data["urlscan_ips"] = list(seen.items())[:3]
-        self.data["urlscan_scans"] = [r.get("_id") or r["task"].get("uuid") for r in
-                                      sorted(res, key=lambda r: (r.get("task") or {}).get("time", ""), reverse=True)
+        self.data["urlscan_scans"] = [r.get("_id") or r["task"].get("uuid") for r in newest
                                       if (r.get("_id") or (r.get("task") or {}).get("uuid"))][:5]
+        verdict = f"malicious: {len(mal)}" if known else "malicious: naməlum (nəticə verilmədi)"
         self.rows["Reputasiya (urlscan)"] = (
-            f"{j.get('total', 0)} köhnə skan" + (f", ilk: {times[0]}" if times else "") +
-            f", malicious: {len(mal)}", pts)
+            f"{len(res)} köhnə skan" + (f", ilk: {times[0]}" if times else "") + f", {verdict}", pts)
 
     # ------------------------------------------------------------ v2 checks
 
@@ -1720,11 +1919,15 @@ class Check:
             self.failed.append("Phishing bazaları yüklənmədi (internet / proxy)")
             self.rows["Phishing bazaları"] = ("yüklənmədi", 0)
             return
+        for n, st in feed_status().items():
+            if st:
+                self.failed.append(f"Phishing bazası {n}: {st}")
         host = self.domain.lower()
         reg = registrable(host)
         hits = [n for n, s in sets.items() if host in s or reg in s]
         sizes = ", ".join(f"{n}: {len(s):,}" for n, s in sets.items() if s)
         self.data["feed_hits"] = hits
+        self.data.setdefault("rep_sources", []).extend(n for n, st in sets.items() if st)
         if hits:
             self.add(60, f"Domen açıq phishing bazalarında var: {', '.join(hits)}")
             self.rows["Phishing bazaları"] = (f"TAPILDI: {', '.join(hits)} ({sizes} domen)", 60)
@@ -2510,7 +2713,9 @@ class Check:
             bucket = int(r.get("bucket") or 0)
         except ValueError:
             bucket = 0
-        if r.get("rank") or (bucket and bucket <= 100_000):
+        if (r.get("rank") or (bucket and bucket <= 100_000)) and on_shared_host(self.domain):
+            self.notes.append("Cloudflare Radar reytinqi platformanındır (paylaşılan hostinq), bal verilmədi.")
+        elif r.get("rank") or (bucket and bucket <= 100_000):
             if not bad:
                 pts -= 10
                 self.add(-10, f"Cloudflare Radar: dünyanın ən populyar {r.get('rank') or bucket:,} saytı arasındadır")
@@ -2531,6 +2736,8 @@ class Check:
         except Exception as e:
             self.failed.append(f"Cloudflare URL Scanner axtarışı ({str(e)[:70]})")
             old = []
+        me = self.domain.lower().removeprefix("www.")
+        old = [s_ for s_ in old if (s_.get("host") or "").removeprefix("www.") == me]   # only scans of this exact site
         fresh = [s for s in old if s["time"] and (now() - parse_date(s["time"])).days <= 7] if old else []
         sid, how = (fresh[0]["id"], "son 7 gündəki skan") if fresh else (None, "")
         why_none = "sayt şübhəli görünmədi, yeni skan göndərilmədi"
@@ -2635,6 +2842,7 @@ class Check:
                     self.add(30, "Domen blok siyahısındadır: " + ", ".join(listed))
             if not n and not listed:
                 parts.append("URLhaus: tapılmadı")
+            self.data.setdefault("rep_sources", []).append("URLhaus")
         except Exception as e:
             self.failed.append(f"URLhaus ({e})"[:120])
         try:
@@ -2654,6 +2862,8 @@ class Check:
                 self.add(40, "ThreatFox bazasında bu domen təhdid göstəricisi (IOC) kimi qeydə alınıb: " + "; ".join(kinds))
             else:
                 parts.append("ThreatFox: tapılmadı")
+            if isinstance(j, dict) and j.get("query_status") in ("ok", "no_result"):
+                self.data.setdefault("rep_sources", []).append("ThreatFox")
         except Exception as e:
             self.failed.append(f"ThreatFox ({e})"[:120])
         self.data["abusech_bad"] = pts > 0
@@ -2675,6 +2885,7 @@ class Check:
         except Exception as e:
             self.failed.append(f"Google Safe Browsing ({e})"[:120])
             return
+        self.data.setdefault("rep_sources", []).append("Google Safe Browsing")
         names = {"SOCIAL_ENGINEERING": "phishing (aldadıcı sayt)", "MALWARE": "zərərli proqram (malware)",
                  "UNWANTED_SOFTWARE": "arzuolunmaz proqram", "POTENTIALLY_HARMFUL_APPLICATION": "zərərli tətbiq"}
         kinds = sorted({names.get(m.get("threatType"), m.get("threatType", "?")) for m in matches})
@@ -2701,6 +2912,7 @@ class Check:
             return
         if not isinstance(j, dict):
             return
+        self.data.setdefault("rep_sources", []).append("AlienVault OTX")
         info = j.get("pulse_info") or {}
         n = int(info.get("count") or 0)
         pulses = info.get("pulses") or []
@@ -3394,7 +3606,9 @@ class Check:
                 self.notes.append("Köhnə domen olduğu üçün zəif siqnallar sayılmadı: " +
                                   "; ".join(t_[:60] for _, t_ in dropped))
         s = sum(p for p, _ in self.findings)
-        if age and age > 3 * 365 and not self.data.get("urlscan_bad") and not self.data.get("repurposed") and s < 30:
+        rep_ok = self.data.get("feed_hits") is not None and bool(rep_answered(self.data))
+        if age and age > 3 * 365 and rep_ok and not self.data.get("urlscan_bad") and \
+                not self.data.get("repurposed") and not on_shared_host(self.domain) and s < 30:
             self.add(-20, f"Domen {age // 365} ildən çoxdur ki, aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
             s -= 20
@@ -3404,6 +3618,8 @@ class Check:
             self.verdict = "❌ PHISHING / FRAUD (yüksək risk)"
         elif s >= 30:
             self.verdict = "⚠️ ŞÜBHƏLİ (əlavə yoxlama)"
+        elif incomplete(self):
+            self.verdict = INCOMPLETE_VERDICT
         else:
             self.verdict = "✅ REAL (aşağı risk)"
         n = len(self.dispute_signals)
@@ -3467,7 +3683,11 @@ class Check:
             else:
                 form = "kart / OTP forması yoxdur"
             facts.append(("Səhifədəki formalar", form))
-        facts.append(("Reputasiya", "phishing kimi işarələnib" if d.get("urlscan_bad") else "mənfi qeyd tapılmadı"))
+        srcs = rep_answered(d)
+        facts.append(("Reputasiya", "phishing kimi işarələnib" if d.get("urlscan_bad") else
+                      ("mənfi qeyd tapılmadı (" + ", ".join(srcs) + ")") if srcs else "yoxlanıla bilmədi"))
+        if self.failed:
+            facts.append(("Alınmayan yoxlamalar", f"{len(self.failed)}: " + "; ".join(f[:50] for f in self.failed[:3])))
         if d.get("sinkhole"):
             facts.append(("Bankın DNS qoruması", "⛔ domeni bloklayıb (Palo Alto sinkhole) — sayt bank şəbəkəsindən açılmır"))
         if "kit" in d:
@@ -3486,6 +3706,9 @@ class Check:
             rec = "Merchant/domeni blokla, scheme-ə fraud kimi cavab ver, bu merchant-dan keçən kartları yoxla (CPP)."
         elif self.verdict.startswith("⚠️"):
             rec = "Monitorinqə al, Safer Payments-də watchlist/rule qur, tranzaksiya pattern-lərini əl ilə yoxla."
+        elif self.verdict.startswith("❔"):
+            rec = ("Əsas yoxlamalar alınmadı (sayt, phishing bazaları və ya domen yaşı): nəticə REAL sayılmaz. "
+                   "Şəbəkəni yoxlayıb yenidən yoxla və ya saytı əl ilə yoxla.")
         else:
             rec = "Real merchant. Qeyd et və bağla."
         if self.dispute != "Aşağı":
@@ -3559,6 +3782,9 @@ class Check:
         elif self.verdict.startswith("⚠️"):
             L.append("- Monitorinqə al; Safer Payments-də bu merchant üçün rule / watchlist; tranzaksiya pattern-lərini yoxla.")
             L.append("- Saytı brauzerdə əl ilə (və ya Claude `/merchant-check deep`) yoxla.")
+        elif self.verdict.startswith("❔"):
+            L.append("- Əsas yoxlamalar alınmadı: nəticə REAL sayılmaz. Yenidən yoxla və ya saytı əl ilə yoxla.")
+            L += [f"- Alınmadı: {f}" for f in self.failed[:8]]
         else:
             L.append("- Real merchant görünür; qeyd et və bağla.")
         if self.dispute != "Aşağı":

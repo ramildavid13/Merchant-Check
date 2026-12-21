@@ -15,6 +15,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import netsafe
 from pathlib import Path
 
 API = "https://api.cloudflare.com/client/v4"
@@ -91,7 +93,7 @@ def _call(method, path, body=None, timeout=15, raw=False, creds=None):
         "Authorization": f"Bearer {tok}", "User-Agent": UA,
         **({"Content-Type": "application/json"} if data else {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with netsafe.open_url(req, timeout=timeout) as r:
             payload = r.read(20_000_000)
             return payload if raw else json.loads(payload or b"{}")
     except urllib.error.HTTPError as e:
@@ -171,7 +173,7 @@ def search(domain, size=10):
             continue
         seen.add(sid)
         if sid:
-            out.append({"id": sid, "time": (it.get("task") or {}).get("time") or it.get("time") or "",
+            out.append({"id": sid, "host": host, "time": (it.get("task") or {}).get("time") or it.get("time") or "",
                         "malicious": bool(((it.get("verdicts") or {}).get("overall") or it.get("verdicts") or {})
                                           .get("malicious"))})
     return sorted(out, key=lambda x: x["time"], reverse=True)
