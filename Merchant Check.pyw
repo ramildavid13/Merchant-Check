@@ -1590,10 +1590,15 @@ def start(event=None):
     if state["busy"] and raw == state["raw"]:
         return                                   # same search is already running
     if history.looks_like_pan(raw):
+        entry.delete(0, "end")
+        new_search()                             # nothing of the previous merchant stays under the warning
+        s = _undo_state(entry)                   # and Ctrl+Z never brings the card number back
+        s["back"][:] = [x for x in s["back"] if not history.looks_like_pan(x)]
+        s["fwd"][:] = [x for x in s["fwd"] if not history.looks_like_pan(x)]
+        s["last"] = ""
         set_result(RED, THEME["❌"][1], "Kart nömrəsi yazmayın",
                    "Yazılan mətndə 13–19 rəqəmli nömrə var. Yalnız sayt və ya merchant adı yazın.")
-        gauge.reset()
-        entry.delete(0, "end")
+        verdict_lbl.config(fg=RED)
         return
     direct = state.pop("direct", False)
     if not direct and extract_domain(raw) is None:
@@ -1617,6 +1622,7 @@ def start(event=None):
                  t0=time.perf_counter())
     show_prev(prev, None)
     apps_lbl.config(text="")
+    show_geo(None)
     pdf_btn.config(state="disabled")
     scheme_btn.config(state="disabled")
     update_watch_btn(None)
@@ -1658,6 +1664,7 @@ def open_search(raw):
     scheme_btn.config(state="disabled")
     update_watch_btn(None)
     status.config(text="")
+    skeleton_stop()
     set_result(ABB, CARD, "Axtarılır…", f"“{raw}”  ·  şirkət bazaları, App Store, Google Play, tarixçə və saytların özündə axtarılır")
     for w in (reasons_box, shot_box, welcome, grid, details, steps_wrap, sr_box, gauge):
         w.pack_forget()
@@ -1843,6 +1850,7 @@ def new_search(event=None):
     welcome.pack(fill="x", padx=24, pady=(12, 0), before=bottom)
     prev_lbl.config(text="")
     apps_lbl.config(text="")
+    show_geo(None)
     pdf_btn.config(state="disabled")
     scheme_btn.config(state="disabled")
     update_watch_btn(None)
@@ -1973,7 +1981,10 @@ def show(c, err, scan=None, record=True):
         steps_title.config(text=f"✓  {n_steps} addım yoxlandı   ·   {secs:.1f} s", fg=TEXT2)
     else:
         steps_wrap.pack_forget()
-    timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
+    if state["t0"]:
+        timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
+    else:
+        timer_lbl.config(text="")                # an earlier result opened from its tab: no time to show
     skeleton_stop()
     if record:
         if c is not None:
@@ -3766,7 +3777,13 @@ def tab_open(i):
         return
     tb = TABS["list"][i]
     TABS["active"] = tb["c"].domain
-    state.update(raw=tb["raw"], prev=[], t0=None, scan=state["scan"] + 1)
+    state.update(raw=tb["raw"], prev=[], t0=None, scan=state["scan"] + 1, sr=None)
+    # the result layout, as a fresh check would set it up (after ✕ the welcome block is there; after a name search the list)
+    for w in (sr_box, welcome, steps_wrap):
+        w.pack_forget()
+    show_gauge()
+    if not grid.winfo_manager():
+        grid.pack(fill="x", padx=24, pady=(12, 0), after=apps_lbl)
     show(tb["c"], None, record=False)
     ph_in(None)
     entry.delete(0, "end")
