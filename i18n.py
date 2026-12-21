@@ -324,6 +324,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    " · tarixçəyə yazılmadı": " · not saved to history",
     "YOXLANMADI — yoxlamalar alınmadı": "NOT CHECKED — checks failed",
     "əsas yoxlamalar alınmadı": "key checks failed",
     " yoxlama alınmadı: ": " checks failed: ",

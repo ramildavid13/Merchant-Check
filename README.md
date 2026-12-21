@@ -112,6 +112,8 @@ python build_setup.py --team-keys
 
 Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Check Setup.cmd` yaranır.
 
+Quraşdırıcını düzəltməzdən əvvəl testləri işə salın: `python tests/run.py`. Testlər internetə çıxmır və təxminən 5 saniyə çəkir; hamısı keçməlidir. QA sənədləri (risk xəritəsi, test planı, təhlükəsizlik, buraxılış qərarı) `qa/` qovluğundadır.
+
 ## Tam səhifə yoxlaması (Edge)
 
 Proqram saytı görünməz Edge pəncərəsində (müvəqqəti, təmiz profil) tam yükləyir: JavaScript ilə açılan kart, OTP və login formalarını, ödəniş səhifəsini görür və screenshot çəkir. Söndürmək üçün `config.json`-da `"render": false` yazın.

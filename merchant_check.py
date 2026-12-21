@@ -1405,7 +1405,18 @@ def parse_url(text):
             host = host.encode("idna").decode("ascii")
         except UnicodeError:
             return None
+    if not is_ip(host) and not valid_hostname(host):     # '--x.com': not a host name (and never an nslookup option)
+        return None
     return host[4:] if host.startswith("www.") else host, port, sp.path or "/"
+
+
+_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$", re.I)
+
+
+def valid_hostname(host):
+    """RFC 1123 host name: labels of 1-63 letters, digits and '-', never starting or ending with '-'."""
+    h = (host or "").rstrip(".")
+    return 0 < len(h) <= 253 and all(_LABEL.match(lab) for lab in h.split("."))
 
 
 def is_ip(host):
@@ -1579,6 +1590,8 @@ class Check:
     # --- 3. DNS (system resolver + nslookup; works on corporate networks)
     def _nslookup(self, rtype):
         import subprocess
+        if not valid_hostname(self.domain):              # never hand nslookup something that reads as an option
+            return None
         try:
             p = subprocess.run(["nslookup", f"-type={rtype}", self.domain], capture_output=True,
                                text=True, timeout=20, errors="replace")

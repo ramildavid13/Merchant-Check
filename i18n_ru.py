@@ -323,6 +323,7 @@ EXACT = {
 }
 
 PARTS = {
+    " · tarixçəyə yazılmadı": " · не сохранено в историю",
     "YOXLANMADI — yoxlamalar alınmadı": "НЕ ПРОВЕРЕНО — проверки не удались",
     "əsas yoxlamalar alınmadı": "основные проверки не удались",
     " yoxlama alınmadı: ": " проверок не удалось: ",

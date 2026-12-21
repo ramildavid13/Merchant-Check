@@ -4976,7 +4976,8 @@ def bulk_values(i, r):
     psp = ", ".join(n.replace(" (JS kodunda)", "") for n, _, _ in pay.get("psps", []))[:40]
     links = r.get("links") or []
     lk = (f"{len(links)}" + (" (phishing!)" if any(x["verdict"].startswith("❌") for x in links) else "")) if links else ""
-    return (i + 1, name, f"{key} {label}", c.total, comp, psp, lk)
+    return (i + 1, name, f"{key} {label}" + (" · tarixçəyə yazılmadı" if r.get("save_err") else ""),
+            c.total, comp, psp, lk)
 
 
 def bulk_row(i):
@@ -5065,7 +5066,7 @@ def bulk_run():
                     with BULK_LOCK:
                         r["rec"] = history.add(c, "[toplu] " + r["item"])
                 except Exception as e:
-                    r["status"] = "done"
+                    r["status"], r["save_err"] = "done", True
                     applog.error(f"Toplu: tarixçəyə yazılmadı: {r['item'][:80]} ({e})", kind="bulk")
                 try:
                     r["links"] = tools.team_links(c)
