@@ -125,7 +125,7 @@ EXACT = {
     "Log faylı hazırlanır…": "Готовится файл журнала…",
     "Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.": "Файл сохраняется в Downloads\\Merchant Reports и открывается.",
     "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar": "Журнал программы: проверки, неответившие сервисы и ошибки",
-    "Xəta baş verdi və jurnala yazıldı (Settings → Loglar)": "Произошла ошибка, она записана в журнал (Settings → Логи)",
+    "Xəta baş verdi və jurnala yazıldı (Settings → Logs)": "Произошла ошибка, она записана в журнал (Settings → Logs)",
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -155,7 +155,7 @@ EXACT = {
     "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın":
         "Проверка нескольких мерчантов сразу: список, файл Excel или текст письма / тикета",
     "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır": "Эти мерчанты проверяются автоматически каждые 24 часа",
-    "Tema, bildirişlər, qısayollar və API qoşulmaları": "Тема, уведомления, горячие клавиши и подключения API",
+    "Tema, bildirişlər, API qoşulmaları və loglar": "Тема, уведомления, подключения API и журналы",
     "Yoxlama  ·  Ctrl+1": "Проверка  ·  Ctrl+1",
     "Nəzarət siyahısı  ·  Ctrl+3": "Контроль  ·  Ctrl+3",
     "Bir neçə merchant birdən: siyahı, Excel, email": "Много мерчантов сразу: список, Excel, письмо",

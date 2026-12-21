@@ -2889,7 +2889,7 @@ def _tk_error(*exc):
     """A button or page that fails: written to the Logs page with the traceback, and a short note on screen."""
     applog.error("Pəncərədə xəta", exc)
     try:
-        toast("Xəta baş verdi və jurnala yazıldı (Settings → Loglar)", "err", 4000)
+        toast("Xəta baş verdi və jurnala yazıldı (Settings → Logs)", "err", 4000)
     except Exception:
         pass
 
@@ -4476,26 +4476,25 @@ def build_general(win):
         tk.Label(tx, text=title, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
         tk.Label(tx, text=sub, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
 
-    # ---- shortcuts as key caps, 4 columns
-    section_title(win, "SHORTCUTS", bg=BG, icon="keyboard").pack(anchor="w", padx=18, pady=(0, 6))
-    kt, kb = _tile(win)
-    kt.pack(fill="x", padx=18, pady=(0, 16))
-    kg = tk.Frame(kb, bg=CARD)
-    kg.pack(fill="x")
-    _grid_cols(kg, 4)
-    keys = (("Enter", "yoxla"), ("Esc", "təmizlə"), ("Ctrl+L", "axtarış"), ("Ctrl+P", "PDF report"),
-            ("Ctrl+H", "tarixçə"), ("F5", "yenidən yoxla"), ("Ctrl+⇧+C", "ticket üçün kopyala"), ("Ctrl+1…4", "səhifələr"))
-    for i, (k, d) in enumerate(keys):
-        cell = tk.Frame(kg, bg=CARD)
-        cell.grid(row=i // 4, column=i % 4, sticky="w", pady=4)
-        for part in k.split("+"):
-            tk.Label(cell, text=part, bg=CARD2, fg=INK, font=(F, 8, "bold"), padx=6, pady=1,
-                     highlightthickness=1, highlightbackground=LINE2).pack(side="left", padx=(0, 3))
-        tk.Label(cell, text=d, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(side="left", padx=(4, 0))
-    tk.Label(kb, text="Rus və azərbaycan klaviaturasında da işləyir.", bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold")).pack(anchor="w", pady=(6, 0))
+    # ---- about
+    at, ab = _tile(win)
+    at.pack(fill="x", padx=18, pady=(0, 12))
+    ver = updater.installed_version() or "dev"
+    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF4", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
+    tx = tk.Frame(ab, bg=CARD)
+    tx.pack(side="left", fill="x", expand=True)
+    tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
+    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
+    up_lbl = tk.Label(tx, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w")
+    up_lbl.pack(fill="x")
+    RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
+                command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right")
 
+
+def build_logs_tab(win):
+    """Settings → Logs: the app's log is not shown in the app, it is downloaded as a file."""
+    tk.Frame(win, bg=BG, height=14).pack()
     # ---- logs: not shown in the app, downloaded as a file when IT / the team lead needs them
-    section_title(win, "LOGS", bg=BG, icon="doc").pack(anchor="w", padx=18, pady=(0, 6))
     lt, lb_ = _tile(win)
     lt.pack(fill="x", padx=18, pady=(0, 16))
     n_all, n_err, n_warn = applog.stats()
@@ -4539,19 +4538,6 @@ def build_general(win):
     tk.Label(lb_, text="Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.", bg=CARD, fg=MUTED,
              font=(FM, 9), anchor="w").pack(fill="x", pady=(8, 0))
 
-    # ---- about
-    at, ab = _tile(win)
-    at.pack(fill="x", padx=18, pady=(0, 12))
-    ver = updater.installed_version() or "dev"
-    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF4", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
-    tx = tk.Frame(ab, bg=CARD)
-    tx.pack(side="left", fill="x", expand=True)
-    tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
-    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
-    up_lbl = tk.Label(tx, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w")
-    up_lbl.pack(fill="x")
-    RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
-                command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right")
 
 
 def build_settings(win, sub=None):
@@ -4559,7 +4545,8 @@ def build_settings(win, sub=None):
     bar.pack(fill="x", padx=18, pady=(0, 10))
     holder = tk.Frame(win, bg=BG)
     holder.pack(fill="both", expand=True)
-    items = (("general", "General", "settings"), ("cf", "Cloudflare", "cloud"), ("api", "API keys", "key"))
+    items = (("general", "General", "settings"), ("cf", "Cloudflare", "cloud"), ("api", "API keys", "key"),
+             ("logs", "Logs", "doc"))
     btns = {}
 
     def pick(k):
@@ -4572,7 +4559,7 @@ def build_settings(win, sub=None):
         cover = page_cover(holder)
         sf = ScrollFrame(holder)
         sf.pack(fill="both", expand=True)
-        {"general": build_general, "cf": build_cf, "api": build_api}[k](sf.inner)
+        {"general": build_general, "cf": build_cf, "api": build_api, "logs": build_logs_tab}[k](sf.inner)
         if cover is not None:
             cover.tk.call("raise", cover._w)
         page_reveal(cover)
@@ -4592,7 +4579,7 @@ def build_settings(win, sub=None):
             w.bind("<Button-1>", lambda e, k=k: pick(k))
     tk.Frame(win, bg=LINE, height=1).place(in_=bar, relx=0, rely=1.0, relwidth=1, y=1)
     _settings_goto[0] = pick
-    pick(sub if sub in ("general", "cf", "api") else "general")
+    pick(sub if sub in ("general", "cf", "api", "logs") else "general")
 
 
 # ---------------------------------------------------------------- suspicious merchants: automatic re-check in 7 days
@@ -5133,7 +5120,7 @@ PAGE_INFO = {
     "bulk": ("Bulk check", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
              build_bulk),
     "watch": ("Watchlist", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
-    "settings": ("Settings", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
+    "settings": ("Settings", "Tema, bildirişlər, API qoşulmaları və loglar", build_settings),
 }
 
 

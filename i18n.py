@@ -126,7 +126,7 @@ EXACT = {
     "Log faylı hazırlanır…": "Preparing the log file…",
     "Fayl Downloads\\Merchant Reports qovluğuna yazılır və açılır.": "The file is saved to Downloads\\Merchant Reports and opened.",
     "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar": "The app's log: checks, services that did not answer and errors",
-    "Xəta baş verdi və jurnala yazıldı (Settings → Loglar)": "An error occurred and was logged (Settings → Logs)",
+    "Xəta baş verdi və jurnala yazıldı (Settings → Logs)": "An error occurred and was logged (Settings → Logs)",
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -155,7 +155,7 @@ EXACT = {
     "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın":
         "Check many merchants at once from a list, an Excel file or e-mail / ticket text",
     "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır": "These merchants are checked automatically every 24 hours",
-    "Tema, bildirişlər, qısayollar və API qoşulmaları": "Theme, notifications, shortcuts and API connections",
+    "Tema, bildirişlər, API qoşulmaları və loglar": "Theme, notifications, API connections and logs",
     "Yoxlama  ·  Ctrl+1": "Check  ·  Ctrl+1",
     "Nəzarət siyahısı  ·  Ctrl+3": "Watchlist  ·  Ctrl+3",
     "Bir neçə merchant birdən: siyahı, Excel, email": "Many merchants at once: list, Excel, e-mail",
