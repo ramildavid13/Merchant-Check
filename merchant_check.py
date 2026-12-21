@@ -1480,9 +1480,19 @@ class Check:
             self.data["_blocked"] = bool(ips & SINKHOLE_IPS)
         return self.data["_blocked"]
 
+    def _private(self):
+        """True when the domain resolves to a private / internal address (never contacted from the bank's PC)."""
+        if "_private" not in self.data:
+            self.data["_private"] = not netsafe.is_public_host(self.domain)
+        return self.data["_private"]
+
     def tls(self):
         if self._blocked():
             self.data["tls"] = {"error": "bankın DNS qoruması bloklayıb"}
+            return
+        if self._private():
+            self.data["tls"] = {"error": "domen daxili / şəxsi IP ünvanına yönəlir — qoşulmadı"}
+            self.failed.append("Domen daxili / şəxsi IP ünvanına yönəlir — sayta qoşulmadı")
             return
         try:
             ctx = netsafe.ssl_context()
@@ -1778,6 +1788,10 @@ class Check:
             return
         if not self.data.get("dns", {}).get("A"):
             self.data["render_note"] = "sayt resolve olmur — render edilmədi"
+            return
+        if self._private() or not netsafe.is_public_host(urllib.parse.urlsplit(url).hostname):
+            self.failed.append("Sayt daxili / şəxsi IP ünvanına yönəlir — təhlükəsizlik üçün açılmadı")
+            self.data["render_note"] = "daxili ünvan — render edilmədi"
             return
         if not edge_path():
             self.failed.append("Edge tapılmadı — tam səhifə (JavaScript) yoxlanmadı")
@@ -3949,6 +3963,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     if render is None:
         render = load_config().get("render", True)
     step_cb = on_step or (lambda name: None)
+    raw = netsafe.mask_pans(raw, " ")[0]           # a card number never goes into a search or a report
     c = Check(raw)
     if not c.domain:
         step_cb("find_domain")

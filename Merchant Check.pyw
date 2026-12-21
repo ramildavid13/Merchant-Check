@@ -2417,12 +2417,14 @@ def recheck_due(force=False):
             try:
                 c = analyze(i["domain"], deep=True)
                 if c is not None:
+                    try:
+                        history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
+                    except Exception:
+                        applog.error(f"Tarixçəyə yazılmadı: {i.get('domain')}", True, kind="watch")
                     ch = watch.record(i["domain"], c)
                     if ch:
                         applog.info("watch", f"{i['domain']} dəyişib: " + "; ".join(map(str, ch))[:300])
-                    if ch:
                         root.after(0, notify, f"Merchant Check: {i['domain']} dəyişib", "; ".join(map(str, ch))[:150])
-                    history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
             except Exception:
                 applog.error(f"Nəzarət yoxlaması alınmadı: {i.get('domain')}", True, kind="watch")
         watch_state["running"] = False
@@ -2458,6 +2460,11 @@ def do_update():
 def periodic():
     check_update()
     recheck_due()
+    try:
+        refresh_watch_notice()                             # changes found by another analyst's PC
+        update_watch_count()
+    except Exception:
+        pass
     threading.Thread(target=sweep_temp, daemon=True).start()     # old Edge profiles left in %TEMP%
     root.after(3600 * 1000, periodic)                      # every hour while the program is open
 
@@ -2538,7 +2545,11 @@ def build_watchlist(win):
     def remove_sel():
         i = selected()
         if i:
-            watch.remove(i["domain"])
+            try:
+                watch.remove(i["domain"])
+            except Exception as e:
+                messagebox.showerror("Nəzarət siyahısı", f"Siyahı yadda saxlanmadı, heç nə dəyişmədi.\n\n{e}", parent=win)
+                return
             fill()
             refresh_watch_notice()
 

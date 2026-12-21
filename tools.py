@@ -30,18 +30,7 @@ FILE_TLDS = {"exe", "dll", "png", "jpg", "jpeg", "gif", "pdf", "doc", "docx", "x
 NOISE = {"mastercard.com", "mastercard.us", "visa.com", "visaonline.com", "abb-bank.az", "abb.az", "outlook.com",
          "office.com", "office365.com", "microsoft.com", "gmail.com", "google.com", "live.com", "hotmail.com",
          "yahoo.com", "mail.ru", "yandex.ru", "w3.org", "schemas.microsoft.com", "aka.ms", "linkedin.com"}
-PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-
-
-def mask_pans(text):
-    """Card numbers are replaced before anything else happens. Returns (clean_text, how_many)."""
-    n = 0
-
-    def rep(m):
-        nonlocal n
-        n += 1
-        return " [kart nömrəsi silindi] "
-    return PAN_RE.sub(rep, text or ""), n
+from netsafe import PAN_RE, mask_pans  # noqa: E402,F401  (one card-number rule for the whole app)
 
 
 def extract_domains(text):
@@ -684,7 +673,7 @@ def smart_search(text, records=None):
             c["score"] += 2
         prev = [r for r in recs if r.get("domain") == c["domain"]]
         if prev:
-            c["history"] = prev[-1].get("verdict", "")
+            c["history"] = prev[0].get("verdict", "")          # history is newest first
             c["score"] += 1
     import difflib
     for c in cand.values():                       # typo-tolerant: "bolt" ~ "boltt", "wolt" ~ "wollt"

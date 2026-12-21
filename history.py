@@ -6,6 +6,7 @@ Fayl harada saxlanır:
   - "history_dir": "\\\\server\\share\\MerchantCheck" yazılsa: bütün komanda eyni tarixçəni görür
 Yalnız merchant / domen və nəticə saxlanır — müştəri məlumatı yox.
 """
+import contextlib
 import csv
 import functools
 import datetime as dt
@@ -13,31 +14,76 @@ import getpass
 import json
 import os
 import re
+import random
 import threading
+import time
 from pathlib import Path
 
 from merchant_check import load_config
 
 _LOCK = threading.Lock()                        # several threads append (check, bulk, watch re-check)
-PAN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+from netsafe import PAN_RE, looks_like_pan, mask_pans  # noqa: E402,F401  (one rule for the whole app)
 
 
-def looks_like_pan(text):
-    """True if the input contains a 13–19 digit number (possible card number)."""
-    return bool(PAN_RE.search(text or ""))
-
-
-def history_file():
+def history_dir():
     shared = (load_config().get("history_dir") or "").strip()
     if shared:
         try:
             Path(shared).mkdir(parents=True, exist_ok=True)
-            return Path(shared) / "history.jsonl"
+            return Path(shared)
         except OSError:
             pass                                    # shared folder not reachable: fall back to local
     base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MerchantCheck"
     base.mkdir(parents=True, exist_ok=True)
-    return base / "history.jsonl"
+    return base
+
+
+def _user_tag():
+    return re.sub(r"[^A-Za-z0-9._-]", "_", getpass.getuser() or "user")[:40] or "user"
+
+
+def history_file():
+    """This user's own history file. One file per user: analysts never write into the same file."""
+    return history_dir() / f"history-{_user_tag()}.jsonl"
+
+
+def history_files():
+    """Every history file in the folder: all users' files plus the old shared history.jsonl."""
+    d = history_dir()
+    return sorted(p for p in d.glob("history*.jsonl") if p.is_file())
+
+
+@contextlib.contextmanager
+def file_lock(path, timeout=20, stale=120):
+    """Lock between processes and PCs (works on a network share): a .lock file created exclusively.
+    A lock older than `stale` seconds is left over from a crash and is taken over."""
+    lock = Path(str(path) + ".lock")
+    t0 = time.monotonic()
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, f"{getpass.getuser()} {os.getpid()} {dt.datetime.now().isoformat()}".encode())
+            finally:
+                os.close(fd)
+            break
+        except (FileExistsError, PermissionError):
+            try:
+                if time.time() - lock.stat().st_mtime > stale:
+                    lock.unlink()
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() - t0 > timeout:
+                raise TimeoutError(f"fayl məşğuldur, kilid alınmadı: {lock}")
+            time.sleep(0.03 + random.random() * 0.07)
+    try:
+        yield
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
 
 
 @functools.lru_cache(maxsize=100000)
@@ -63,7 +109,7 @@ def add(c, raw):
     rec = {
         "ts": dt.datetime.now().isoformat(timespec="seconds"),
         "user": getpass.getuser(),
-        "input": (raw or "").strip()[:120],
+        "input": mask_pans((raw or "").strip())[0][:120],      # a card number never reaches the history file
         "domain": c.domain,
         "verdict": c.verdict,
         "score": c.total,
@@ -78,7 +124,8 @@ def add(c, raw):
         rec.update(fingerprint(c))
     except Exception:
         pass
-    with _LOCK, open(history_file(), "a", encoding="utf-8") as f:
+    p = history_file()
+    with _LOCK, file_lock(p), open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec
 
@@ -105,17 +152,19 @@ def _clean(r):
 
 def load():
     """All records, newest first."""
-    p = history_file()
-    if not p.exists():
-        return []
     out = []
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for p in history_files():                    # every analyst's file + the old shared one, merged
         try:
-            r = json.loads(line)
-        except ValueError:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
             continue
-        if isinstance(r, dict):                  # a stray line must not break the whole history page
-            out.append(_clean(r))
+        for line in text.splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict):              # a stray line must not break the whole history page
+                out.append(_clean(r))
     out.sort(key=lambda r: str(r.get("ts") or ""), reverse=True)
     return out
 

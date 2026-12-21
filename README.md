@@ -9,7 +9,7 @@ Mastercard / Visa-dan gələn merchant və ya saytın **real**, yoxsa **phishing
 - Faylı əməkdaşlara ortaq şəbəkə qovluğu və ya Teams vasitəsilə göndərin (e-poçt `.cmd` fayllarını çox vaxt bloklayır).
 - Windows "Windows protected your PC" desə: **More info → Run anyway**.
 - Yeni versiya çıxanda eyni faylı yenidən açmaq kifayətdir: tarixçə və `config.json` silinmir.
-- Köhnə yol (`Install.bat` + qovluq) da işləyir.
+- `Install.bat` da eyni quraşdırıcını (`Merchant Check Setup.cmd`) işə salır.
 
 **Hər dəfə:** masaüstündəki ikona iki dəfə klikləyin. Açılan pəncərədə sayt, descriptor və ya merchant adını yazın (məs. `lolaspeak.com`, `ENGLISH LOLASPEAK.COM`, `Lola Speak`) və Enter basın. Analiz ~15 saniyə çəkir. Nəticə: ✅ REAL / ⚠️ ŞÜBHƏLİ / ❌ PHISHING.
 

@@ -1,2 +1,3 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
+rem Single installer: all files are inside "Merchant Check Setup.cmd" (one file list, config.json is kept)
+call "%~dp0Merchant Check Setup.cmd"

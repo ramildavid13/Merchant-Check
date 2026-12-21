@@ -12,7 +12,7 @@ import threading
 import traceback
 from pathlib import Path
 
-_PAN = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+from netsafe import PAN_RE as _PAN, _is_pan
 _LOG = logging.getLogger("merchantcheck")
 _READY = {"on": False}
 
@@ -43,7 +43,7 @@ def _cap(text):
 def _mask(text):
     def one(m):
         d = re.sub(r"\D", "", m.group(0))
-        return d[:6] + "*" * (len(d) - 10) + d[-4:] if 13 <= len(d) <= 19 else m.group(0)
+        return d[:6] + "*" * (len(d) - 10) + d[-4:] if _is_pan(m.group(0)) else m.group(0)
     return _PAN.sub(one, str(text))
 
 

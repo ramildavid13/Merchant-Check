@@ -105,3 +105,46 @@ def read_limited(resp, max_bytes, deadline):
             break
         out += chunk
     return bytes(out)
+
+
+# ---------------------------------------------------------------- card numbers (one rule for every module)
+import re as _re
+
+# 13–19 digits; between digits up to 3 separators: spaces (also non-breaking), . _ / \ - and dashes
+PAN_RE = _re.compile(r"(?<!\d)\d(?:[\s ._/\\\-‐-―]{0,3}\d){12,18}(?!\d)")
+
+
+def _luhn(digits):
+    total, alt = 0, False
+    for ch in reversed(digits):
+        d = ord(ch) - 48
+        if alt:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+        alt = not alt
+    return total % 10 == 0
+
+
+def _is_pan(match_text):
+    digits = "".join(ch for ch in match_text if ch.isdigit())
+    return 13 <= len(digits) <= 19 and (_luhn(digits) or len(digits) == 16)   # mistyped 16-digit numbers too
+
+
+def looks_like_pan(text):
+    """True if the text contains a possible card number (any separators)."""
+    return any(_is_pan(m.group(0)) for m in PAN_RE.finditer(str(text or "")))
+
+
+def mask_pans(text, repl=" [kart nömrəsi silindi] "):
+    """Card numbers replaced. Returns (clean_text, how_many)."""
+    n = 0
+
+    def one(m):
+        nonlocal n
+        if not _is_pan(m.group(0)):
+            return m.group(0)
+        n += 1
+        return repl
+    return PAN_RE.sub(one, str(text or "")), n
