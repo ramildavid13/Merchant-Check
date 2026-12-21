@@ -169,7 +169,7 @@ GLASS = bool(UI.get("glass", True))                    # 41: frosted-glass cards
 if GLASS:
     CARD, CARD2, LINE = "#1D1C2A", "#272637", "#2C2B3A"
 RADIUS_K = {"sharp": 0.35, "normal": 1.0, "round": 1.6}.get(UI.get("corners", "normal"), 1.0)   # 56: corner style
-IBM = UI.get("style") == "ibm"          # IBM Carbon design: square corners, flat layers, IBM Blue 60, Gray 100 theme
+IBM = True                              # IBM Carbon design (the only design): square corners, flat layers, IBM Blue 60, Gray 100 theme
 IBM_DARK = dict(
     ABB="#0F62FE", ABB2="#0F62FF", ABB_DARK="#0353E9", ABB_DEEP="#002D9C", ABB_LIGHT="#78A9FF", ABB_TINT="#1C2A40",
     HEAD="#171717", BG="#161616", CARD="#262626", CARD2="#393939",
@@ -4501,33 +4501,6 @@ def build_general(win):
                         command=(lambda: None) if on else (lambda k=key: set_lang(k))).pack(side="left", padx=(4, 0))
         return f
 
-    def corner_buttons(r):
-        f = tk.Frame(r, bg=CARD)
-        cur = UI.get("corners", "normal")
-        for key, text in (("sharp", "Kəskin"), ("normal", "Orta"), ("round", "Dairəvi")):
-            on = key == cur
-
-            def pick(k=key):
-                UI["corners"] = k
-                save_ui()
-                restart_app()
-            RoundButton(f, text=text, kind="primary" if on else "secondary", size=9, padx=10,
-                        command=(lambda: None) if on else pick).pack(side="left", padx=(4, 0))
-        return f
-
-    def style_buttons(r):
-        f = tk.Frame(r, bg=CARD)
-        for key, text in (("standard", "Standart"), ("ibm", "IBM")):
-            on = (key == "ibm") == IBM
-
-            def pick(k=key):
-                UI["style"] = k
-                save_ui()
-                restart_app()
-            RoundButton(f, text=text, kind="primary" if on else "secondary", size=9, padx=10,
-                        command=(lambda: None) if on else pick).pack(side="left", padx=(4, 0))
-        return f
-
     def theme_buttons(r):
         f = tk.Frame(r, bg=CARD)
         for key, text, ic in (("dark", "Dark", "moon"), ("light", "Light", "sun")):
@@ -4535,8 +4508,7 @@ def build_general(win):
             RoundButton(f, text=text, icon=ic, kind="primary" if on else "secondary", size=9, padx=10,
                         command=(lambda: None) if on else toggle_theme).pack(side="left", padx=(4, 0))
         return f
-    rows = [(ABB, "Dizayn", "Standart və ya IBM Carbon üslubu; proqram yenidən açılır", style_buttons),
-            (PURPLE, "Tema", "Gecə tünd, gündüz işıqlı", theme_buttons),
+    rows = [(PURPLE, "Tema", "Gecə tünd, gündüz işıqlı", theme_buttons),
             (CYAN, "Animasiyalar", "Risk şkalası, nəticə kartı, yükləmə",
              lambda r: Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))),
             (AMBER, "Yığcam görünüş", "Noutbuk üçün; proqram yenidən açılır", lambda r: Switch(r, COMPACT, toggle_compact)),
@@ -4544,10 +4516,7 @@ def build_general(win):
              lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
             (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır və nəzarəti davam etdirir",
              lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui()))),
-            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons),
-            (PURPLE, "Şüşə görünüş", "Kartlarda şüşə kənarı; proqram yenidən açılır",
-             lambda r: Switch(r, GLASS, lambda v: (UI.update(glass=v), save_ui(), root.after(250, restart_app)))),
-            (AMBER, "Künclər", "Kəskin, orta və ya dairəvi; proqram yenidən açılır", corner_buttons)]
+            (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons)]
     for i, (acc, title, sub, fn) in enumerate(rows):
         t, b = _tile(sg, accent=acc)
         t.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else 8, 0), pady=(0, 8))
