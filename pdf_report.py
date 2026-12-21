@@ -183,7 +183,7 @@ def build_html(s):
         b64 = base64.b64encode(Path(s["screenshot"]).read_bytes()).decode()
         shot = (f'<div class="page2"><h2>Əlavə: saytın görünüşü ({e(s["domain"])})</h2>'
                 f'<img src="data:image/png;base64,{b64}">'
-                f'<div class="muted">Screenshot avtomatik, izolə olunmuş brauzerdə çəkilib · {now}</div></div>')
+                f'<div class="muted">Screenshot avtomatik, təcrid olunmuş brauzerdə çəkilib · {now}</div></div>')
     return f"""<!DOCTYPE html><html lang="az"><head><meta charset="utf-8">
 <style>
 {_font_css()}

@@ -1807,7 +1807,7 @@ def open_shot(e=None):
     lbl = tk.Label(w, image=img, bg=BG, bd=0)
     lbl.image = img
     lbl.pack(padx=12, pady=(12, 6))
-    tk.Label(w, text="İzolə olunmuş brauzerdə avtomatik çəkilib  ·  Esc bağlayır", bg=BG, fg=MUTED,
+    tk.Label(w, text="Təcrid olunmuş brauzerdə avtomatik çəkilib  ·  Esc bağlayır", bg=BG, fg=MUTED,
              font=(FM, 9)).pack(pady=(0, 10))
     w.bind("<Escape>", lambda e: w.destroy())
     w.focus_set()
@@ -2197,7 +2197,7 @@ def build_history(win):
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
     info.pack(side="left")
-    tk.Label(foot_bar, text="İki dəfə klikləyin: yenidən yoxla  ·  başlığa sağ klik: sütunlar", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    tk.Label(foot_bar, text="Yenidən yoxlamaq üçün iki dəfə klikləyin  ·  sütunlar üçün başlığa sağ klik edin", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
     cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan", "Dispute", "Giriş", "Şirkət", "Əsas səbəb")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
     for col, w in zip(cols, (120, 230, 170, 60, 180, 100, 80, 200, 180, 320)):
@@ -2282,7 +2282,7 @@ def toggle_watch():
             toast(f"{c.domain} nəzarətdən çıxarıldı", "info")
         else:
             watch.add(c, state["raw"])
-            toast(f"{c.domain} nəzarətə alındı · hər 24 saatdan bir yoxlanacaq", "info")
+            toast(f"{c.domain} nəzarətə alındı · hər 24 saatda bir yoxlanacaq", "info")
     except Exception as e:
         status.config(text=f"Nəzarət siyahısına yazılmadı: {str(e)[:60]}", fg=RED)
     update_watch_btn(c)
@@ -2417,7 +2417,7 @@ def open_watchlist():
 def build_watchlist(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
-    tk.Label(top, text="Nəzarətdəki merchant-lar hər 24 saatdan bir avtomatik yoxlanır (proqram açıq olanda).",
+    tk.Label(top, text="Nəzarətdəki merchant-lar hər 24 saatda bir avtomatik yoxlanır (proqram açıq olanda).",
              bg=BG, fg=TEXT2, font=(FM, 10)).pack(side="left")
     cols = ("Merchant", "Nəticə", "Score", "Son yoxlama", "Dəyişiklik", "Əlavə edən")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
@@ -2495,7 +2495,7 @@ def build_watchlist(win):
                                ("Siyahıdan çıxar", remove_sel, False)):
         RoundButton(btns, text=text, icon={"İndi hamısını yoxla": "refresh", "Dəyişiklikləri gördüm": "check"}.get(text, "remove"),
                     kind="primary" if primary else "secondary", size=9, command=cmd).pack(side="left", padx=(0, 8))
-    tk.Label(btns, text="İki dəfə klikləyin: əsas pəncərədə yoxla", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    tk.Label(btns, text="Əsas pəncərədə yoxlamaq üçün iki dəfə klikləyin", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
     tree.bind("<<TreeviewSelect>>", on_select)
     tree.bind("<Double-1>", open_in_main)
     watch_win["refresh"] = lambda: win.winfo_exists() and fill()
@@ -2635,7 +2635,7 @@ def build_cf(win):
         tk.Label(form, text=label, bg=CARD, fg=INK, font=(F, 10, "bold")).grid(row=row, column=0, sticky="w", padx=12, pady=8)
         fbox, e = field(form, textvariable=var, show="•" if secret else "")
         fbox.grid(row=row, column=1, sticky="we", padx=(0, 12), pady=6)
-    state_lbl = tk.Label(win, text=(f"✓ Qoşulub ({src}). Yeni token yazsanız, köhnəsi əvəzlənəcək." if src
+    state_lbl = tk.Label(win, text=(f"✓ Qoşulub ({src}). Yeni token yazsanız, köhnəsi əvəz olunacaq." if src
                                     else "Hələ qoşulmayıb."),
                          bg=BG, fg=GREEN if src else TEXT2, font=(F, 10, "bold"), anchor="w", justify="left", wraplength=560)
     state_lbl.pack(fill="x", padx=18)
@@ -3435,7 +3435,7 @@ SHORTCUT_LIST = [
     ("Ctrl+L / Ctrl+K", "Axtarış qutusuna keç", None),
     ("Ctrl+F", "Bu səhifədə axtar (Tarixçədə filtr)", None),
     ("Enter", "Yoxla", None),
-    ("Ctrl+V", "Yapışdır; yazı sahəsindən kənarda basılsa: səhifənin axtarış qutusuna", None),
+    ("Ctrl+V", "Yapışdır (yazı sahəsindən kənarda basılsa, səhifənin axtarış qutusuna)", None),
     ("Ctrl+Shift+V", "Buferdəki mətni yapışdır və dərhal yoxla", None),
     ("Ctrl+Shift+B", "Sol menyunu yığ / aç", None),
     ("Esc", "Təmizlə, yeni yoxlama", None),
@@ -3895,7 +3895,7 @@ hist_btn = RoundButton(bottom, text="Tarixçə", icon="history", kind="secondary
 Tooltip(pdf_btn, "PDF report yarat  ·  Ctrl+P")
 watch_btn = RoundButton(bottom, text="Nəzarətə al", icon="eye", kind="secondary", state="disabled", command=toggle_watch)
 watch_btn.pack(side="left", padx=(8, 0))
-Tooltip(watch_btn, "Merchant-ı hər 24 saatdan bir avtomatik yoxla")
+Tooltip(watch_btn, "Merchant-ı hər 24 saatda bir avtomatik yoxla")
 list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
                        padx=10, command=open_watchlist)
 tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  F1 bütün qısa yollar",
@@ -4006,7 +4006,7 @@ def toggle_feed(e=None):
 feed_toggle = tk.Label(feed_head, text="Hamısı  ⌄", bg=BG, fg=ABB_LIGHT, font=(F, 9, "bold"), cursor="hand2")
 feed_toggle.pack(side="right")
 feed_toggle.bind("<Button-1>", toggle_feed)
-Tooltip(feed_toggle, "Siyahını bütün panelə aç  ·  mouse təkəri ilə yuxarı / aşağı")
+Tooltip(feed_toggle, "Siyahını bütün panel boyu aç  ·  siçanın təkəri ilə sürüşdürün")
 feed_filter = {"k": "all"}
 filter_row = tk.Frame(side, bg=BG)
 filter_row.pack(fill="x", pady=(0, 8))
@@ -4459,9 +4459,9 @@ def build_general(win):
             (CYAN, "Animasiyalar", "Risk şkalası, nəticə kartı, yükləmə",
              lambda r: Switch(r, UI.get("anim", True), lambda v: (UI.update(anim=v), save_ui()))),
             (AMBER, "Yığcam görünüş", "Noutbuk üçün; proqram yenidən açılır", lambda r: Switch(r, COMPACT, toggle_compact)),
-            (GREEN, "Windows bildirişi", "Yoxlama bitəndə ekranın küncündə nəticə",
+            (GREEN, "Windows bildirişi", "Yoxlama bitəndə nəticə ekranın küncündə görünür",
              lambda r: Switch(r, UI.get("notify", True), lambda v: (UI.update(notify=v), save_ui()))),
-            (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır, nəzarət yoxlanır",
+            (ABB, "Arxa planda işləsin", "Bağlayanda saatın yanında qalır və nəzarəti davam etdirir",
              lambda r: Switch(r, UI.get("tray", True), lambda v: (UI.update(tray=v), save_ui()))),
             (CYAN, "Dil / Language", "Proqramın dili; proqram yenidən açılır", lang_buttons),
             (PURPLE, "Şüşə görünüş", "Kartlarda şüşə kənarı; proqram yenidən açılır",
@@ -4771,7 +4771,7 @@ def bulk_info():
     done = sum(1 for r in rows if r["status"] not in ("wait", "run"))
     n = {k: sum(1 for r in rows if r.get("c") and r["c"].verdict.startswith(k)) for k in ("❌", "⚠", "✅")}
     txt = (f"{done} / {len(rows)} yoxlanıb  ·  ❌ {n['❌']}  ·  ⚠ {n['⚠']}  ·  ✅ {n['✅']}" if rows else
-           "Nəticələr burada görünəcək. İki dəfə klikləyin: tam nəticəni açır")
+           "Nəticələr burada görünəcək. Tam nəticəni açmaq üçün iki dəfə klikləyin")
     if BULK["info"] and BULK["info"].winfo_exists():
         BULK["info"].config(text=txt + ("   ·   yoxlanır…" if BULK["running"] else ""))
     NAV["bulk"].set_badge(len(rows) - done if BULK["running"] else 0)
@@ -5119,7 +5119,7 @@ PAGE_INFO = {
     "history": ("History", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
     "bulk": ("Bulk check", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
              build_bulk),
-    "watch": ("Watchlist", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
+    "watch": ("Watchlist", "Bu merchant-lar hər 24 saatda bir avtomatik yoxlanır", build_watchlist),
     "settings": ("Settings", "Tema, bildirişlər, API qoşulmaları və loglar", build_settings),
 }
 

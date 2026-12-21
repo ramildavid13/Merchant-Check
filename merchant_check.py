@@ -124,12 +124,12 @@ PAY_SIGS = [
     (r"merchant\.revolut\.com|revolut\.com/.*checkout", "Revolut Pay", "iframe"),
 ]
 PSP_INFO = {  # name: (type, how it works, what the cardholder sees on the statement)
-    "Stripe": ("PSP + acquiring", "Stripe kartı öz formunda qəbul edir və öz / partnyor acquiring-i ilə emal edir; "
+    "Stripe": ("PSP + acquiring", "Stripe kartı öz formasında qəbul edir və öz / partnyor acquiring-i ilə emal edir; "
                "merchant-ın öz Stripe hesabı olur", "merchant-ın öz adı"),
-    "Solidgate": ("Payment gateway / orchestration", "Kart Solidgate formunda daxil edilir, əməliyyat partnyor "
+    "Solidgate": ("Payment gateway / orchestration", "Kart Solidgate formasında daxil edilir, əməliyyat partnyor "
                   "acquirer banklara yönləndirilir; abunəlik tətbiqlərində geniş istifadə olunur",
                   "adətən məhsulun / merchant-ın adı"),
-    "Paddle": ("Merchant of Record (MoR)", "Rəsmi satıcı Paddle-dır: kartdan Paddle pul tutur, sonra merchant-a "
+    "Paddle": ("Merchant of Record (MoR)", "Rəsmi satıcı Paddle-dir: kartdan Paddle pul tutur, sonra merchant-a "
                "ödəyir. Scheme-də merchant Paddle görünə bilər", "PADDLE.NET* <məhsul>"),
     "FastSpring": ("Merchant of Record (MoR)", "Rəsmi satıcı FastSpring-dir, merchant onun vasitəsilə satır",
                    "FS *<məhsul>"),
@@ -164,10 +164,10 @@ PAY_METHODS = [  # (label, regex on page source)
     ("Kripto", r"bitcoin|\busdt\b|crypto(currency)?\b"),
 ]
 CAPTURE_TXT = {
-    "iframe": "PSP-nin iframe / hosted fields formunda — sayt kart nömrəsini görmür",
+    "iframe": "PSP-nin iframe / hosted fields formasında — sayt kart nömrəsini görmür",
     "redirect": "PSP-nin öz ödəniş səhifəsində (redirect / hosted payment page)",
     "overlay": "PSP-nin checkout pəncərəsində (saytın üstündə açılır)",
-    "own": "saytın ÖZ formunda — kart nömrəsi birbaşa sayta gedir (phishing-də tipikdir)",
+    "own": "saytın ÖZ formasında — kart nömrəsi birbaşa sayta gedir (phishing-də tipikdir)",
     None: "görünmədi (ödəniş forması qeydiyyatdan / quizdən sonra açılır)",
 }
 CODE_SIGS = [  # strong signs inside the site's code: (regex, PSP, capture mode, evidence text)
@@ -1085,7 +1085,7 @@ class Check:
         reg_pts = 0
         if created and expires and (expires - created).days <= 400:
             reg_pts = 5
-            self.add(5, "Domen cəmi 1 illik qeydiyyatdan keçib")
+            self.add(5, "Domen cəmi 1 il müddətinə qeydiyyata alınıb")
         self.rows["Registrar / WHOIS"] = (f"{registrar}; status: {self.data['status'] or '—'}", reg_pts)
 
     # --- 3. DNS (system resolver + nslookup; works on corporate networks)
@@ -1182,7 +1182,7 @@ class Check:
         except Exception as e:
             err = "cavab 10 saniyədə gəlmədi" if "timed out" in str(e).lower() else e
         live = self.data.get("tls", {})
-        live_txt = (f"hazırkı: {live.get('issuer')} ({live['not_before']:%Y-%m-%d}-dən)"
+        live_txt = (f"hazırkı: {live.get('issuer')} ({live['not_before']:%Y-%m-%d} tarixindən)"
                     if live.get("not_before") else f"hazırkı: {live.get('error', '?')}")
         if certs is None:
             self.failed.append(f"crt.sh SSL tarixçəsi ({err})")
@@ -1258,7 +1258,7 @@ class Check:
             try:
                 status, final, body = http_get(f"http://{self.domain}/")
             except Exception:
-                self.failed.append(f"Sayt açılmadı ({e}). Phishing saytlar tez bağlanır — bu özü də siqnaldır.")
+                self.failed.append(f"Sayt açılmadı ({e}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
                 self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
                 return
         self.data["final_url"] = final
@@ -1635,7 +1635,7 @@ class Check:
                 brand = official_favicons().get(h)
                 if brand:
                     pts += 30
-                    self.add(30, f"Saytın ikonu (favicon) {brand}-ın rəsmi ikonu ilə eynidir — brend təqlidi")
+                    self.add(30, f"Saytın ikonu (favicon) rəsmi {brand} ikonu ilə eynidir — brend təqlidi")
                     txt.append(f"favicon = {brand}")
         except Exception as e:
             self.failed.append(f"Favicon müqayisəsi ({e})")
@@ -1779,7 +1779,7 @@ class Check:
         if evidence:
             steps.append("Sübut: " + "; ".join(evidence))
         if mor:
-            steps.append(f"Diqqət: rəsmi satıcı (Merchant of Record) {mor[0]}-dır, saytın özü deyil")
+            steps.append(f"Diqqət: rəsmi satıcı (Merchant of Record) saytın özü deyil, {mor[0]}")
         steps.append("3-D Secure: " + ("kodda 3DS inteqrasiyası görünür" if threeds else
                      "kodda görünmədi — tranzaksiyada ECI ilə yoxlayın"))
         if sub.get("detected"):
@@ -2088,7 +2088,7 @@ class Check:
             psp_txt = "statik HTML-də PSP tapılmadı (ödəniş səhifəsi JavaScript ilə açılır — brauzerdə əl ilə yoxlayın)"
         if self.data.get("own_card_form") and not psps:
             pts = 20
-            self.add(20, "Kart sahələri saytın öz formundadır, tanınmış PSP tapılmadı")
+            self.add(20, "Kart sahələri saytın öz formasındadır, tanınmış PSP tapılmadı")
         self.data["psp"] = sorted(psps)
         self.deep["PSP / ödəniş axını"] = (
             f"{psp_txt}; yoxlanan səhifələr: {len(pages)}", pts)
@@ -2157,12 +2157,12 @@ class Check:
             if parked and not PARKED_RE.search(cur):
                 pts += 15
                 self.data["repurposed"] = "parked"
-                self.add(15, f"Domen köhnədir, amma {fmt(a_year)}-də satılıq / boş səhifə idi: yaxın vaxtda alınıb "
+                self.add(15, f"Domen köhnədir, amma {fmt(a_year)} tarixində satılıq / boş səhifə idi: yaxın vaxtda alınıb "
                              f"(domen yaşı etibar sayılmır)")
             elif tt and cur and not same(tt):
                 pts += 10
                 self.data["repurposed"] = "other"
-                self.add(10, f"Domen {fmt(a_year)}-də başqa sayt idi («{tt[:50]}»), indi «{cur[:50]}» "
+                self.add(10, f"Domen {fmt(a_year)} tarixində başqa sayt idi («{tt[:50]}»), indi «{cur[:50]}» "
                              f"(köhnə domen yeni biznesə keçib, domen yaşı etibar sayılmır)")
         elif gap:
             pts += 10
@@ -2233,9 +2233,9 @@ class Check:
                f"{rating:.1f} ({found.get('userRatingCount', 0)} rəy), buraxılış: {found.get('releaseDate', '')[:10]}"
                if rating else f"\"{found['trackName']}\", satıcı: {found.get('sellerName')}")
         if total:
-            txt += f"; son {total} ABŞ rəyindən {complaints}-i ödəniş/ləğv şikayətidir"
+            txt += f"; son {total} ABŞ rəyindən {complaints} ədədi ödəniş/ləğv şikayətidir"
             if complaints / total >= 0.25:
-                self.dispute_signals.append(f"App Store rəylərinin {complaints}/{total}-i ödəniş, ləğv, refund şikayətidir")
+                self.dispute_signals.append(f"App Store rəyləri: {complaints}/{total} ödəniş, ləğv, refund şikayətidir")
         self.deep["App Store"] = (txt, pts)
 
     # Google Play (Android) — public store pages, read only
@@ -2694,7 +2694,7 @@ class Check:
             else:
                 pts += 15
                 self.add(15, f"Saytın kodu məlumatı brauzerdən birbaşa Telegram-a göndərir ({label}) "
-                             f"(kiçik mağazalar sifariş bildirişi üçün də işlədir)")
+                             f"(kiçik mağazalar bundan sifariş bildirişi üçün də istifadə edir)")
         if DISCORD_RE.search(code):
             found.append("Discord webhook")
             p = 40 if form else 15
@@ -3172,11 +3172,11 @@ class Check:
             return
         bad = [html.unescape(t) for s, t in revs if int(s) <= 2 and REVIEW_FRAUD.search(html.unescape(t))]
         self.data["gplay_complaints"] = (len(bad), len(revs))
-        txt = f"Google Play-də görünən {len(revs)} rəydən {len(bad)}-i pul / fırıldaq şikayətidir"
+        txt = f"Google Play-də görünən {len(revs)} rəydən {len(bad)} ədədi pul / fırıldaq şikayətidir"
         if bad:
             txt += f": \"{bad[0][:120]}…\""
         if len(revs) >= 3 and len(bad) >= 2:
-            self.dispute_signals.append(f"Google Play rəylərinin {len(bad)}/{len(revs)}-i ödəniş, ləğv, fırıldaq şikayətidir")
+            self.dispute_signals.append(f"Google Play rəyləri: {len(bad)}/{len(revs)} ödəniş, ləğv, fırıldaq şikayətidir")
         self.deep["Rəylərdə şikayətlər"] = (txt, 0)
 
     # ------------------------------------------------------------ score / report
@@ -3218,7 +3218,7 @@ class Check:
                                   "; ".join(t_[:60] for _, t_ in dropped))
         s = sum(p for p, _ in self.findings)
         if age and age > 3 * 365 and not self.data.get("urlscan_bad") and not self.data.get("repurposed") and s < 30:
-            self.add(-20, f"Domen {age // 365} ildən çoxdur aktivdir və mənfi reputasiya tapılmadı")
+            self.add(-20, f"Domen {age // 365} ildən çoxdur ki, aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
             s -= 20
         self.total = s
@@ -3500,7 +3500,7 @@ def find_domain(name):
             cand[d] += 2 * hits
     best = max(cand, key=lambda d: cand[d])
     if cand[best] < 5:
-        return None, "inamlı uyğunluq tapılmadı"
+        return None, "etibarlı uyğunluq tapılmadı"
     return best, f"ada görə tapıldı (uyğunluq: {cand[best]})"
 
 
@@ -3612,7 +3612,7 @@ def run(raw, deep, out_dir):
     print(f"[*] {raw} yoxlanır{' (deep)' if deep else ''}...")
     c = analyze(raw, deep)
     if c is None:
-        print(f"[!] '{raw}' üçün sayt tapılmadı — keçildi.")
+        print(f"[!] '{raw}' üçün sayt tapılmadı — buraxıldı.")
         return None
     md = c.report(deep)
     out_dir.mkdir(parents=True, exist_ok=True)

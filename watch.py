@@ -1,6 +1,6 @@
 """
 Merchant Check — nəzarət siyahısı (watchlist).
-Şübhəli merchant-lar siyahıya alınır və proqram açıq olanda hər 24 saatdan bir avtomatik yenidən yoxlanır.
+Şübhəli merchant-lar siyahıya alınır və proqram açıq olanda hər 24 saatda bir avtomatik yenidən yoxlanır.
 Dəyişiklik olsa (nəticə, score, phishing bazası, sayt bağlanıb, PSP dəyişib) xəbərdarlıq göstərilir.
 Fayl: tarixçə ilə eyni qovluqda watchlist.json (ortaq qovluq təyin olunubsa, bütün komanda üçün ortaqdır).
 """
