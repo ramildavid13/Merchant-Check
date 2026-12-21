@@ -53,6 +53,36 @@ CHEAP_TLDS = {"xyz", "top", "shop", "online", "click", "site", "icu", "buzz",
               "live", "vip", "cfd", "sbs", "rest", "monster", "lat", "bond"}
 
 # brand token -> official domains
+
+_AZ_ASCII_I = {"ilk", "indi", "iki", "il", "ilə", "ildə", "ildir", "il,"}
+_DOMAINISH = __import__("re").compile(r"^[a-z0-9][a-z0-9-]*\.[a-z]{2,}")
+
+
+def cap_first(s):
+    """A sentence starts with a capital letter (Azerbaijani rule i -> İ; English words i -> I).
+    Domains and names written in lower case on purpose (crt.sh, urlscan.io) stay as they are."""
+    if not isinstance(s, str) or not s or s.lstrip()[:1] in (";", ",", "·", "—", "-", "("):
+        return s                                  # a continuation piece, not a sentence
+    for i, ch in enumerate(s):
+        if ch.isalpha():
+            if not ch.islower() or _DOMAINISH.match(s[i:]):
+                return s
+            if ch == "i":
+                word = s[i:].split(" ", 1)[0].lower()
+                up = "İ" if (not word.isascii() or word in _AZ_ASCII_I) else "I"
+            else:
+                up = ch.upper()
+            return s[:i] + up + s[i + 1:]
+        if ch.isdigit():
+            if s[i:i + 3].rstrip(" .").isdigit() and ". " in s[i:i + 4]:
+                continue                          # "1. kart ..." -> "1. Kart ..."
+            return s                              # "3 gün", "40 rəydən" start with a number: fine
+    return s
+
+
+def cap_lines(text):
+    return "\n".join(cap_first(x) for x in str(text).split("\n"))
+
 BRANDS = {
     "abb": ["abb-bank.az"], "kapitalbank": ["kapitalbank.az"], "birbank": ["birbank.az"],
     "pashabank": ["pashabank.az"], "leobank": ["leobank.az"], "unibank": ["unibank.az"],
@@ -153,6 +183,7 @@ PSP_INFO = {  # name: (type, how it works, what the cardholder sees on the state
     "Shopify checkout": ("E-commerce platforma", "Shopify mağazası: ödəniş Shopify Payments (arxada Stripe) və ya "
                          "qoşulmuş başqa gateway ilə", "mağazanın adı"),
 }
+PSP_INFO = {k: tuple(cap_first(x) if isinstance(x, str) else x for x in v) for k, v in PSP_INFO.items()}
 for _n in ("Checkout.com", "Adyen", "Worldpay", "Nuvei", "Rapyd", "Ecommpay", "Unlimint", "Mollie", "PayU",
            "Square", "Revolut Pay"):
     PSP_INFO.setdefault(_n, ("PSP + acquiring", f"{_n} kartı emal edir və acquirer bank kimi və ya partnyor banklarla işləyir",
@@ -170,6 +201,7 @@ CAPTURE_TXT = {
     "own": "saytın ÖZ formasında — kart nömrəsi birbaşa sayta gedir (phishing-də tipikdir)",
     None: "görünmədi (ödəniş forması qeydiyyatdan / quizdən sonra açılır)",
 }
+CAPTURE_TXT = {k: cap_first(v) for k, v in CAPTURE_TXT.items()}
 CODE_SIGS = [  # strong signs inside the site's code: (regex, PSP, capture mode, evidence text)
     (r"pk_live_[0-9A-Za-z]{24,}", "Stripe", None, "Stripe live public key (pk_live_…)"),
     (r"\{CHECKOUT_SESSION_ID\}", "Stripe", "redirect", "Stripe Checkout session ({CHECKOUT_SESSION_ID}) — müştəri checkout.stripe.com-a yönləndirilir"),
@@ -1031,6 +1063,22 @@ class Check:
 
     def add(self, points, text):
         self.findings.append((points, text))
+
+    def tidy_text(self):
+        """After scoring: every shown text starts with a capital letter (reasons, table, details, PDF, history)."""
+        cap = cap_first
+        self.findings = [(p, cap(t_)) for p, t_ in self.findings]
+        self.rows = {k: ((cap(v[0]),) + tuple(v[1:]) if isinstance(v, tuple) and v else v) for k, v in self.rows.items()}
+        self.failed = [cap(x) for x in self.failed]
+        self.dispute_signals = [cap(x) for x in self.dispute_signals]
+        self.deep = {k: ((cap(v[0]),) + tuple(v[1:]) if isinstance(v, tuple) and v and isinstance(v[0], str) else v)
+                     for k, v in self.deep.items()}
+        sub = self.data.get("subscription")
+        if isinstance(sub, dict) and isinstance(sub.get("signals"), list):
+            sub["signals"] = [cap(x) for x in sub["signals"]]
+        pay = self.data.get("payment")
+        if isinstance(pay, dict) and isinstance(pay.get("steps"), list):
+            pay["steps"] = [cap(x) for x in pay["steps"]]
 
     # --- 1. punycode
     def normalize(self):
@@ -3535,6 +3583,7 @@ STEP_NAMES = {
     "otx": "AlienVault OTX təhdid hesabatları",
     "ipintel": "IP reputasiyası: AbuseIPDB + Shodan",
 }
+STEP_NAMES = {k: cap_first(v) for k, v in STEP_NAMES.items()}
 
 
 def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
@@ -3605,6 +3654,7 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     if cancel is not None and cancel.is_set():
         return None
     c.score()
+    c.tidy_text()
     return c
 
 

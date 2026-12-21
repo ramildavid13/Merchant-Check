@@ -322,6 +322,8 @@ EXACT = {
 }
 
 PARTS = {
+    "Tapılmadı (": "Не найдено (",
+    " domen yoxlandı)": " доменов проверено)",
     "Filtr: ": "Фильтр: ",
     "domen — xəritədə və PDF-də": "доменов: на карте и в PDF",
     "✓ Problem tapılmadı:": "✓ Проблем не найдено:",

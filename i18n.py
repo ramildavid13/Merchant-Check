@@ -323,6 +323,8 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "Tapılmadı (": "Not found (",
+    " domen yoxlandı)": " domains checked)",
     "Filtr: ": "Filter: ",
     "domen — xəritədə və PDF-də": "domains: on the map and in the PDF",
     "✓ Problem tapılmadı:": "✓ No problems found:",
@@ -453,7 +455,7 @@ def _ru():
     return _RU
 
 
-def tr_ru(s):
+def _tr_ru(s):
     if not isinstance(s, str) or not s:
         return s
     exact, en_src, parts, rules = _ru()
@@ -470,9 +472,7 @@ def tr_ru(s):
     return s
 
 
-def tr(s, lang="en"):
-    if lang == "ru":
-        return tr_ru(s)
+def _tr_en(s):
     if not isinstance(s, str) or not s:
         return s
     if s in EXACT:
@@ -484,3 +484,51 @@ def tr(s, lang="en"):
         if a in s:
             s = s.replace(a, b)
     return s
+
+
+# ---- texts now start with a capital letter ("Tapılmadı"); the tables above mostly hold the lower-case form
+_AZ_LETTERS = set("əğıöüşçƏĞİÖÜŞÇ")
+
+
+def _first_alpha(s):
+    for i, ch in enumerate(s):
+        if ch.isalpha():
+            return i
+    return -1
+
+
+def _low_first(s):
+    i = _first_alpha(s)
+    if i < 0 or not s[i].isupper() or (i + 1 < len(s) and s[i + 1].isupper()):
+        return s                                  # no letter, already small, or an ACRONYM
+    return s[:i] + ("i" if s[i] in "İI" else s[i].lower()) + s[i + 1:]
+
+
+def _up_first(s):
+    i = _first_alpha(s)
+    return s if i < 0 else s[:i] + s[i].upper() + s[i + 1:]
+
+
+def _best(fn, s):
+    out = fn(s)
+    if not isinstance(s, str) or not s:
+        return out
+    low = _low_first(s)
+    if low == s:
+        return out
+    out2 = fn(low)
+    if out2 == low:
+        return out
+    out2 = _up_first(out2)
+    left = lambda x: sum(ch in _AZ_LETTERS for ch in x)     # fewer Azerbaijani letters left = better translation
+    return out2 if left(out2) < left(out) else out
+
+
+def tr_ru(s):
+    return _best(_tr_ru, s)
+
+
+def tr(s, lang="en"):
+    if lang == "ru":
+        return tr_ru(s)
+    return _best(_tr_en, s)

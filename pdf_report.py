@@ -137,10 +137,10 @@ def build_html(s):
     if s.get("linked"):
         def status(r):
             if r["feed"]:
-                return f"<b style='color:#D92D3A'>phishing bazasında ({e(r['feed'])})</b>"
+                return f"<b style='color:#D92D3A'>Phishing bazasında ({e(r['feed'])})</b>"
             if r["malicious"]:
                 return "<b style='color:#D92D3A'>urlscan: malicious</b>"
-            return "brend / tələ sözü" if r["bait"] else "—"
+            return "Brend / tələ sözü" if r["bait"] else "—"
         trs = "".join(f"<tr><td><b>{e(r['domain'])}</b></td><td>{e(', '.join(r['why']))}</td><td>{status(r)}</td></tr>"
                       for r in s["linked"][:12])
         net = (f"<h2>Bağlı saytlar (eyni SSL / IP / JS kodu)</h2><table class='subt'><tr><th>Domen</th><th>Əlaqə</th>"
@@ -152,7 +152,7 @@ def build_html(s):
         for p in sb.get("plans", []):
             if p["trial"]:
                 kind = "Trial" + (f" ({p['trial_days']} gün)" if p.get("trial_days") else "")
-                rows.append((kind, p["price"], "bir dəfə", "—", p["src"]))
+                rows.append((kind, p["price"], "Bir dəfə", "—", p["src"]))
             else:
                 monthly = f"{p['price']}" if p["period"] == "ay" else (
                     f"~{p['price'][0]}{p['monthly']:,.2f}" if p.get("monthly") else "—")

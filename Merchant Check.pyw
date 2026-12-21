@@ -22,7 +22,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merchant_check import analyze, STEP_NAMES, extract_domain  # noqa: E402
+from merchant_check import analyze, STEP_NAMES, extract_domain, cap_first, cap_lines  # noqa: E402
 from pdf_report import save_pdf  # noqa: E402
 import history  # noqa: E402
 import cf  # noqa: E402
@@ -1036,8 +1036,8 @@ class Gauge(tk.Canvas):
         else:
             self.create_text(self.W / 2, 22, text="—", font=(FD, 24, "bold"), fill=MUTED)
         self.create_text(self.W / 2, 45, text="risk score", font=(FM, 8), fill=MUTED)
-        self.create_text(x0, by + 20, text="aşağı", font=(FM, 8), fill=MUTED, anchor="w")
-        self.create_text(x0 + self.BW, by + 20, text="yüksək", font=(FM, 8), fill=MUTED, anchor="e")
+        self.create_text(x0, by + 20, text="Aşağı", font=(FM, 8), fill=MUTED, anchor="w")
+        self.create_text(x0 + self.BW, by + 20, text="Yüksək", font=(FM, 8), fill=MUTED, anchor="e")
 
     def show(self, score, color):
         self.stop_spin()
@@ -1194,6 +1194,7 @@ TOASTS = []
 
 def toast(text, kind="ok", ms=2800):
     """Small notice sliding in at the bottom right of the window ("PDF hazırdır", "Kopyalandı")."""
+    text = cap_first(text)
     col, ic = {"ok": (GREEN, "done"), "info": (ABB, "info"), "warn": (AMBER, "warn"), "err": (RED, "close")}[kind]
     if len(TOASTS) >= 3:
         try:
@@ -1475,8 +1476,7 @@ def fit_verdict(e=None):
 
 def az_cap(s):
     """First letter capital, Azerbaijani rules (i → İ)."""
-    s = str(s)
-    return (s[0].replace("i", "İ").upper() + s[1:]) if s else s
+    return cap_first(str(s))
 
 
 def set_tiles(values):
@@ -1491,7 +1491,7 @@ def set_tiles(values):
         tl["icon"].config(fg=col if on else MUTED)
         tl["name"].config(text=name, fg=col if on else TEXT2)
         tl["val"].config(text=az_cap(val), fg=col)
-        tl["sub"].config(text=sub, fg=blend(col, INK, 0.45) if on else MUTED)
+        tl["sub"].config(text=cap_first(sub), fg=blend(col, INK, 0.45) if on else MUTED)
 
 
 def tile_values(c):
@@ -1750,7 +1750,7 @@ def search_row(c, best=False, last=False):
     v = c.get("history") or ""
     if v[:2] in THEME or v[:1] in THEME:
         col, _, label, _ = THEME.get(v[:2]) or THEME[v[:1]]
-        facts.append((f"əvvəl: {label}", col))
+        facts.append((f"Əvvəl: {label}", col))
     if facts:
         fr = tk.Frame(b, bg=bg)
         fr.pack(fill="x", pady=(3, 0))
@@ -2004,7 +2004,7 @@ def show(c, err, scan=None, record=True):
     state["check"] = c
     key = (c.verdict.split() or ["?"])[0]
     color, tint, label, word = THEME.get(key, (INK, CARD, c.verdict, ""))
-    prefix = "tapılan sayt: " if getattr(c, "found_by_name", None) else ""
+    prefix = "Tapılan sayt: " if getattr(c, "found_by_name", None) else ""
     set_result(color, tint, f"{label} — {word}",
                f"{prefix}{c.domain}   ·   risk score {c.total}   ·   dispute riski: {c.dispute}")
     set_tiles(tile_values(c))
@@ -2126,7 +2126,7 @@ def sortable(tree):
         apply(col, not is_text)              # text: A→Z first; dates and numbers: newest / largest first
 
     for c in tree["columns"]:
-        tree.heading(c, command=lambda c=c: click(c))
+        tree.heading(c, command=lambda c=c: click(c), anchor="w")   # header over its values, not centred
     tree._resort = lambda: tree._sort and apply(*tree._sort)
     saved = UI.get(f"sort_{getattr(tree, '_key', '')}") if getattr(tree, "_key", None) else None
     if saved and saved[0] in tree["columns"]:
@@ -2474,9 +2474,9 @@ def build_watchlist(win):
              bg=BG, fg=TEXT2, font=(FM, 10)).pack(side="left")
     cols = ("Merchant", "Nəticə", "Score", "Son yoxlama", "Dəyişiklik", "Əlavə edən")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
-    for col, w in zip(cols, (180, 170, 55, 115, 300, 90)):
+    for col, w in zip(cols, (180, 215, 80, 140, 300, 125)):
         tree.heading(col, text=col)
-        tree.column(col, width=w, anchor="w")
+        tree.column(col, width=w, anchor="w", stretch=col in ("Merchant", "Nəticə", "Dəyişiklik"))
     tree.tag_configure("changed", background=TINT_A)
     sortable(tree)
     for key, (color, _, _, _) in THEME.items():
@@ -2499,7 +2499,7 @@ def build_watchlist(win):
             if fresh:
                 tags.append("changed")
             when = history.when({"ts": last.get("ts")}) if last.get("ts") else "—"
-            ch_txt = i["changes"][-1] if i.get("changes") else "—"
+            ch_txt = cap_first(i["changes"][-1]) if i.get("changes") else "—"
             tree.insert("", "end", iid=str(n), tags=tags,
                         values=(("● " if fresh else "") + i["domain"], v, last.get("score"), when,
                                 ch_txt, i.get("by", "")))
@@ -2563,7 +2563,7 @@ def show_net(c):
     alarm = False
     kit = d.get("kit")
     if d.get("sinkhole") and kit is None:
-        net_rows["kit"].config(text="⛔ bankın DNS qoruması domeni bloklayıb — saytın kodu oxunmadı", fg=RED)
+        net_rows["kit"].config(text="⛔ Bankın DNS qoruması domeni bloklayıb — saytın kodu oxunmadı", fg=RED)
         alarm = True
     elif kit is None:
         net_rows["kit"].config(text="yoxlanmadı (sayt açılmadı)", fg=MUTED)
@@ -2622,8 +2622,8 @@ def show_net(c):
     tabs["net"][0].config(text="Şəbəkə və kit  ●" if alarm else "Şəbəkə və kit")
 
 
-LINK_KIND = (("ödəniş", "ödəniş"), ("SSL", "SSL"), ("IP", "IP"), ("JS", "JS kod"), ("ikon", "ikon"),
-             ("izləmə", "tracker"), ("email", "e-poçt"), ("şirkət", "şirkət"))
+LINK_KIND = (("ödəniş", "Ödəniş"), ("SSL", "SSL"), ("IP", "IP"), ("JS", "JS kod"), ("ikon", "İkon"),
+             ("izləmə", "Tracker"), ("email", "E-poçt"), ("şirkət", "Şirkət"))
 
 
 def draw_link_map(me, rows):
@@ -2756,7 +2756,7 @@ def build_api(win):
         top.pack(fill="x", padx=12, pady=(8, 0))
         tk.Label(top, text=info["title"], bg=CARD, fg=INK, font=(F, 11, "bold")).pack(side="left")
         src = apikeys.source(name)
-        st = tk.Label(top, text=f"✓ qoşulub ({src})" if src else "qoşulmayıb", bg=CARD,
+        st = tk.Label(top, text=f"✓ Qoşulub ({src})" if src else "Qoşulmayıb", bg=CARD,
                       fg=GREEN if src else MUTED, font=(F, 10, "bold"))
         st.pack(side="right")
         tk.Label(box, text=f"Verir: {info['gives']}\nAçar: {info['site']}", bg=CARD, fg=TEXT2, font=(FM, 9),
@@ -2770,9 +2770,9 @@ def build_api(win):
         def do_save(name=name, var=var, st=st):
             k = var.get().strip()
             if not k:
-                st.config(text="açarı yazın", fg=AMBER)
+                st.config(text="Açarı yazın", fg=AMBER)
                 return
-            st.config(text="yoxlanır…", fg=TEXT2)
+            st.config(text="Yoxlanır…", fg=TEXT2)
 
             def job():
                 ok, msg = apikeys.verify(name, k)
@@ -2784,10 +2784,10 @@ def build_api(win):
                         try:
                             apikeys.save(name, k)
                         except Exception as e:
-                            st.config(text=f"saxlanmadı: {e}"[:60], fg=RED)
+                            st.config(text=f"Saxlanmadı: {e}"[:60], fg=RED)
                             return
                         var.set("")
-                        st.config(text="✓ saxlandı, işləyir", fg=GREEN)
+                        st.config(text="✓ Saxlandı, işləyir", fg=GREEN)
                     else:
                         st.config(text=f"✗ {msg}"[:70], fg=RED)
                 root.after(0, done)
@@ -2849,7 +2849,7 @@ def show_details(c):
             extra.append("ləğv qaydası: var")
         sub_price.config(text=c.subscription_summary() or "qiymət göstərilmir")
         sub_info.config(text="  ·  ".join(extra))
-        warn = ["⚠ " + x for x in s.get("signals", []) if not x.startswith("şərtlərdə avtomatik ödəniş")]
+        warn = ["⚠ " + x for x in s.get("signals", []) if not x.lower().startswith("şərtlərdə avtomatik ödəniş")]
         if s.get("hidden_terms"):
             warn.append("\nŞərtlərdə yazılan avtomatik ödəniş (sübut kimi köçürə bilərsiniz):")
             warn += [f"«{x}»" for x in s["hidden_terms"]]
@@ -2860,6 +2860,8 @@ def show_details(c):
         sub_info.config(text="")
         sub_warn.config(text="")
         tabs["sub"][0].config(text="Abunəlik")
+    for w_ in (pay_head, pay_steps, pay_hint, sub_price, sub_info, sub_warn, *net_rows.values()):
+        w_.config(text=cap_lines(w_.cget("text")))       # every line starts with a capital letter
     select_tab("pay" if p else "net")
     map_info = link_map.pack_info() if link_map.winfo_manager() else None
     for v in net_rows.values():                     # empty network rows are hidden, the rest keep their order
@@ -2870,7 +2872,7 @@ def show_details(c):
         txt_ = v.cget("text").strip()
         if txt_ in ("", "—", "-"):
             continue
-        if "\n" not in txt_ and re.search(r"(tapılmadı|yoxdur)\s*$", txt_) and v.cget("fg") != RED:
+        if "\n" not in txt_ and re.search(r"(tapılmadı|yoxdur)\s*$", txt_, re.I) and v.cget("fg") != RED:
             clean.append(NET_TITLES[key])            # "nothing found" rows: one short line at the end
             continue
         v.master.pack(fill="x", anchor="w", pady=(0, 6))
@@ -3179,7 +3181,7 @@ search_box.bind("<Configure>", lambda e: (check_btn.set_height(e.height), clear_
 Tooltip(check_btn, "Yoxla  ·  Enter")
 Tooltip(clear_btn, "Təmizlə, yeni yoxlama  ·  Esc")
 
-PLACEHOLDER = "məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816"
+PLACEHOLDER = "Məs. lolaspeak.com  ·  ENGLISH LOLASPEAK.COM  ·  Lola Speak  ·  site.com mcc 5816"
 ph = {"on": True}
 entry.insert(0, PLACEHOLDER)
 entry.config(fg=MUTED)
@@ -3645,7 +3647,7 @@ gauge.pack(side="right", anchor="n", padx=(6, 12), pady=(10, 8))
 shot_box = tk.Frame(res_row, bg=CARD)
 shot_lbl = tk.Label(shot_box, bg=CARD2, bd=0, highlightthickness=1, highlightbackground=LINE2, cursor="hand2")
 shot_lbl.pack()
-tk.Label(shot_box, text="saytın görünüşü  ·  böyüt", bg=CARD, fg=MUTED, font=(FM, 8), cursor="hand2").pack(pady=(3, 0))
+tk.Label(shot_box, text="Saytın görünüşü  ·  böyüt", bg=CARD, fg=MUTED, font=(FM, 8), cursor="hand2").pack(pady=(3, 0))
 shot_state = {"path": None, "img": None}
 for _w in (shot_box, *shot_box.winfo_children()):
     _w.bind("<Button-1>", lambda e: open_shot())
@@ -3922,9 +3924,9 @@ _wb.pack(fill="x", padx=18, pady=(14, 16))
 section_title(_wb, "HOW IT WORKS", bg=CARD, icon="info").pack(anchor="w")
 _steps = tk.Frame(_wb, bg=CARD)
 _steps.pack(fill="x", pady=(10, 4))
-for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "sayt, descriptor\nvə ya merchant adı"),
-                                       ("play", "2. Enter basın", "analiz təxminən\n10 saniyə çəkir"),
-                                       ("done", "3. Nəticəni oxuyun", "nəticə, səbəblər\nvə PDF report"))):
+for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "Sayt, descriptor\nvə ya merchant adı"),
+                                       ("play", "2. Enter basın", "Analiz təxminən\n10 saniyə çəkir"),
+                                       ("done", "3. Nəticəni oxuyun", "Nəticə, səbəblər\nvə PDF report"))):
     _s = Card(_steps, fill=CARD2, border=LINE2, radius=12)
     root.after(0, lambda c_=_s: hover_card(c_))
     _s.grid(row=0, column=_i, sticky="nsew", padx=(0 if _i == 0 else 10, 0))
@@ -4445,12 +4447,12 @@ def build_general(win):
 
     # ---- status board: every data source with a traffic light
     srcs = [("Cloudflare", "Radar + URL Scanner", cf.enabled(), "cf")]
-    short = {"gsb": "phishing siyahısı", "otx": "təhdid hesabatları", "abusech": "URLhaus + ThreatFox",
-             "abuseipdb": "IP şikayətləri", "urlscan": "köhnə skanlar, DOM"}
+    short = {"gsb": "Phishing siyahısı", "otx": "Təhdid hesabatları", "abusech": "URLhaus + ThreatFox",
+             "abuseipdb": "IP şikayətləri", "urlscan": "Köhnə skanlar, DOM"}
     for k in ("gsb", "otx", "abusech", "abuseipdb", "urlscan"):
         s = apikeys.SERVICES[k]
         srcs.append((s["title"].split(" (")[0], short[k], bool(apikeys.get(k)), "api"))
-    srcs += [("Shodan InternetDB", "açıq portlar, açarsız", True, None), ("RDAP + crt.sh", "domen yaşı, SSL, açarsız", True, None)]
+    srcs += [("Shodan InternetDB", "Açıq portlar, açarsız", True, None), ("RDAP + crt.sh", "Domen yaşı, SSL, açarsız", True, None)]
     n_on = sum(1 for s in srcs if s[2])
     head = tk.Frame(win, bg=BG)
     head.pack(fill="x", padx=18, pady=(0, 6))
@@ -4470,7 +4472,7 @@ def build_general(win):
         tk.Label(top, text=name, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(side="left")
         tk.Label(top, text="●", bg=CARD, fg=col, font=(FM, 11)).pack(side="right")
         tk.Label(b, text=desc, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
-        tk.Label(b, text="qoşulub" if on else "açar gözləyir  ›", bg=CARD, fg=col, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
+        tk.Label(b, text="Qoşulub" if on else "Açar gözləyir  ›", bg=CARD, fg=col, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
         if goto:
             for w in [t, b, top] + list(b.winfo_children()) + list(top.winfo_children()):
                 w.configure(cursor="hand2")
@@ -4812,7 +4814,7 @@ BULK = {"text": "", "items": [], "rows": [], "running": False, "cancel": None, "
 def bulk_values(i, r):
     c = r.get("c")
     if c is None:
-        return (i + 1, r["item"], {"wait": "gözləyir", "run": "yoxlanır…"}.get(r["status"], r["status"]), "", "", "", "")
+        return (i + 1, r["item"], {"wait": "Gözləyir", "run": "Yoxlanır…"}.get(r["status"], r["status"]), "", "", "", "")
     key = (c.verdict.split() or ["?"])[0]
     label = THEME.get(key, (0, 0, c.verdict, ""))[2]
     name = c.domain if c.domain.lower() == r["item"].lower() else f"{r['item']}  →  {c.domain}"
@@ -4891,7 +4893,7 @@ def bulk_run():
     def one(i):
         r = rows[i]
         if ev.is_set():
-            r["status"] = "dayandırıldı"
+            r["status"] = "Dayandırıldı"
             root.after(0, bulk_row, i)
             return
         r["status"] = "run"
@@ -4899,7 +4901,7 @@ def bulk_run():
         try:
             c = analyze(r["item"], deep=deep, cancel=ev)
             if c is None:
-                r["status"] = "dayandırıldı" if ev.is_set() else "sayt tapılmadı"
+                r["status"] = "Dayandırıldı" if ev.is_set() else "Sayt tapılmadı"
             else:
                 with BULK_LOCK:
                     r["rec"] = history.add(c, "[toplu] " + r["item"])

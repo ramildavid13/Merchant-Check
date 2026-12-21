@@ -17,8 +17,8 @@ _LOG = logging.getLogger("merchantcheck")
 _READY = {"on": False}
 
 # kinds shown on the Logs page
-KINDS = {"start": "başlanğıc", "check": "yoxlama", "service": "xidmət", "error": "xəta", "pdf": "PDF",
-         "bulk": "toplu", "watch": "nəzarət", "update": "yeniləmə", "settings": "ayarlar"}
+KINDS = {"start": "Başlanğıc", "check": "Yoxlama", "service": "Xidmət", "error": "Xəta", "pdf": "PDF",
+         "bulk": "Toplu", "watch": "Nəzarət", "update": "Yeniləmə", "settings": "Ayarlar"}
 
 
 def log_dir():
@@ -27,6 +27,17 @@ def log_dir():
 
 def log_file():
     return log_dir() / "app.log"
+
+
+def _cap(text):
+    """Every log line starts with a capital letter (domains such as wolt.com stay as written)."""
+    s = str(text)
+    for i, ch in enumerate(s):
+        if ch.isalpha():
+            if ch.islower() and not re.match(r"[a-z0-9][a-z0-9-]*\.[a-z]{2,}", s[i:]):
+                return s[:i] + ("İ" if ch == "i" else ch.upper()) + s[i + 1:]
+            return s
+    return s
 
 
 def _mask(text):
@@ -57,7 +68,7 @@ def setup():
 def _write(level, kind, text, exc=None):
     if not _READY["on"]:
         setup()
-    msg = f"{KINDS.get(kind, kind)} | {_mask(text)}".replace("\n", " ⏎ ")
+    msg = f"{KINDS.get(kind, kind)} | {_mask(_cap(text))}".replace("\n", " ⏎ ")
     if exc:
         tb = "".join(traceback.format_exception(*exc)) if isinstance(exc, tuple) else traceback.format_exc()
         msg += "\n" + _mask(tb).rstrip()
@@ -138,7 +149,7 @@ def export_xlsx(errors_only=False, folder=None):
     import datetime as dt
     import zipfile
     rows = [r for r in read(limit=100000) if not errors_only or r["level"] == "ERROR"]
-    lv = {"INFO": "info", "WARNING": "xəbərdarlıq", "ERROR": "XƏTA"}
+    lv = {"INFO": "Info", "WARNING": "Xəbərdarlıq", "ERROR": "XƏTA"}
     head = ["Vaxt", "Səviyyə", "Növ", "Məlumat", "Texniki detal"]
     widths = [20, 13, 13, 90, 90]
 
@@ -245,7 +256,7 @@ def export(fmt, errors_only=False, folder=None):
     rows = _rows(errors_only)
     folder = Path(folder) if folder else _reports_dir()
     base = folder / f"MerchantCheck_log{'_xetalar' if errors_only else ''}_{dt.datetime.now():%Y%m%d_%H%M}"
-    lv = {"INFO": "info", "WARNING": "xəbərdarlıq", "ERROR": "XƏTA"}
+    lv = {"INFO": "Info", "WARNING": "Xəbərdarlıq", "ERROR": "XƏTA"}
     if fmt == "csv":
         path = base.with_suffix(".csv")
         with open(path, "w", newline="", encoding="utf-8-sig") as f:          # BOM: Excel shows ə, ş, ğ

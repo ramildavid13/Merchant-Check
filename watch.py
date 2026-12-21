@@ -86,18 +86,18 @@ def compare(old, new):
     """List of human-readable changes between two snapshots."""
     ch = []
     if (old.get("verdict") or "").split()[:1] != (new.get("verdict") or "").split()[:1]:
-        ch.append(f"nəticə: {old.get('verdict')} → {new.get('verdict')}")
+        ch.append(f"Nəticə: {old.get('verdict')} → {new.get('verdict')}")
     try:
         if abs(int(new["score"]) - int(old["score"])) >= SCORE_JUMP:
             ch.append(f"score: {old['score']} → {new['score']}")
     except (KeyError, TypeError, ValueError):
         pass
     if new.get("feeds") and not old.get("feeds"):
-        ch.append("phishing bazasına düşüb")
+        ch.append("Phishing bazasına düşüb")
     if old.get("resolves") and not new.get("resolves"):
-        ch.append("sayt artıq açılmır (DNS cavab vermir)")
+        ch.append("Sayt artıq açılmır (DNS cavab vermir)")
     if new.get("resolves") and not old.get("resolves"):
-        ch.append("sayt yenidən açılır")
+        ch.append("Sayt yenidən açılır")
     if (old.get("psp") or "") != (new.get("psp") or "") and (old.get("psp") or new.get("psp")):
         ch.append(f"PSP: {old.get('psp') or '—'} → {new.get('psp') or '—'}")
     return ch
