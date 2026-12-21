@@ -23,6 +23,10 @@ Təhlükəsizlik:
 import argparse
 import datetime as dt
 import time
+try:
+    import applog as _applog
+except Exception:                                    # the skill can run this file alone
+    _applog = None
 import hashlib
 import html
 import json
@@ -3579,6 +3583,8 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
             step()
         except Exception as e:
             c.failed.append(f"{step.__name__}: {e}")
+            if _applog:                               # a bug in a step: keep the traceback for the Logs page
+                _applog.error(f"{c.domain}: addım '{step.__name__}' xəta verdi", True)
         try:
             step_cb(step.__name__ + ":done")
         except Exception:

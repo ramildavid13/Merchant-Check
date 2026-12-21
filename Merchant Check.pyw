@@ -18,7 +18,7 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import ttk
+from tkinter import ttk, messagebox
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +35,8 @@ import updater  # noqa: E402
 import watch  # noqa: E402
 import tools  # noqa: E402
 import pdf_report  # noqa: E402
+import applog  # noqa: E402
+applog.setup()
 
 try:                                    # sharp text on high-DPI screens
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -224,7 +226,7 @@ ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE89
          "shield": "\uEA18", "refresh": "\uE72C", "excel": "\uE9F9", "save": "\uE74E", "delete": "\uE74D",
          "copy": "\uE8C8", "clock": "\uE823", "globe": "\uE774", "warn": "\uE7BA", "alarm": "\uEA8F",
          "remove": "\uE738", "done": "\uE930", "chart": "\uE9D2",
-         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3", "undo": "\uE7A7", "redo": "\uE7A6",
+         "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3", "undo": "\uE7A7", "redo": "\uE7A6", "doc": "\uE8A5", "back": "\uE72B", "forward": "\uE72A", "open": "\uE8E5", "blank": " ", "menu": "\uE700", "collapse": "\uE76B", "expand": "\uE76C",
          "moon": "\uE708", "sun": "\uE706", "keyboard": "\uE765", "info": "\uE946", "bell": "\uEA8F",
          "play": "\uE768"}
 
@@ -1073,6 +1075,7 @@ class NavItem(tk.Canvas):
         self.W, self.H = NAV_W - 20, 38
         super().__init__(master, width=self.W, height=self.H, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
         self.active = self.hover = False
+        self.mini = False
         self._badge_n = 0
         self.command = command
         self.shape = self.create_image(0, 0, anchor="nw")
@@ -1101,6 +1104,15 @@ class NavItem(tk.Canvas):
         self._fill_now = fill
         self.set_badge(self._badge_n)
 
+    def set_mini(self, mini):
+        """Collapsed menu: icon only, centred; the label is in the tooltip."""
+        self.mini = mini
+        self.W = (NAV_MINI_W - 16) if mini else (NAV_W - 20)
+        self.configure(width=self.W)
+        self.coords(self.ic, self.W / 2 if mini else 20, self.H / 2)
+        self.itemconfigure(self.lb, state="hidden" if mini else "normal")
+        self._set()
+
     def set_icon(self, icon, label):
         self.itemconfigure(self.ic, text=ICONS.get(icon, ""))
         self.itemconfigure(self.lb, text=label)
@@ -1113,22 +1125,30 @@ class NavItem(tk.Canvas):
         if not n:
             return
         s = str(n) if n < 100 else "99+"
-        h = 18
-        w = max(h, 8 + 7 * len(s))
-        y = round(self.H / 2)
-        bb = self.bbox(self.lb)
-        x1 = min(self.W - 6, (bb[2] + 8 + w) if bb else self.W - 8)   # right after the label, never on it
-        x0 = int(x1 - w)
+        h = 14 if self.mini else 18
+        w = max(h, (6 if self.mini else 8) + 7 * len(s))
+        y = 9 if self.mini else round(self.H / 2)
+        if self.mini:                                              # collapsed: small pill on the icon's corner
+            x0 = int(min(self.W - w - 1, self.W / 2 + 3))
+        else:
+            bb = self.bbox(self.lb)
+            x1 = min(self.W - 6, (bb[2] + 8 + w) if bb else self.W - 8)   # right after the label, never on it
+            x0 = int(x1 - w)
         behind = getattr(self, "_fill_now", HEAD) or HEAD
-        if x0 < (0 if IBM else 12) or x0 + w > self.W - (0 if IBM else 12):
+        if not self.mini and (x0 < (0 if IBM else 12) or x0 + w > self.W - (0 if IBM else 12)):
             behind = HEAD
         self._bimg = rr_image(w, h, h // 2, ABB, None, behind)
         self.create_image(x0, y - h // 2, image=self._bimg, anchor="nw", tags="badge")
-        self.create_text(x0 + w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
+        self.create_text(x0 + w / 2, y, text=s, font=(F, 7 if self.mini else 8, "bold"), fill="white", tags="badge")
+
+
+NAV_GROUPS = []
 
 
 def nav_group(text):
-    tk.Label(nav, text=text, bg=HEAD, fg=MUTED, font=(F, 8, "bold"), anchor="w").pack(fill="x", padx=14, pady=(12, 4))
+    lb = tk.Label(nav, text=text, bg=HEAD, fg=MUTED, font=(F, 8, "bold"), anchor="w")
+    lb.pack(fill="x", padx=14, pady=(12, 4))
+    NAV_GROUPS.append((lb, text))
 
 
 def paint_bg(w, bg):
@@ -1932,6 +1952,7 @@ def work(raw, scan, cancel):
         err = None
     except Exception as e:
         c, err = None, str(e)
+        applog.error(f"Yoxlama alınmadı: {raw[:120]}", True, kind="check")
     if not cancel.is_set():
         root.after(0, show, c, err, scan)
 
@@ -1954,6 +1975,13 @@ def show(c, err, scan=None, record=True):
         steps_wrap.pack_forget()
     timer_lbl.config(text=f"⏱  {secs:.1f} saniyədə " + ("tapıldı" if c else "bitdi"), fg=GREEN if c else MUTED)
     skeleton_stop()
+    if record:
+        if c is not None:
+            applog.info("check", f"{c.domain} · {c.verdict} · score {c.total} · {secs:.0f} san. · giriş: {state['raw'][:80]}")
+            if c.failed:
+                applog.warn("service", f"{c.domain}: " + "; ".join(map(str, c.failed))[:600])
+        elif not err:
+            applog.info("check", f"sayt tapılmadı · giriş: {state['raw'][:80]}")
     if c is None:
         set_result(MUTED, CARD, "Sayt tapılmadı" if not err else "Xəta",
                    err[:90] if err else "Ada uyğun sayt tapılmadı — domeni özünüz yazın")
@@ -2073,6 +2101,9 @@ def sortable(tree):
         for c in tree["columns"]:
             tree.heading(c, text=names[c] + ("   ▼" if desc else "   ▲") * (c == col))
         tree._sort = (col, desc)
+        if getattr(tree, "_key", None):
+            UI[f"sort_{tree._key}"] = [col, desc]
+            save_ui()
 
     def click(col):
         cur = tree._sort
@@ -2086,6 +2117,71 @@ def sortable(tree):
     for c in tree["columns"]:
         tree.heading(c, command=lambda c=c: click(c))
     tree._resort = lambda: tree._sort and apply(*tree._sort)
+    saved = UI.get(f"sort_{getattr(tree, '_key', '')}") if getattr(tree, "_key", None) else None
+    if saved and saved[0] in tree["columns"]:
+        tree._sort = (saved[0], bool(saved[1]))
+    return tree
+
+
+def table_columns(tree, key, hidden=()):
+    """Like Excel / Outlook: right-click a column header to show or hide columns, move them, or reset.
+    Which columns, their order and their widths are remembered (ui.json)."""
+    allc = list(tree["columns"])
+    cfg = UI.get(f"cols_{key}") or {}
+    shown = [c for c in cfg.get("show", []) if c in allc] or [c for c in allc if c not in hidden]
+    for c, w in (cfg.get("w") or {}).items():
+        if c in allc:
+            tree.column(c, width=int(w))
+    tree["displaycolumns"] = shown
+
+    def save():
+        UI[f"cols_{key}"] = {"show": list(tree["displaycolumns"]),
+                             "w": {c: tree.column(c, "width") for c in allc}}
+        save_ui()
+
+    def set_shown(cols):
+        if cols:
+            tree["displaycolumns"] = cols
+            save()
+
+    def menu(e):
+        if tree.identify_region(e.x, e.y) != "heading":
+            return
+        cur = list(tree["displaycolumns"])
+        if cur == ["#all"]:
+            cur = allc[:]
+        col_id = tree.identify_column(e.x)
+        try:
+            here = cur[int(col_id[1:]) - 1]
+        except (ValueError, IndexError):
+            here = None
+        m = PopupMenu(tree)
+        for c in allc:
+            on = c in cur
+            name = tree.heading(c, "text").replace("   ▼", "").replace("   ▲", "")
+
+            def flip(c=c, on=on):
+                if on:
+                    set_shown([x for x in cur if x != c])
+                else:
+                    set_shown([x for x in allc if x in cur or x == c])
+            m.add_command(label=name, icon="check" if on else "blank",
+                          state="disabled" if on and len(cur) == 1 else "normal", command=flip)
+        if here:
+            i = cur.index(here)
+            m.add_separator()
+            m.add_command(label="Sütunu sola köçür", icon="back", state="normal" if i > 0 else "disabled",
+                          command=lambda: set_shown(cur[:i - 1] + [here, cur[i - 1]] + cur[i + 1:]))
+            m.add_command(label="Sütunu sağa köçür", icon="forward", state="normal" if i < len(cur) - 1 else "disabled",
+                          command=lambda: set_shown(cur[:i] + [cur[i + 1], here] + cur[i + 2:]))
+        m.add_separator()
+        m.add_command(label="Sütunları sıfırla", icon="refresh",
+                      command=lambda: (UI.pop(f"cols_{key}", None), set_shown([c for c in allc if c not in hidden])))
+        m.tk_popup(e.x_root, e.y_root)
+        return "break"
+
+    tree.bind("<Button-3>", menu, add="+")
+    tree.bind("<ButtonRelease-1>", lambda e: tree.identify_region(e.x, e.y) == "separator" and save(), add="+")
     return tree
 
 
@@ -2101,15 +2197,17 @@ def build_history(win):
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
     info.pack(side="left")
-    tk.Label(foot_bar, text="İki dəfə klikləyin: yenidən yoxla", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
-    cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan")
+    tk.Label(foot_bar, text="İki dəfə klikləyin: yenidən yoxla  ·  başlığa sağ klik: sütunlar", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan", "Dispute", "Giriş", "Şirkət", "Əsas səbəb")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
-    for col, w in zip(cols, (120, 230, 170, 60, 180, 100)):
+    for col, w in zip(cols, (120, 230, 170, 60, 180, 100, 80, 200, 180, 320)):
         tree.heading(col, text=col)
         tree.column(col, width=w, anchor="w")
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
+    tree._key = "history"
     sortable(tree)
+    table_columns(tree, "history", hidden=("Dispute", "Giriş", "Şirkət", "Əsas səbəb"))
     sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     data = {"recs": [], "shown": []}
@@ -2121,7 +2219,9 @@ def build_history(win):
             v = r.get("verdict") or ""
             tree.insert("", "end", iid=str(i), tags=(v.split()[0] if v else "",),
                         values=(history.when(r), r.get("domain") or r.get("input"), v, r.get("score"),
-                                r.get("psp", ""), r.get("user", "")))
+                                r.get("psp", ""), r.get("user", ""), r.get("dispute", ""), r.get("input", ""),
+                                ", ".join((r.get("companies") or [])[:2]),
+                                ((r.get("reasons") or [""])[0] or "")[:120]))
         info.config(text=f"{len(data['shown'])} yoxlama · fayl: {history.history_file()}")
         tree._resort()
 
@@ -2156,6 +2256,107 @@ def build_history(win):
     win._refresh = lambda: (data.update(recs=history.load()), fill(), q.focus_set())
     win._search = q
     win._export = export
+    win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
+
+
+def build_logs(win):
+    """What the program did and what went wrong: checks, services that did not answer, errors with traceback."""
+    top = tk.Frame(win, bg=BG)
+    top.pack(fill="x", padx=12, pady=10)
+    q_box, q = field(top, icon="search")
+    q_box.pack(side="left", fill="x", expand=True, padx=(0, 8))
+    lvl = {"v": "all"}
+    chips = {}
+    for k, label in (("all", "Hamısı"), ("ERROR", "Xətalar"), ("WARNING", "Xidmətlər"), ("check", "Yoxlamalar")):
+        b = tk.Label(top, text=label, bg=CARD2, fg=TEXT2, font=(F, 9, "bold"), padx=10, pady=4, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        b.bind("<Button-1>", lambda e, k=k: (lvl.update(v=k), fill()))
+        chips[k] = b
+    foot_bar = tk.Frame(win, bg=BG)
+    foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
+    info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
+    info.pack(side="left")
+    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(MONO, 9), anchor="w", justify="left", wraplength=980)
+    detail.pack(side="bottom", fill="x", padx=12, pady=(4, 4))
+    cols = ("Vaxt", "Səviyyə", "Növ", "Məlumat")
+    tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
+    for col, w in zip(cols, (170, 95, 95, 680)):
+        tree.heading(col, text=col)
+        tree.column(col, width=w, anchor="w", stretch=(col == "Məlumat"))
+    tree.tag_configure("ERROR", foreground=RED)
+    tree.tag_configure("WARNING", foreground=AMBER)
+    tree._key = "logs"
+    sortable(tree)
+    table_columns(tree, "logs")
+    sb = SlimScrollbar(win, command=tree.yview)
+    tree.configure(yscrollcommand=sb.set)
+    data = {"rows": [], "shown": []}
+    LV = {"INFO": "info", "WARNING": "xəbərdarlıq", "ERROR": "XƏTA"}
+
+    def fill(*_):
+        for k, b in chips.items():
+            on = k == lvl["v"]
+            b.config(bg=ABB_TINT if on else CARD2, fg=ABB_LIGHT if on else TEXT2)
+        s = q.get().strip().lower()
+        v = lvl["v"]
+        rows = [r for r in data["rows"]
+                if (v == "all" or r["level"] == v or (v == "check" and r["kind"] == applog.KINDS["check"]))
+                and (not s or s in (r["text"] + r["kind"] + r["detail"]).lower())]
+        data["shown"] = rows
+        tree.delete(*tree.get_children())
+        for i, r in enumerate(rows[:3000]):
+            tree.insert("", "end", iid=str(i), tags=(r["level"],),
+                        values=(r["ts"], LV.get(r["level"], r["level"]), r["kind"], r["text"][:300]))
+        n_err = sum(1 for r in data["rows"] if r["level"] == "ERROR")
+        info.config(text=f"{len(rows)} qeyd · {n_err} xəta · fayl: {applog.log_file()}")
+        detail.config(text="")
+        tree._resort()
+
+    def on_select(_=None):
+        sel = tree.selection()
+        if sel:
+            r = data["shown"][int(sel[0])]
+            detail.config(text=(r["text"] + ("\n" + r["detail"].rstrip() if r["detail"] else "")).replace(" ⏎ ", "\n")[:4000])
+
+    def copy_sel():
+        sel = tree.selection()
+        rows = [data["shown"][int(i)] for i in sel] or data["shown"][:200]
+        txt = "\n".join(f"{r['ts']} | {r['level']} | {r['kind']} | {r['text']}" + ("\n" + r["detail"].rstrip() if r["detail"] else "")
+                        for r in rows)
+        root.clipboard_clear()
+        root.clipboard_append(txt)
+        toast(f"{len(rows)} qeyd kopyalandı", "info")
+
+    def open_file():
+        try:
+            os.startfile(applog.log_file())
+        except Exception as e:
+            toast(f"Fayl açılmadı: {str(e)[:60]}", "err")
+
+    def clear_all():
+        if not messagebox.askyesno("Merchant Check", "Bütün loglar silinsin? Bu geri qaytarıla bilməz.", parent=root):
+            return
+        applog.clear()
+        applog.info("settings", "loglar təmizləndi")
+        refresh()
+
+    def refresh():
+        data["rows"] = applog.read()
+        fill()
+
+    btns = tk.Frame(top, bg=BG)
+    btns.pack(side="right")
+    for text, icon, cmd in (("Yenilə", "refresh", refresh), ("Kopyala", "copy", copy_sel),
+                            ("Faylı aç", "open", open_file), ("Təmizlə", "remove", clear_all)):
+        RoundButton(btns, text=text, icon=icon, kind="primary" if text == "Yenilə" else "secondary", size=9,
+                    command=cmd).pack(side="left", padx=(6, 0))
+    tree.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(0, 4))
+    sb.pack(side="left", fill="y", pady=(0, 4), padx=(0, 12))
+    q.bind("<KeyRelease>", fill)
+    tree.bind("<<TreeviewSelect>>", on_select)
+    refresh()
+    win._refresh = refresh
+    win._search = q
     win._find = lambda s: (q.delete(0, "end"), q.insert(0, s), fill(), q.focus_set())
 
 
@@ -2249,6 +2450,8 @@ def recheck_due(force=False):
                 if c is not None:
                     ch = watch.record(i["domain"], c)
                     if ch:
+                        applog.info("watch", f"{i['domain']} dəyişib: " + "; ".join(map(str, ch))[:300])
+                    if ch:
                         root.after(0, notify, f"Merchant Check: {i['domain']} dəyişib", "; ".join(map(str, ch))[:150])
                     history.add(c, f"[nəzarət] {i.get('input') or i['domain']}")
             except Exception:
@@ -2276,8 +2479,10 @@ def check_update(manual=None):
 def do_update():
     try:
         updater.run_update()
+        applog.info("update", f"yeniləmə başladı ({updater.installed_version() or '—'} → yeni versiya)")
         update_lbl.config(text="⬆  Yenilənir… proqram bağlanıb yenidən açılacaq")
     except Exception as e:
+        applog.error("Yeniləmə alınmadı", True, kind="update")
         update_lbl.config(text=f"Yeniləmə alınmadı: {str(e)[:70]}")
 
 
@@ -2754,8 +2959,10 @@ def make_pdf():
     def job():
         try:
             path = save_pdf(c.summary())
+            applog.info("pdf", f"{c.domain}: {path.name}")
             root.after(0, done, path, None)
         except Exception as e:
+            applog.error(f"PDF alınmadı: {c.domain}", True, kind="pdf")
             root.after(0, done, None, str(e))
     threading.Thread(target=job, daemon=True).start()
 
@@ -2776,7 +2983,20 @@ def done(path, err):
 
 # ---------------------------------------------------------------- layout
 root = tk.Tk()
-root.withdraw()                         # shown when everything is built; a splash covers the wait
+root.withdraw()
+
+
+def _tk_error(*exc):
+    """A button or page that fails: written to the Logs page with the traceback, and a short note on screen."""
+    applog.error("Pəncərədə xəta", exc)
+    try:
+        toast("Xəta baş verdi — ətraflı: Logs səhifəsi", "err", 4000)
+    except Exception:
+        pass
+
+
+root.report_callback_exception = _tk_error
+applog.info("start", f"proqram açıldı · versiya {updater.installed_version() or 'dev'} · istifadəçi {os.environ.get('USERNAME', '?')}")                         # shown when everything is built; a splash covers the wait
 _fams = set(tkfont.families(root))
 # semibold cuts: the regular Segoe weights look too thin on a dark background
 if "Segoe UI Variable Text Semibold" in _fams:        # Windows 11
@@ -2969,6 +3189,7 @@ foot.pack(side="bottom", fill="x")
 shell = tk.Frame(root, bg=BG)
 shell.pack(fill="both", expand=True)
 NAV_W = 170 if COMPACT else 188
+NAV_MINI_W = 60
 nav = tk.Frame(shell, bg=HEAD, width=NAV_W)
 nav.pack(side="left", fill="y")
 nav.pack_propagate(False)
@@ -3317,6 +3538,7 @@ SHORTCUT_LIST = [
     ("Enter", "Yoxla", None),
     ("Ctrl+V", "Yapışdır; yazı sahəsindən kənarda basılsa: səhifənin axtarış qutusuna", None),
     ("Ctrl+Shift+V", "Buferdəki mətni yapışdır və dərhal yoxla", None),
+    ("Ctrl+Shift+B", "Sol menyunu yığ / aç", None),
     ("Esc", "Təmizlə, yeni yoxlama", None),
     ("Ctrl+Z / Ctrl+Y", "Yazını geri qaytar / təkrarla (yazı sahəsində); sahədən kənarda: əvvəlki səhifə", None),
     ("Ctrl+Shift+Z", "Təkrarla (Ctrl+Y kimi)", None),
@@ -3372,6 +3594,9 @@ def ctrl_any_layout(e):
     if e.keycode == 67 and shift:                       # Ctrl+Shift+C: whole result for a ticket
         if state["check"]:
             copy_text(result_text())
+        return "break"
+    if e.keycode == 66 and shift:                       # Ctrl+Shift+B: collapse / open the left menu
+        set_nav_mini(not nav_toggle.mini)
         return "break"
     if e.keycode == 86 and shift:                       # Ctrl+Shift+V: paste and check
         paste_and_check()
@@ -4692,6 +4917,7 @@ def bulk_run():
 
         def fin():
             n = bulk_info()
+            applog.info("bulk", f"{len(rows)} merchant · ❌ {n['❌']} · ⚠ {n['⚠']} · ✅ {n['✅']}")
             toast(f"Toplu yoxlama bitdi · ❌ {n['❌']}  ⚠ {n['⚠']}  ✅ {n['✅']}", "ok", 4500)
             refresh_side()
             update_watch_count()
@@ -4732,21 +4958,102 @@ def bulk_export():
             BULK["info"].config(text=f"Excel alınmadı: {str(e)[:70]}")
 
 
-def bulk_load_file():
-    from tkinter import filedialog
-    path = filedialog.askopenfilename(parent=root, title="Merchant siyahısı",
-                                      filetypes=[("Excel / CSV / TXT", "*.xlsx *.xlsm *.csv *.txt"), ("Bütün fayllar", "*.*")])
-    if not path:
-        return
-    try:
-        text = tools.read_file(path)
-    except Exception as e:
-        BULK["found"].config(text=f"Fayl oxunmadı: {str(e)[:90]}", fg=RED)
-        return
+def bulk_load_file(paths=None):
+    """From the "Fayldan yüklə" button, or files dropped onto the window (several files are joined)."""
+    if not paths:
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(parent=root, title="Merchant siyahısı",
+                                          filetypes=[("Excel / CSV / TXT", "*.xlsx *.xlsm *.csv *.txt"),
+                                                     ("Bütün fayllar", "*.*")])
+        if not path:
+            return
+        paths = [path]
+    texts = []
+    for path in paths:
+        try:
+            texts.append(tools.read_file(path))
+        except Exception as e:
+            BULK["found"].config(text=f"Fayl oxunmadı ({Path(path).name}): {str(e)[:90]}", fg=RED)
+            return
     box = BULK["text_w"]
     box.delete("1.0", "end")
-    box.insert("1.0", text[:300000])
+    box.insert("1.0", "\n".join(texts)[:300000])
     bulk_parse()
+    applog.info("bulk", "fayl yükləndi: " + ", ".join(Path(x).name for x in paths))
+
+
+DROP_EXT = (".xlsx", ".xlsm", ".csv", ".txt", ".eml", ".log", ".tsv")
+
+
+def on_files_dropped(files):
+    """Files dragged from Explorer / the desktop onto the window: their merchants go to Bulk check."""
+    ok = [f for f in files if Path(f).suffix.lower() in DROP_EXT and Path(f).is_file()]
+    bad = [Path(f).name for f in files if f not in ok]
+    if bad:
+        toast(f"Bu fayl növü oxunmur: {', '.join(bad)[:60]} — Excel (.xlsx), CSV və ya TXT atın", "warn", 4500)
+    if not ok:
+        return
+    root.deiconify()
+    show_page("bulk")
+    bulk_load_file(ok)
+    n = len(BULK.get("items") or [])
+    toast(f"{len(ok)} fayl yükləndi · {n} merchant tapıldı · \"Hamısını yoxla\" basın", "ok" if n else "warn", 4500)
+
+
+DROP = {"cb": None, "old": None, "queue": []}
+
+
+def poll_drop():
+    while DROP["queue"]:
+        try:
+            on_files_dropped(DROP["queue"].pop(0))
+        except Exception:
+            applog.error("Atılan fayl açılmadı", True)
+    root.after(250, poll_drop)
+
+
+def enable_file_drop():
+    """Windows' own drag-and-drop of files (WM_DROPFILES) on the main window; no extra package needed."""
+    if sys.platform != "win32" or DROP["cb"] is not None:
+        return
+    try:
+        from ctypes import wintypes
+        user32, shell32 = ctypes.windll.user32, ctypes.windll.shell32
+        hwnd = int(root.wm_frame(), 16)
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.CallWindowProcW.restype = LRESULT
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+        shell32.DragQueryFileW.restype = wintypes.UINT
+        shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, wintypes.UINT, ctypes.c_wchar_p, wintypes.UINT]
+        shell32.DragFinish.argtypes = [ctypes.c_void_p]
+        shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+
+        def proc(h, msg, wp, lp):
+            if msg == 0x0233:                                  # WM_DROPFILES
+                try:
+                    n = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
+                    files = []
+                    for i in range(n):
+                        ln = shell32.DragQueryFileW(wp, i, None, 0)
+                        buf = ctypes.create_unicode_buffer(ln + 1)
+                        shell32.DragQueryFileW(wp, i, buf, ln + 1)
+                        files.append(buf.value)
+                    shell32.DragFinish(wp)
+                    DROP["queue"].append(files)                # no Tk calls here: Tk is locked while Windows
+                except Exception:                              # runs this, poll_drop() picks the files up
+                    applog.error("Fayl atma xətası", True)
+                return 0
+            return user32.CallWindowProcW(DROP["old"], h, msg, wp, lp)
+
+        DROP["cb"] = WNDPROC(proc)                             # kept: Windows calls it for the window's lifetime
+        DROP["old"] = user32.SetWindowLongPtrW(hwnd, -4, ctypes.cast(DROP["cb"], ctypes.c_void_p))
+        shell32.DragAcceptFiles(hwnd, True)
+        poll_drop()
+    except Exception:
+        applog.error("Fayl atma (drag & drop) qoşulmadı", True)
 
 
 def build_bulk(win):
@@ -4775,6 +5082,7 @@ def build_bulk(win):
     RoundButton(bar, text="Dayandır", icon="close", kind="secondary", size=10, command=bulk_stop).pack(side="left", padx=8)
     RoundButton(bar, text="Fayldan yüklə", icon="excel", kind="secondary", size=10,
                 command=bulk_load_file).pack(side="left")
+    tk.Label(bar, text="və ya faylı pəncərəyə sürükləyib atın", bg=CARD, fg=MUTED, font=(FM, 9)).pack(side="left", padx=8)
     sw = Switch(bar, BULK["deep"], lambda v: BULK.update(deep=v))
     sw.pack(side="right")
     tk.Label(bar, text="Dərin yoxlama (API, tətbiqlər)", bg=CARD, fg=TEXT2, font=(F, 9, "bold")).pack(side="right", padx=8)
@@ -4826,6 +5134,7 @@ def show_window():
 
 
 def quit_app():
+    applog.info("start", "proqram bağlandı")
     try:
         if TRAY["icon"]:
             TRAY["icon"].stop()
@@ -4881,6 +5190,8 @@ PAGE_INFO = {
              build_bulk),
     "watch": ("Watchlist", "Bu merchant-lar hər 24 saatdan bir avtomatik yoxlanır", build_watchlist),
     "settings": ("Settings", "Tema, bildirişlər, qısayollar və API qoşulmaları", build_settings),
+    "logs": ("Logs", "Proqramın jurnalı: yoxlamalar, cavab verməyən xidmətlər və xətalar (yalnız bu kompüterdə)",
+             build_logs),
 }
 
 
@@ -4971,7 +5282,8 @@ for _grp, _k, _ic, _lb, _tip in (("ANALYSIS", "check", "search", "Check", "Yoxla
                                  (None, "watch", "eye", "Watchlist", "Nəzarət siyahısı  ·  Ctrl+3"),
                                  (None, "bulk", "list", "Bulk check", "Bir neçə merchant birdən: siyahı, Excel, email"),
                                  ("RECORDS", "history", "history", "History", "Tarixçə  ·  Ctrl+H"),
-                                 ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
+                                 ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4"),
+                                 (None, "logs", "doc", "Logs", "Jurnal: xətalar və cavab verməyən xidmətlər")):
     if _grp:
         nav_group(_grp)
     NAV[_k] = NavItem(nav, _ic, _lb, lambda k=_k: show_page(k))
@@ -4980,6 +5292,27 @@ for _grp, _k, _ic, _lb, _tip in (("ANALYSIS", "check", "search", "Check", "Yoxla
 theme_btn = NavItem(nav, "sun" if not LIGHT else "moon", "Light mode" if not LIGHT else "Dark mode", toggle_theme)
 theme_btn.pack(side="bottom", pady=(0, 12))
 theme_tip = Tooltip(theme_btn, "İşıqlı rejimə keç" if not LIGHT else "Tünd rejimə keç")
+
+
+def set_nav_mini(mini, save=True):
+    """Collapse the left menu to icons only (like Outlook / VS Code) or open it again; remembered."""
+    nav.configure(width=NAV_MINI_W if mini else NAV_W)
+    for lb, text in NAV_GROUPS:
+        lb.config(text="" if mini else text, font=(F, 3 if mini else 8, "bold"))
+    for it in (*NAV.values(), theme_btn, nav_toggle):
+        it.set_mini(mini)
+    nav_toggle.set_icon("expand" if mini else "collapse", "Menyunu aç" if mini else "Menyunu yığ")
+    nav_toggle_tip.text = "Menyunu aç  ·  Ctrl+Shift+B" if mini else "Menyunu yığ (yalnız ikonlar)  ·  Ctrl+Shift+B"
+    if save:
+        UI["nav_mini"] = mini
+        save_ui()
+
+
+nav_toggle = NavItem(nav, "collapse", "Menyunu yığ", lambda: set_nav_mini(not nav_toggle.mini))
+nav_toggle.pack(side="bottom", pady=(0, 2))
+nav_toggle_tip = Tooltip(nav_toggle, "Menyunu yığ (yalnız ikonlar)  ·  Ctrl+Shift+B")
+if UI.get("nav_mini"):
+    set_nav_mini(True, save=False)
 NAV["check"]._set(active=True)
 
 
@@ -4999,6 +5332,8 @@ refresh_watch_notice()
 root.after(2000, periodic)              # updates + due watchlist checks, then every hour
 start_tray()
 root.deiconify()
+root.update_idletasks()
+enable_file_drop()
 if _splash is not None:
     _splash.destroy()
 # ---------------------------------------------------------------- smooth window resizing
