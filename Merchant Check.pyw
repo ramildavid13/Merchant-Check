@@ -1073,6 +1073,7 @@ class NavItem(tk.Canvas):
         self.W, self.H = NAV_W - 20, 38
         super().__init__(master, width=self.W, height=self.H, bg=HEAD, highlightthickness=0, bd=0, cursor="hand2")
         self.active = self.hover = False
+        self._badge_n = 0
         self.command = command
         self.shape = self.create_image(0, 0, anchor="nw")
         self.ic = self.create_text(20, self.H / 2, text=ICONS.get(icon, ""), font=(ICON_FONT, 12), fill=TEXT2)
@@ -1097,22 +1098,33 @@ class NavItem(tk.Canvas):
                 self.create_rectangle(0, 0, 3, self.H, fill=ABB, width=0, tags="bar")
         self.itemconfigure(self.ic, fill=col)
         self.itemconfigure(self.lb, fill=col)
+        self._fill_now = fill
+        self.set_badge(self._badge_n)
 
     def set_icon(self, icon, label):
         self.itemconfigure(self.ic, text=ICONS.get(icon, ""))
         self.itemconfigure(self.lb, text=label)
 
     def set_badge(self, n):
+        """Small count pill after the label. Its round edges are smoothed against the colour really behind it
+        (plain menu, hover or the selected item, dark or light mode), so no dark pixels show at the corners."""
+        self._badge_n = n
         self.delete("badge")
-        if n:
-            s = str(n) if n < 100 else "99+"
-            w = 10 + 7 * len(s)
-            y = self.H / 2
-            bb = self.bbox(self.lb)
-            x1 = min(self.W - 4, (bb[2] + 8 + w) if bb else self.W - 8)   # right after the label, never on it
-            self._bimg = rr_image(w, 16, 8, ABB, None, self.cget("bg"))
-            self.create_image(x1 - w, y - 8, image=self._bimg, anchor="nw", tags="badge")
-            self.create_text(x1 - w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
+        if not n:
+            return
+        s = str(n) if n < 100 else "99+"
+        h = 18
+        w = max(h, 8 + 7 * len(s))
+        y = round(self.H / 2)
+        bb = self.bbox(self.lb)
+        x1 = min(self.W - 6, (bb[2] + 8 + w) if bb else self.W - 8)   # right after the label, never on it
+        x0 = int(x1 - w)
+        behind = getattr(self, "_fill_now", HEAD) or HEAD
+        if x0 < (0 if IBM else 12) or x0 + w > self.W - (0 if IBM else 12):
+            behind = HEAD
+        self._bimg = rr_image(w, h, h // 2, ABB, None, behind)
+        self.create_image(x0, y - h // 2, image=self._bimg, anchor="nw", tags="badge")
+        self.create_text(x0 + w / 2, y, text=s, font=(F, 8, "bold"), fill="white", tags="badge")
 
 
 def nav_group(text):
@@ -2183,7 +2195,11 @@ def update_watch_count():
         n = 0
     list_btn.config(text=f"Nəzarət siyahısı ({n})")
     try:
-        NAV["watch"].set_badge(n)
+        new = len(watch.unseen())
+    except Exception:
+        new = 0
+    try:
+        NAV["watch"].set_badge(new)                 # only unread changes, like a mail app; opening the page reads them
     except (NameError, KeyError):
         pass
     try:
@@ -2251,7 +2267,7 @@ def check_update(manual=None):
                 text=f"⬆ Yeni versiya var: {ver} — yuxarıdakı “Yenilə” düyməsinə basın" if ver else
                 "✓ Ən son versiya quraşdırılıb", fg=AMBER if ver else GREEN))
         if ver:
-            root.after(0, lambda: show_bar(update_bar, update_lbl, update_bar_btn,
+            root.after(0, lambda: UPDATE_HIDDEN["on"] or show_bar(update_bar, update_lbl, update_bar_btn,
                                            f"⬆  Yeni versiya var: {ver} (sizdə: {updater.installed_version() or '—'})",
                                            "Yenilə", do_update, TINT_G))
     threading.Thread(target=job, daemon=True).start()
@@ -2272,6 +2288,22 @@ def periodic():
 
 
 watch_win = {"refresh": None}
+
+
+WATCH_FRESH = set()        # changes that were unread when the Watchlist was opened: still highlighted on that visit
+
+
+def watch_mark_read():
+    """Opening the Watchlist page reads its new changes: the number disappears, the rows stay marked for this visit."""
+    try:
+        new = watch.unseen()
+    except Exception:
+        return
+    if not new:
+        return
+    WATCH_FRESH.update(i["domain"] for i in new)
+    watch.acknowledge()
+    refresh_watch_notice()
 
 
 def open_watchlist():
@@ -2306,12 +2338,14 @@ def build_watchlist(win):
             last = i.get("last") or {}
             v = last.get("verdict") or ""
             tags = [v.split()[0]] if v else []
-            if i.get("changes"):
+            fresh = i["domain"] in WATCH_FRESH or watch.is_unseen(i)
+            if fresh:
                 tags.append("changed")
             when = history.when({"ts": last.get("ts")}) if last.get("ts") else "—"
+            ch_txt = i["changes"][-1] if i.get("changes") else "—"
             tree.insert("", "end", iid=str(n), tags=tags,
-                        values=(i["domain"], v, last.get("score"), when,
-                                (i["changes"][-1] if i.get("changes") else "—"), i.get("by", "")))
+                        values=(("● " if fresh else "") + i["domain"], v, last.get("score"), when,
+                                ch_txt, i.get("by", "")))
         running = " · yoxlanır…" if watch_state["running"] else ""
         detail.config(text=f"{len(data['items'])} merchant · fayl: {watch.watch_file()}{running}")
         tree._resort()
@@ -2323,7 +2357,7 @@ def build_watchlist(win):
     def on_select(_=None):
         i = selected()
         if i:
-            detail.config(text=("Dəyişikliklər:\n" + "\n".join(i["changes"])) if i.get("changes")
+            detail.config(text=("Dəyişikliklər:\n" + "\n".join(i["changes"][-5:])) if i.get("changes")
                           else f"{i['domain']}: dəyişiklik yoxdur · əlavə edilib {history.when({'ts': i.get('added')})}")
 
     def remove_sel():
@@ -2335,6 +2369,7 @@ def build_watchlist(win):
 
     def ack():
         watch.acknowledge()
+        WATCH_FRESH.clear()
         fill()
         refresh_watch_notice()
 
@@ -2893,12 +2928,41 @@ update_bar = tk.Frame(root, bg=TINT_G)
 update_lbl = tk.Label(update_bar, text="", bg=TINT_G, fg=INK, font=(F, 10, "bold"), anchor="w")
 update_lbl.pack(side="left", padx=(24, 8), pady=8)
 update_bar_btn = RoundButton(update_bar, text="Yenilə", icon="refresh", kind="success", size=9, padx=12, pady=4)
-update_bar_btn.pack(side="right", padx=24)
+update_bar_btn.pack(side="right", padx=(0, 6))
 watch_bar = tk.Frame(root, bg=TINT_A)
 watch_lbl = tk.Label(watch_bar, text="", bg=TINT_A, fg=INK, font=(F, 10, "bold"), anchor="w")
 watch_lbl.pack(side="left", padx=(24, 8), pady=8)
 watch_bar_btn = RoundButton(watch_bar, text="Bax", icon="eye", kind="warning", size=9, padx=12, pady=4)
-watch_bar_btn.pack(side="right", padx=24)
+watch_bar_btn.pack(side="right", padx=(0, 6))
+
+
+def bar_close(bar, btn, on_close=None):
+    """✕ at the right end of a notice bar: hides it (like closing a notification in other apps)."""
+    x = tk.Label(bar, text=ICONS.get("close", "✕"), font=(ICON_FONT, 9), bg=bar.cget("bg"), fg=TEXT2,
+                 cursor="hand2", padx=8, pady=4)
+    x.pack(side="right", padx=(4, 14), before=btn)       # the far right, after the action button
+    x.bind("<Enter>", lambda e: x.config(fg=INK))
+    x.bind("<Leave>", lambda e: x.config(fg=TEXT2))
+    x.bind("<Button-1>", lambda e: (bar.pack_forget(), on_close and on_close()))
+    Tooltip(x, "Bağla")
+    return x
+
+
+def _watch_bar_closed():
+    try:
+        watch.acknowledge()                          # closed = read: the Watchlist number goes too
+    except Exception:
+        pass
+    update_watch_count()
+
+
+def _update_bar_closed():
+    UPDATE_HIDDEN["on"] = True                       # not shown again until the app is restarted
+
+
+UPDATE_HIDDEN = {"on": False}
+bar_close(watch_bar, watch_bar_btn, _watch_bar_closed)
+bar_close(update_bar, update_bar_btn, _update_bar_closed)
 
 foot = tk.Frame(root, bg=BG)
 foot.pack(side="bottom", fill="x")
@@ -3056,10 +3120,12 @@ def paste_clean(e):
     except tk.TclError:
         return "break"
     ph_in(None)
+    undo_note(entry)                                 # "break" below skips the class bindings: note it here
     clip = " ".join(clip.split())
     if entry.selection_present():
         entry.delete("sel.first", "sel.last")
     entry.insert("insert", clip)
+    undo_note(entry)
     return "break"
 
 
@@ -4069,6 +4135,11 @@ def toggle_theme():
                 nv = mv(v)
                 if nv != v:
                     setattr(w, k, nv)
+        if hasattr(w, "_repaint") and not isinstance(w, own):
+            try:
+                w._repaint()
+            except Exception:
+                pass
         if isinstance(w, own):
             for meth in ("_redraw", "draw", "_paint", "_set"):
                 fn = getattr(w, meth, None)
@@ -4881,7 +4952,14 @@ def show_page(key, sub=None):
         compactify(f)
         f.pack(fill="both", expand=True)
     page_reveal(cover)
+    if page_state.get("current") == "watch" and key != "watch":
+        WATCH_FRESH.clear()                          # leaving the page: highlights go, like read mail
     page_state["current"] = key
+    if key == "watch":
+        watch_mark_read()
+        f_ = PAGES.get("watch")
+        if f_ is not None and getattr(f_, "_refresh", None):
+            f_._refresh()
     for k, it in NAV.items():
         it._set(active=(k == key))
     if key == "check":

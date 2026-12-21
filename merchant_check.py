@@ -876,6 +876,9 @@ def http_get(url, timeout=TIMEOUT, accept=None, max_bytes=3_000_000, extra=None)
 
 def get_json(url, timeout=TIMEOUT, accept="application/json", extra=None):
     status, _, text = http_get(url, timeout=timeout, accept=accept, extra=extra)
+    if status in (429, 503):                       # "too many requests": wait a little, try once more
+        time.sleep(2.5)
+        status, _, text = http_get(url, timeout=timeout, accept=accept, extra=extra)
     if status != 200:
         raise RuntimeError(f"HTTP {status}")
     return json.loads(text)
@@ -1044,6 +1047,7 @@ class Check:
         except Exception as e:
             if "404" in str(e):
                 self.rows["Domen yaşı"] = ("domen qeydiyyatda deyil (mövcud deyil və ya silinib)", 0)
+                self.data["unregistered"] = True
                 self.notes.append("Domen qeydiyyat bazasında yoxdur: ya silinib, ya da heç alınmayıb.")
                 return
             self.failed.append(f"RDAP/WHOIS ({e}). Bəzi ccTLD-lərdə (.az və s.) RDAP yoxdur — əl ilə WHOIS yoxlayın.")
@@ -3174,6 +3178,12 @@ class Check:
     # ------------------------------------------------------------ score / report
 
     def score(self):
+        # A domain that is not registered and does not resolve is not a "real merchant": often a phishing site
+        # that was already taken down, or a wrong / made-up descriptor. Never let it end as REAL.
+        if self.data.get("unregistered") and not (self.data.get("dns") or {}).get("A") and \
+                not any("mövcud deyil" in t_ for _, t_ in self.findings):
+            self.add(30, "Domen qeydiyyatda deyil və heç bir IP-yə yönəlmir: sayt mövcud deyil "
+                         "(silinmiş phishing və ya yanlış descriptor ola bilər) — əl ilə yoxlayın")
         if self.data.get("sinkhole"):
             self.failed = [("Sayt açılmadı: bankın DNS qoruması bu domeni bloklayıb (sinkhole), səhifənin məzmunu "
                             "yoxlanmadı" if f.startswith("Sayt açılmadı") else f) for f in self.failed]

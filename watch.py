@@ -113,21 +113,29 @@ def record(domain, c):
             i["last"] = new
             if changes:                              # keep piling up until the analyst has seen them
                 stamp = dt.datetime.now().strftime("%d.%m %H:%M")
-                i["changes"] = (i.get("changes") or []) + [f"{stamp}: {x}" for x in changes]
+                i["changes"] = ((i.get("changes") or []) + [f"{stamp}: {x}" for x in changes])[-30:]
                 i["changed_at"] = new["ts"]
+                i["unseen"] = True                   # new: shown as a number on Watchlist until opened
             save(items)
             return changes
     return []
 
 
 def acknowledge(domain=None):
-    """Mark changes as seen (one merchant, or all)."""
+    """Mark changes as read (one merchant, or all). The change history itself is kept."""
     items = load()
+    hit = False
     for i in items:
-        if domain is None or i.get("domain") == domain:
-            i["changes"] = []
-    save(items)
+        if (domain is None or i.get("domain") == domain) and is_unseen(i):
+            i["unseen"] = False
+            hit = True
+    if hit:
+        save(items)
+
+
+def is_unseen(i):
+    return bool(i.get("unseen", bool(i.get("changes"))))   # old files: a change list meant "not read yet"
 
 
 def unseen(items=None):
-    return [i for i in (items if items is not None else load()) if i.get("changes")]
+    return [i for i in (items if items is not None else load()) if is_unseen(i)]
