@@ -5340,8 +5340,8 @@ TRAY = {"icon": None}
 
 
 def show_window():
-    if root.state() == "withdrawn" and not state["busy"]:
-        # closed with ✕ (hidden in the tray) and opened again: start on a clean Check page, as a fresh start would
+    if root.state() in ("withdrawn", "iconic") and not state["busy"]:
+        # closed with ✕ (tray) or minimized, then opened again from the icon: start on a clean Check page
         try:
             show_page("check")
             new_search()
