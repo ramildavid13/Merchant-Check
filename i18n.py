@@ -101,7 +101,7 @@ EXACT = {
     "Subdomain sayı": "Number of subdomains",
     "Təhlükəsizlik DNS-i": "Security DNS",
     "Fırıldaq ssenariləri": "Fraud scenarios",
-    "phishing bazaları (9 açıq siyahı)": "phishing lists (9 open lists)",
+    "phishing bazaları (11 açıq siyahı)": "phishing lists (11 open lists)",
     "təhlükəsizlik DNS-ləri (Cloudflare, Quad9)": "security DNS (Cloudflare, Quad9)",
     "fırıldaq ssenariləri (saxta ödəniş, investisiya, ClickFix…)": "fraud scenarios (fake payment, investment, ClickFix…)",
     "Hələ saxlanmış nəticə yoxdur, qayda yeni yoxlamalarda işləyəcək.": "No saved results yet; the rule will work on new checks.",
@@ -495,6 +495,10 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    " tərəfindən söndürülüb (": ": switched off by it (",
+    "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): because of a complaint, false owner data or an unpaid bill. It may be a closed phishing site, it is not a working shop — check by hand",
+    "Domen registrar": "Domain registrar",
+    "Domen zonanın reyestri": "Domain zone registry",
     "cavab alınmadı (sayt açılmır və ya şəbəkə icazə vermir)": "no answer (the site does not open or the network does not allow it)",
     "İki müstəqil təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: ": "Two independent security DNS services block this site as malicious: ",
     "Təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: ": "A security DNS service blocks this site as malicious: ",

@@ -50,7 +50,9 @@ def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None)
         return 200, url, "\n".join(["# hosts"] + [f"0.0.0.0 scam{i}.example" for i in range(60)] + ["0.0.0.0 listed-scam.com"])
     if "drop_v4" in url:
         return 200, url, "\n".join('{"cidr":"%d.0.2.0/24","sblid":"SBL1"}' % i for i in range(100, 160))
-    if "cert.pl" in url or "fake-onlydomains" in url:
+    if "phishunt" in url:
+        return 200, url, "\n".join(f"https://hunt{i}.example/login" for i in range(99)) + "\nhttps://www.listed-hunt.com/a/b\n"
+    if "cert.pl" in url or "-onlydomains" in url:
         return 200, url, "\n".join(f"cert{i}.example" for i in range(100)) + "\n"
     if "destroylist" in url or "ShadowWhisperer" in url:
         return 200, url, "\n".join([f"soft{i}.example" for i in range(100)] + sorted(SOFT)) + "\n"
@@ -399,6 +401,36 @@ expect("scenario clean: an old shop with the same words", run("oldshop1.com", PL
 expect("scenario: new airdrop page", run("flr-x1.com", "<title>FLR</title><p>Airdrop: claim your tokens</p><p>Connect Wallet</p>", days=20), "⚠")
 expect("scenario clean: a new honest shop", run("newshop1.com", PLAIN, days=120), "✅")
 expect("list: ScamSniffer is read (soft list)", run("listed-drainer.com", PLAIN), "⚠")
+m._FEED_SETS.clear()
+PAGES["https://listed-hunt.com/a/b"], PAGES["listed-hunt.com"], AGE_DAYS["listed-hunt.com"] = PLAIN, PLAIN, 3000
+expect("list: phishunt page is read (soft list)", m.analyze("https://listed-hunt.com/a/b", deep=False, render=False), "⚠")
+
+
+def held(status, a=(), host="held-1.shop"):
+    c = m.Check(host)
+    c.data.update(status=status, dns={"A": list(a)}, age_days=405, feed_hits=[])
+    c.score()
+    return c
+
+
+PAY = "<form><input name='card_number'><input name='cvv'></form>"
+PAGES["oldstore-1.shop"], AGE_DAYS["oldstore-1.shop"] = PLAIN, 900
+PAGES["https://oldstore-1.shop/ChatGPT/"] = "<title>ChatGPT Plus - update your payment method</title><p>Your plan</p>" + PAY
+PAGES["https://oldstore-1.shop/blog/gpt"] = "<title>ChatGPT login problems explained</title>" + PLAIN
+expect("hacked shop: a ChatGPT payment page in a folder", paste("https://oldstore-1.shop/ChatGPT/"), "⚠❌")
+expect("hacked shop clean: the shop itself", run("oldstore-1.shop", PLAIN, days=900), "✅")
+expect("hacked shop clean: an article about ChatGPT", paste("https://oldstore-1.shop/blog/gpt"), "✅")
+for host, want in (("chatgpt-billing.com", True), ("openai-login.top", True), ("chatgpt.com", False), ("chatgptguide.com", False)):
+    c = m.Check(host)
+    c.brand()
+    fact(f"brand: {host}", any("Brend" in t for _, t in c.findings) == want, str(c.findings)[:80])
+expect("registration: a domain its registrar switched off", held("client hold, client transfer prohibited"), "⚠")
+expect("registration: ... or the registry", held("serverHold"), "⚠")
+for name, c in (("a site that works", held("client hold", ["1.2.3.4"])), ("ordinary locks", held("client transfer prohibited, client delete prohibited"))):
+    fact(f"registration clean: {name}", not any("söndürülüb" in t for _, t in c.findings), str(c.findings))
+for lang in ("en", "ru"):
+    import i18n
+    fact(f"registration: text in {lang}", not set("əğış") & set(i18n.tr(held("client hold").findings[0][1], lang)), i18n.tr(held("client hold").findings[0][1], lang))
 expect("list: DurableNapkin hosts format is read (soft list)", run("listed-scam.com", PLAIN), "⚠")
 for title, host, want in (("coolboy - Roblox", "g5-x.lu", True), ("coolboy - Roblox", "roblox.com", False), ("Netflix", "x-1.com", True),
                           ("Coinbase\u00ae Extension | Coinbase Wallet", "x-1.com", True), ("KuC\u014din login", "x-1.com", True),

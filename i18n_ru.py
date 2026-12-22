@@ -100,7 +100,7 @@ EXACT = {
     "Subdomain sayı": "Число поддоменов",
     "Təhlükəsizlik DNS-i": "Защитный DNS",
     "Fırıldaq ssenariləri": "Мошеннические сценарии",
-    "phishing bazaları (9 açıq siyahı)": "фишинговые базы (9 открытых списков)",
+    "phishing bazaları (11 açıq siyahı)": "фишинговые базы (11 открытых списков)",
     "təhlükəsizlik DNS-ləri (Cloudflare, Quad9)": "защитные DNS (Cloudflare, Quad9)",
     "fırıldaq ssenariləri (saxta ödəniş, investisiya, ClickFix…)": "мошеннические сценарии (фальшивая оплата, инвестиции, ClickFix…)",
     "Hələ saxlanmış nəticə yoxdur, qayda yeni yoxlamalarda işləyəcək.": "Сохранённых результатов пока нет, правило будет работать на новых проверках.",
@@ -494,6 +494,10 @@ EXACT = {
 }
 
 PARTS = {
+    " tərəfindən söndürülüb (": ": домен отключён (",
+    "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): из-за жалобы, ложных данных владельца или неоплаты. Возможно, закрытый фишинг, это не рабочий магазин — проверьте вручную",
+    "Domen registrar": "Регистратор домена",
+    "Domen zonanın reyestri": "Реестр зоны",
     "cavab alınmadı (sayt açılmır və ya şəbəkə icazə vermir)": "нет ответа (сайт не открывается или сеть не разрешает)",
     "İki müstəqil təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: ": "Два независимых защитных DNS блокируют этот сайт как вредоносный: ",
     "Təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: ": "Защитный DNS блокирует этот сайт как вредоносный: ",

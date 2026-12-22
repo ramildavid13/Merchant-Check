@@ -135,6 +135,7 @@ GLOBAL_BRANDS = {
     "steamcommunity": ["steamcommunity.com"], "steampowered": ["steampowered.com"], "spotify": ["spotify.com"],
     "binance": ["binance.com", "binance.us"], "coinbase": ["coinbase.com"], "metamask": ["metamask.io"],
     "trustwallet": ["trustwallet.com"], "revolut": ["revolut.com"], "trendyol": ["trendyol.com"],
+    "chatgpt": ["chatgpt.com", "openai.com"], "openai": ["openai.com"], "deepseek": ["deepseek.com"],
 }
 GLOBAL_TYPO = {"netflix", "facebook", "instagram", "whatsapp", "microsoft", "steamcommunity", "steampowered", "trendyol"}
 GLOBAL_BAIT = {"help", "odenis", "giris", "tesdiq", "security", "unlock", "recover", "recovery", "appeal", "billing",
@@ -381,12 +382,14 @@ FEEDS = {   # open phishing lists, downloaded once a day and checked locally (th
     "HaGeZi Fake": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/fake-onlydomains.txt",  # GPL-3.0, fake shops
     "ScamSniffer": "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json",     # GPL-3.0, crypto
     "DurableNapkin": "https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt",            # MIT, scams
+    "HaGeZi TIF": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt",  # GPL-3.0
+    "phishunt": "https://raw.githubusercontent.com/0xDanielLopez/phishunt-feed/main/feed.txt",     # CC0, seen in the last 24 hours
 }
 FEED_FALLBACK = {"Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"}
 # a hit only in these asks for a manual check; together with one of the main lists it is proof
 # (BlockList Project: in December 2026 most of its sites that still open were ordinary businesses)
 SOFT_FEEDS = {"BlockList Project", "destroylist", "polkadot-js", "ShadowWhisperer Scam", "HaGeZi Fake", "ScamSniffer",
-              "DurableNapkin"}
+              "DurableNapkin", "HaGeZi TIF", "phishunt"}
 DROP_URL = "https://www.spamhaus.org/drop/drop_v4.json"     # networks run by criminals (Spamhaus DROP, free for everyone)
 KNOWN_LISTS = {   # MISP warning lists (CC0): very popular sites and real banks. A blacklist hit on one is more likely
     # an error of the blacklist than phishing
@@ -445,15 +448,18 @@ TITLE_BRANDS = (     # (name in the page title, its own domains): worldwide serv
     (r"google accounts?", "google.com"), (r"yahoo mail", "yahoo.com"), (r"linkedin", "linkedin.com lnkd.in"),
     (r"onedrive|sharepoint", "microsoft.com live.com sharepoint.com"), (r"dropbox", "dropbox.com"),
     (r"tiktok", "tiktok.com"), (r"spotify", "spotify.com"), (r"accounts? cent(?:er|re) \W? ?meta", "meta.com facebook.com"),
-    (r"zoom (?:meeting|workplace)", "zoom.us zoom.com"))
+    (r"zoom (?:meeting|workplace)", "zoom.us zoom.com"),
+    (r"chat ?gpt|openai", "chatgpt.com openai.com"), (r"claude (?:ai|code|pro|login)", "claude.ai claude.com anthropic.com"),
+    (r"deepseek", "deepseek.com"), (r"google gemini", "google.com"))
 # these are the name of the whole site when they stand alone or last: "Netflix", "coolboy - Roblox"
 SITE_NAMES = {"netflix": "netflix.com", "facebook": "facebook.com fb.com", "instagram": "instagram.com", "roblox": "roblox.com",
               "coinbase": "coinbase.com", "binance": "binance.com binance.us", "metamask": "metamask.io", "paypal": "paypal.com",
               "whatsapp": "whatsapp.com", "tiktok": "tiktok.com", "google": "google.com", "docusign": "docusign.com docusign.net",
               "outlook": "outlook.com live.com microsoft.com", "polymarket": "polymarket.com", "rabby wallet": "rabby.io",
-              "meta verified": "meta.com facebook.com", "ledger live": "ledger.com", "kraken": "kraken.com"}
+              "meta verified": "meta.com facebook.com", "ledger live": "ledger.com", "kraken": "kraken.com",
+              "chatgpt": "chatgpt.com openai.com", "openai": "openai.com chatgpt.com", "deepseek": "deepseek.com"}
 TITLE_LURE = re.compile(r"\b(?:sign ?in|log ?in|login|verif\w*|connect|wallet|support|help cent(?:er|re)|business|privacy|cent(?:er|re)|"
-                        r"recover\w*|unlock|restore|connexion|anmelden|giriş|вход|войти|exchange|extension|official)\b", re.I)
+                        r"recover\w*|unlock|restore|payment|billing|connexion|anmelden|giriş|вход|войти|exchange|extension|official)\b", re.I)
 
 
 def title_brand(title, domain):
@@ -2675,7 +2681,9 @@ class Check:
             txt.append(f"mətndə adı keçir: {m_text.group(0)} (forma yoxdur — zəif siqnal)")
         age = self.data.get("age_days")
         tb = "" if brand_counted or m_title else title_brand(title, self.domain)
-        if tb and (self.shared() or age is not None and age < 365):
+        # one pasted page of an old site: phishing often sits in a folder of a hacked shop (shop.com/ChatGPT/)
+        hacked = tb and bool((getattr(self, "path", None) or "").strip("/")) and (ff["card"] or ff["cvv"] or ff["password"])
+        if tb and (self.shared() or age is not None and age < 365 or hacked):
             asks = has_form or seed_form(page)
             p = 30 if asks else 25             # without a form it may be an article or a fan page: never proof
             pts += p
@@ -4283,6 +4291,13 @@ class Check:
                 not any("mövcud deyil" in t_ for _, t_ in self.findings):
             self.add(30, "Domen qeydiyyatda deyil və heç bir IP-yə yönəlmir: sayt mövcud deyil "
                          "(silinmiş phishing və ya yanlış descriptor ola bilər) — əl ilə yoxlayın")
+        held = re.search(r"(client|server) ?hold", self.data.get("status") or "", re.I)
+        if held and not (self.data.get("dns") or {}).get("A") and not self.data.get("sinkhole"):
+            # switched off by the registrar / registry: abuse, false owner data or an unpaid bill. No working shop looks so
+            self.data["on_hold"] = True
+            self.add(30, f"Domen {'registrar' if held.group(1).lower() == 'client' else 'zonanın reyestri'} tərəfindən "
+                         f"söndürülüb ({held.group(0)}): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. "
+                         f"Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın")
         if self.data.get("sinkhole"):
             self.failed = [("Sayt açılmadı: bankın DNS qoruması bu domeni bloklayıb (sinkhole), səhifənin məzmunu "
                             "yoxlanmadı" if f.startswith("Sayt açılmadı") else f) for f in self.failed]
@@ -4390,7 +4405,7 @@ class Check:
             facts.append(("Registrar", d["registrar"]))
         if "feed_hits" in d:
             facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
-                             else "tapılmadı (9 açıq siyahı)"))
+                             else "tapılmadı (11 açıq siyahı)"))
         dns = d.get("dns", {})
         if dns:
             ns = dns.get("NS", [])
@@ -4663,7 +4678,7 @@ STEP_NAMES = {
     "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
     "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
-    "feeds": "phishing bazaları (9 açıq siyahı)", "hosting": "hosting / ASN / registrar",
+    "feeds": "phishing bazaları (11 açıq siyahı)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "domen tarixçəsi (Wayback: satılıq idi? başqa biznes idi?)",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
