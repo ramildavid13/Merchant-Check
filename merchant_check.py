@@ -376,11 +376,18 @@ FEEDS = {   # open phishing lists, downloaded once a day and checked locally (th
     "destroylist": "https://raw.githubusercontent.com/phishdestroy/destroylist/main/list.txt",     # MIT
     "polkadot-js": "https://raw.githubusercontent.com/polkadot-js/phishing/master/all.json",       # Apache-2.0, crypto
     "ShadowWhisperer Scam": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam",  # public domain
+    # the Polish national CERT's own list, checked by people; "for any purpose, including commercial"
+    "CERT Polska": "https://hole.cert.pl/domains/v2/domains.txt",
+    "HaGeZi Fake": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/fake-onlydomains.txt",  # GPL-3.0, fake shops
+    "ScamSniffer": "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json",     # GPL-3.0, crypto
+    "DurableNapkin": "https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt",            # MIT, scams
 }
 FEED_FALLBACK = {"Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"}
 # a hit only in these asks for a manual check; together with one of the main lists it is proof
 # (BlockList Project: in December 2026 most of its sites that still open were ordinary businesses)
-SOFT_FEEDS = {"BlockList Project", "destroylist", "polkadot-js", "ShadowWhisperer Scam"}
+SOFT_FEEDS = {"BlockList Project", "destroylist", "polkadot-js", "ShadowWhisperer Scam", "HaGeZi Fake", "ScamSniffer",
+              "DurableNapkin"}
+DROP_URL = "https://www.spamhaus.org/drop/drop_v4.json"     # networks run by criminals (Spamhaus DROP, free for everyone)
 KNOWN_LISTS = {   # MISP warning lists (CC0): very popular sites and real banks. A blacklist hit on one is more likely
     # an error of the blacklist than phishing
     "tranco10k": "https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/tranco10k/list.json",
@@ -430,15 +437,35 @@ TITLE_BRANDS = (     # (name in the page title, its own domains): worldwide serv
     (r"instagram", "instagram.com"), (r"whatsapp", "whatsapp.com"), (r"telegram", "telegram.org t.me"),
     (r"microsoft|office ?365|outlook", "microsoft.com office.com live.com outlook.com microsoftonline.com"),
     (r"paypal", "paypal.com"), (r"apple id|icloud", "apple.com icloud.com"), (r"amazon", ""), (r"steam community", "steamcommunity.com"),
-    (r"airbnb", "airbnb.com"), (r"dhl|fedex", "dhl.com dhl.de fedex.com"))
+    (r"airbnb", "airbnb.com"), (r"dhl|fedex", "dhl.com dhl.de fedex.com"),
+    (r"roblox", "roblox.com"), (r"polymarket", "polymarket.com"), (r"docusign", "docusign.com docusign.net"),
+    (r"moonpay", "moonpay.com"), (r"kucoin", "kucoin.com"), (r"bybit", "bybit.com"), (r"okx", "okx.com"),
+    (r"robinhood", "robinhood.com"), (r"crypto\.com", "crypto.com"), (r"opensea", "opensea.io"),
+    (r"pancake ?swap", "pancakeswap.finance"), (r"exodus", "exodus.com"), (r"phantom", "phantom.app phantom.com"),
+    (r"google accounts?", "google.com"), (r"yahoo mail", "yahoo.com"), (r"linkedin", "linkedin.com lnkd.in"),
+    (r"onedrive|sharepoint", "microsoft.com live.com sharepoint.com"), (r"dropbox", "dropbox.com"),
+    (r"tiktok", "tiktok.com"), (r"spotify", "spotify.com"), (r"accounts? cent(?:er|re) \W? ?meta", "meta.com facebook.com"),
+    (r"zoom (?:meeting|workplace)", "zoom.us zoom.com"))
+# these are the name of the whole site when they stand alone or last: "Netflix", "coolboy - Roblox"
+SITE_NAMES = {"netflix": "netflix.com", "facebook": "facebook.com fb.com", "instagram": "instagram.com", "roblox": "roblox.com",
+              "coinbase": "coinbase.com", "binance": "binance.com binance.us", "metamask": "metamask.io", "paypal": "paypal.com",
+              "whatsapp": "whatsapp.com", "tiktok": "tiktok.com", "google": "google.com", "docusign": "docusign.com docusign.net",
+              "outlook": "outlook.com live.com microsoft.com", "polymarket": "polymarket.com", "rabby wallet": "rabby.io",
+              "meta verified": "meta.com facebook.com", "ledger live": "ledger.com", "kraken": "kraken.com"}
 TITLE_LURE = re.compile(r"\b(?:sign ?in|log ?in|login|verif\w*|connect|wallet|support|help cent(?:er|re)|business|privacy|cent(?:er|re)|"
                         r"recover\w*|unlock|restore|connexion|anmelden|giriş|вход|войти|exchange|extension|official)\b", re.I)
 
 
 def title_brand(title, domain):
     """The worldwide brand a page title claims to be ('Coinbase - Sign In') on a domain that is not the brand's own."""
-    t = re.sub(r"\s+", " ", html.unescape(title or "")).strip()
+    t = re.sub(r"[®™©*°\u200b-\u200f\u2060\ufeff]", "", html.unescape(title or ""))
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", t) if not unicodedata.combining(ch))      # KuCōin = KuCoin
+    t = re.sub(r"\s+", " ", t).strip()
     reg = registrable(domain)
+    last = re.split(r"\s[-–—|·•:]+\s", t)[-1].strip().lower()
+    if len(t) <= 90 and last in SITE_NAMES and reg not in SITE_NAMES[last].split() and reg not in NOT_IMITATION and \
+            reg.split(".")[0] != last.replace(" ", ""):
+        return last
     if len(t) > 70 or not TITLE_LURE.search(t):
         return ""
     for rx, own in TITLE_BRANDS:
@@ -1015,6 +1042,20 @@ def _load_known(texts):
         _KNOWN.update(out)
 
 
+def drop_net(ip):
+    """The Spamhaus DROP network the address belongs to, or '' (also when the list is not available)."""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(ip)
+        for line in (_cached_text("spamhaus_drop.txt", DROP_URL) or "").splitlines():
+            x = re.search(r'"cidr"\s*:\s*"([\d./]+)"', line)
+            if x and addr in ipaddress.ip_network(x.group(1), strict=False):
+                return x.group(1)
+    except Exception:
+        return ""
+    return ""
+
+
 def feed_sets():
     """{feed name: set(domains)} — reloaded every 24 hours (a window left open gets the daily update too),
     and after 5 minutes when a list could not be loaded."""
@@ -1042,11 +1083,13 @@ def feed_sets():
             if FEEDS[name].endswith(".json"):
                 try:
                     doc = json.loads(text) if text else {}
-                    lines = [str(x) for x in doc.get("deny", [])]
+                    lines = [str(x) for x in (doc if isinstance(doc, list) else doc.get("deny", []))]
                 except (ValueError, AttributeError):
                     lines, _FEED_STATUS[name] = [], "yüklənmədi"
             for line in lines:
                 line = line.strip().lower().rstrip(".")
+                if line.startswith(("0.0.0.0 ", "127.0.0.1 ")):      # hosts file format
+                    line = line.split()[1]
                 if not line.isascii():                     # metamąsk.io is checked as xn--metamsk-…
                     try:
                         line = line.encode("idna").decode("ascii")
@@ -1709,7 +1752,7 @@ def _fold(text):
 
 
 # strong signs read from the page itself (not from a blacklist): real wallets and small shops can show them too
-PAGE_SIGN = re.compile(r"seed phrase|kart nömrəsi (ilə yanaşı|\+) OTP|birbaşa Telegram-a|Discord webhook")
+PAGE_SIGN = re.compile(r"^Fırıldaq ssenarisi|seed phrase|kart nömrəsi (ilə yanaşı|\+) OTP|birbaşa Telegram-a|Discord webhook")
 
 
 def same_site_title(old, new):
@@ -2158,6 +2201,10 @@ class Check:
         if exact and not is_error_page(exact[0], exact[2]):
             self.data["exact_url"] = exact[1]
             body = exact[2] + "\n" + (body if not is_error_page(status, body) else "")
+        import signs
+        layers = signs.hidden_layers(body)          # a page written out from encoded text: read what the visitor sees
+        if layers:
+            body += "\n" + "\n".join(layers)
         self.data["final_url"] = final
         self.data["html"] = body
         final_host = urllib.parse.urlparse(final).hostname or ""
@@ -2507,6 +2554,50 @@ class Check:
         else:
             self.rows["Phishing bazaları"] = (f"tapılmadı ({sizes} domen yoxlandı)", 0)
 
+    def dns_guard(self):
+        """Cloudflare and Quad9 run free security DNS: they refuse to open sites known as phishing or malware."""
+        if self._blocked() or self._private():
+            return
+        import signs
+        bad, seen = signs.blocked_by(self.domain)
+        if not seen:
+            self.rows["Təhlükəsizlik DNS-i"] = ("cavab alınmadı (sayt açılmır və ya şəbəkə icazə vermir)", 0)
+            return
+        self.data["dns_guard"] = sorted(bad)
+        pts, names = 0, ", ".join(sorted(bad))
+        if len(bad) >= 2:
+            pts = 30 if known_good(self.domain) else 45
+            self.add(pts, f"İki müstəqil təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: {names}")
+        elif bad and not known_good(self.domain):
+            pts = 30
+            self.add(pts, f"Təhlükəsizlik DNS-i bu saytı zərərli kimi bloklayır: {names}")
+        self.rows["Təhlükəsizlik DNS-i"] = ("; ".join(f"{n}: {'⛔ bloklayır' if n in bad else 'təmiz'}" for n in sorted(seen)), pts)
+
+    def scenarios(self):
+        """Ready-made fraud scenarios: the domain name and what the page does (signs.py)."""
+        import signs
+        d = self.data
+        if d.get("is_official_brand") or self._official_brand():
+            return
+        age = d.get("age_days")
+        fresh = self.shared() or (age is not None and age < signs.FRESH_DAYS)
+        found = signs.domain_signs(self.domain, fresh)
+        if self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30:      # the brand in the name was already counted
+            found = [(10 if p == 35 else p, t) for p, t in found]
+        seen = {}
+        for page in (d.get("html"), d.get("dom")):
+            for p, t in signs.page_signs(page, self.domain, d.get("title") or "", fresh):
+                key = t[:45]
+                if key not in seen or seen[key][0] < p:
+                    seen[key] = (p, t)
+        found += seen.values()
+        weak = [f for f in found if f[0] < 25]
+        found = [f for f in found if f[0] >= 25] + sorted(weak, reverse=True)[:3]        # small signs never pile up
+        for p, t in found:
+            self.add(p, t)
+        self.rows["Fırıldaq ssenariləri"] = ("; ".join(t.removeprefix(signs.PROOF) for _, t in found) or "tapılmadı",
+                                             sum(p for p, _ in found))
+
     # 3. hosting network (IP RDAP) + registrar
     def hosting(self):
         ips = self.data.get("dns", {}).get("A", [])
@@ -2539,6 +2630,11 @@ class Check:
                     txt.append("riskli hosting")
             except Exception as e:
                 self.failed.append(f"IP şəbəkə məlumatı ({e})")
+        net_ = drop_net(ips[0]) if ips else ""
+        if net_:
+            pts += 25
+            self.add(25, f"Sayt cinayətkarların işlətdiyi şəbəkədə yerləşir: {ips[0]} (Spamhaus DROP, {net_})")
+            txt.append("⛔ Spamhaus DROP")
         emails = self.data.get("emails") or []
         if emails and all(e.lower().split("@")[-1] in FREE_MAIL for e in emails):
             pts += 10
@@ -4207,7 +4303,7 @@ class Check:
         listed = next((f for f in self.findings if f[0] == 60 and f[1].startswith("Domen açıq phishing")), None)
         if listed and established and brand_pts < 30 and not getattr(self, "path", None) and \
                 self.data.get("feed_hits") and \
-                set(self.data["feed_hits"]) <= {"Phishing.Database", "BlockList Project"} and \
+                set(self.data["feed_hits"]) <= {"Phishing.Database", "BlockList Project", "CERT Polska"} and \
                 not any(p >= 20 for p, t_ in self.findings if (p, t_) != listed and not t_.startswith("Qayda «")):
             i = self.findings.index(listed)
             self.findings[i] = (35, listed[1] + " — amma sayt köhnədir və başqa əlamət yoxdur: siyahı köhnəlmiş ola "
@@ -4294,7 +4390,7 @@ class Check:
             facts.append(("Registrar", d["registrar"]))
         if "feed_hits" in d:
             facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
-                             else "tapılmadı (5 açıq siyahı)"))
+                             else "tapılmadı (9 açıq siyahı)"))
         dns = d.get("dns", {})
         if dns:
             ns = dns.get("NS", [])
@@ -4567,7 +4663,7 @@ STEP_NAMES = {
     "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
     "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
-    "feeds": "phishing bazaları (5 açıq siyahı)", "hosting": "hosting / ASN / registrar",
+    "feeds": "phishing bazaları (9 açıq siyahı)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "domen tarixçəsi (Wayback: satılıq idi? başqa biznes idi?)",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
@@ -4575,6 +4671,8 @@ STEP_NAMES = {
     "googleplay": "Google Play yoxlaması",
     "payment_flow": "ödəniş sistemi və əməliyyat axını",
     "kit": "phishing kit izləri (Telegram bot, webhook, antibot)",
+    "dns_guard": "təhlükəsizlik DNS-ləri (Cloudflare, Quad9)",
+    "scenarios": "fırıldaq ssenariləri (saxta ödəniş, investisiya, ClickFix…)",
     "linked": "bağlı saytlar: eyni SSL / IP / JS kodu",
     "registry": "şirkət reyestri (UK Companies House)",
     "complaints": "rəylərdə şikayətlər",
@@ -4690,14 +4788,14 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     # The archive lookups (crt.sh, Wayback) start with the first wave and wait inside for the data they need.
     # The reputation lookups run beside wave 2 (screenshot, crawl), which does not use them; they finish before wave 3.
     early = [c.crtsh] + ([c.wayback] if deep else [])
-    reputation = [c.urlscan, c.feeds, c.cf_radar, c.abusech, c.gsb, c.otx]
+    reputation = [c.urlscan, c.feeds, c.dns_guard, c.cf_radar, c.abusech, c.gsb, c.otx]
     background = [c.cf_scan] if deep else []
     waves = [
         [c.normalize],
         [c.rdap, c.dns, c.tls, c.brand, c.content],
         [c.hosting] + ([c.render] if render else []) + ([c.appstore, c.crawl] if deep else []),
         [c.brand_content, c.fakeshop, c.ipintel] + ([c.payment_and_tracking, c.company, c.googleplay] if deep else []),
-        [c.subscription, c.kit, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
+        [c.subscription, c.kit, c.scenarios, c.contacts] + ([c.registry, c.complaints, c.vat_check, c.lei] if deep else []),
         [c.payment_flow] + ([c.address] if deep else []),
         [c.pay_accounts, c.mcc_match],
     ]

@@ -18,6 +18,7 @@ import merchant_check as m  # noqa: E402
 import cf  # noqa: E402
 import apikeys  # noqa: E402
 import netsafe  # noqa: E402
+import signs  # noqa: E402
 
 cf.enabled = lambda: False
 apikeys.get = lambda name: None
@@ -29,6 +30,7 @@ def _no_net(*a, **k):
 
 
 netsafe.open_url = _no_net
+signs.dns_query = _no_net                         # the security DNS is never asked in tests
 socket.getaddrinfo = lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 443))]
 subprocess.run = lambda *a, **k: (_ for _ in ()).throw(OSError("no nslookup"))
 m.Check.tls = lambda self: None
@@ -42,6 +44,14 @@ def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None)
     if "polkadot-js" in url:
         return 200, url, json.dumps({"allow": [], "deny": [f"dot{i}.example" for i in range(60)] +
                                      ["mooo.com", "metam\u0105sk.io"]}, indent=1, ensure_ascii=False)
+    if "scam-database" in url:
+        return 200, url, json.dumps([f"drain{i}.example" for i in range(60)] + ["listed-drainer.com"], indent=1)
+    if "scamblocklist" in url:
+        return 200, url, "\n".join(["# hosts"] + [f"0.0.0.0 scam{i}.example" for i in range(60)] + ["0.0.0.0 listed-scam.com"])
+    if "drop_v4" in url:
+        return 200, url, "\n".join('{"cidr":"%d.0.2.0/24","sblid":"SBL1"}' % i for i in range(100, 160))
+    if "cert.pl" in url or "fake-onlydomains" in url:
+        return 200, url, "\n".join(f"cert{i}.example" for i in range(100)) + "\n"
     if "destroylist" in url or "ShadowWhisperer" in url:
         return 200, url, "\n".join([f"soft{i}.example" for i in range(100)] + sorted(SOFT)) + "\n"
     if url in JUMPS:
@@ -381,6 +391,19 @@ m.get_json, m._cached_json = real
 expect("live: a site its hosting closed", run("closed-1.com", "<title>This service is suspended. Powered by X</title>" + TEXT), "❔")
 expect("live clean: a shop that writes about suspended things",
        run("lampshop.com", "<title>Suspended ceilings and lamps | Lamp shop</title>" + PLAIN), "✅")
+
+# ---- fraud scenarios, new lists and title brands (December 2026)
+SCAM = '<input name="card_number"><input name="cvv"><input name="balance" placeholder="Kartın balansı">'
+expect("scenario: a card form that asks for the balance", run("pay-x1.com", "<title>Ödəniş</title><form>" + SCAM + "</form>", days=10), "❌")
+expect("scenario clean: an old shop with the same words", run("oldshop1.com", PLAIN + "<p>balance, FIN, receive payment</p>"), "✅")
+expect("scenario: new airdrop page", run("flr-x1.com", "<title>FLR</title><p>Airdrop: claim your tokens</p><p>Connect Wallet</p>", days=20), "⚠")
+expect("scenario clean: a new honest shop", run("newshop1.com", PLAIN, days=120), "✅")
+expect("list: ScamSniffer is read (soft list)", run("listed-drainer.com", PLAIN), "⚠")
+expect("list: DurableNapkin hosts format is read (soft list)", run("listed-scam.com", PLAIN), "⚠")
+for title, host, want in (("coolboy - Roblox", "g5-x.lu", True), ("coolboy - Roblox", "roblox.com", False), ("Netflix", "x-1.com", True),
+                          ("Coinbase\u00ae Extension | Coinbase Wallet", "x-1.com", True), ("KuC\u014din login", "x-1.com", True),
+                          ("Lola shop | Bakı", "lola.com", False), ("How we use Google", "blog-x.com", False)):
+    fact(f"title: {title} @ {host}", bool(m.title_brand(title, host)) == want, m.title_brand(title, host))
 
 print(f"\n{sum(R)}/{len(R)} passed")
 sys.exit(0 if all(R) else 1)

@@ -14,8 +14,10 @@ os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="mc_test_")
 import merchant_check as m  # noqa: E402
 import cf  # noqa: E402
 import apikeys  # noqa: E402
+import signs  # noqa: E402
 
 cf.enabled = lambda: False
+signs.dns_query = lambda *a, **k: (_ for _ in ()).throw(OSError("no DNS in tests"))
 apikeys.get = lambda name: None
 RESULTS = []
 
