@@ -314,13 +314,19 @@ SHARED_HOSTS = ("appspot.com", "web.app", "firebaseapp.com", "vercel.app", "netl
                 "weebly.com", "wixsite.com", "blogspot.com", "wordpress.com", "webflow.io", "framer.app", "carrd.co",
                 "000webhostapp.com", "azurewebsites.net", "cloudfront.net", "amazonaws.com", "r2.dev", "surge.sh",
                 "ngrok.io", "ngrok-free.app", "trycloudflare.com", "square.site", "mystrikingly.com", "godaddysites.com",
-                "sites.google.com", "notion.site", "gitbook.io", "translate.goog", "ipfs.io", "fleek.co")
+                "sites.google.com", "notion.site", "gitbook.io", "freehosting.dev", "translate.goog", "ipfs.io", "fleek.co")
 
 # site builders whose customers get a subdomain but which the Public Suffix List does not know: without this
 # kapitalbank-login.weeblysite.com would inherit the builder's age and good name
 SITE_BUILDERS = ("weeblysite.com", "jimdofree.com", "jimdosite.com", "site123.me", "webnode.page", "tilda.ws",
                  "durable.co", "canva.site", "my.canva.site", "hostingersite.com", "zyrosite.com", "bigcartel.com",
                  "company.site", "simdif.com", "mooo.com", "myhuaweicloud.com")
+
+
+# here a customer's page is a path, not a subdomain: sites.google.com/view/anything says nothing about Google
+PATH_HOSTS = {"sites.google.com", "docs.google.com", "drive.google.com", "forms.gle", "telegra.ph", "notion.so",
+              "canva.com", "forms.office.com", "jotform.com", "form.jotform.com", "linktr.ee", "github.com",
+              "medium.com", "s3.amazonaws.com", "storage.googleapis.com", "ipfs.io", "typeform.com"}
 
 
 def on_shared_host(host):
@@ -373,7 +379,8 @@ FEEDS = {   # open phishing lists, downloaded once a day and checked locally (th
 }
 FEED_FALLBACK = {"Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"}
 # a hit only in these asks for a manual check; together with one of the main lists it is proof
-SOFT_FEEDS = {"destroylist", "polkadot-js", "ShadowWhisperer Scam"}
+# (BlockList Project: in December 2026 most of its sites that still open were ordinary businesses)
+SOFT_FEEDS = {"BlockList Project", "destroylist", "polkadot-js", "ShadowWhisperer Scam"}
 KNOWN_LISTS = {   # MISP warning lists (CC0): very popular sites and real banks. A blacklist hit on one is more likely
     # an error of the blacklist than phishing
     "tranco10k": "https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/tranco10k/list.json",
@@ -414,6 +421,34 @@ BRAND_TEXT = re.compile(
     r"bank[\s\-]?respublika|access[\s\-]?bank|yelo[\s\-]?bank|azericard|goldenpay|e-gov\.az|asan[\s\-]?xidmət|"
     r"azərpoçt|azerpost)",                 # 3-D Secure phrases live in THREEDS_TEXT only (no double count)
     re.I)
+TITLE_BRANDS = (     # (name in the page title, its own domains): worldwide services that phishing pages copy most
+    (r"coinbase", "coinbase.com"), (r"binance", "binance.com binance.us"), (r"metamask", "metamask.io"),
+    (r"trust ?wallet", "trustwallet.com"), (r"ledger (?:live|wallet)", "ledger.com"), (r"trezor", "trezor.io"),
+    (r"rabby", "rabby.io"), (r"phantom wallet", "phantom.app phantom.com"), (r"exodus wallet", "exodus.com"),
+    (r"kraken", "kraken.com"), (r"uniswap", "uniswap.org"), (r"netflix", "netflix.com"),
+    (r"facebook", "facebook.com fb.com"), (r"meta (?:business|center|centre|support|privacy|verified)", "meta.com facebook.com"),
+    (r"instagram", "instagram.com"), (r"whatsapp", "whatsapp.com"), (r"telegram", "telegram.org t.me"),
+    (r"microsoft|office ?365|outlook", "microsoft.com office.com live.com outlook.com microsoftonline.com"),
+    (r"paypal", "paypal.com"), (r"apple id|icloud", "apple.com icloud.com"), (r"amazon", ""), (r"steam community", "steamcommunity.com"),
+    (r"airbnb", "airbnb.com"), (r"dhl|fedex", "dhl.com dhl.de fedex.com"))
+TITLE_LURE = re.compile(r"\b(?:sign ?in|log ?in|login|verif\w*|connect|wallet|support|help cent(?:er|re)|business|privacy|cent(?:er|re)|"
+                        r"recover\w*|unlock|restore|connexion|anmelden|giriş|вход|войти|exchange|extension|official)\b", re.I)
+
+
+def title_brand(title, domain):
+    """The worldwide brand a page title claims to be ('Coinbase - Sign In') on a domain that is not the brand's own."""
+    t = re.sub(r"\s+", " ", html.unescape(title or "")).strip()
+    reg = registrable(domain)
+    if len(t) > 70 or not TITLE_LURE.search(t):
+        return ""
+    for rx, own in TITLE_BRANDS:
+        m = re.match(r"(?:welcome to |log ?in to |sign ?in to |login \W |sign in \W |the )?(?:" + rx + r")\b", t, re.I)
+        if m:
+            word = re.split(r"\W", re.sub(r"^(?:welcome to |log ?in to |sign ?in to |the )", "", m.group(0), flags=re.I))[0].lower()
+            return "" if reg in own.split() or reg.split(".")[0] == word or reg in NOT_IMITATION else m.group(0)
+    return ""
+
+
 THREEDS_TEXT = re.compile(r"(visa secure|verified by visa|mastercard id check|mastercard securecode|"
                           r"identity check|3-?d secure)", re.I)
 FREE_MAIL = ("gmail.com", "yahoo.com", "mail.ru", "yandex.ru", "yandex.com", "outlook.com", "hotmail.com",
@@ -1019,9 +1054,11 @@ def feed_sets():
                         continue
                 if not line or line.startswith("#"):
                     continue
-                host = urllib.parse.urlparse(line).hostname if "://" in line else line.split("/")[0]
-                if host:
-                    s.add(host[4:] if host.startswith("www.") else host)
+                host, _, page = re.sub(r"^[a-z]+://", "", line).partition("/")
+                host = host.split("@")[-1].split(":")[0]
+                host = host[4:] if host.startswith("www.") else host
+                if host:                                   # one bad page is not the whole site
+                    s.add(f"{host}/{page}" if page else host)
             s -= platforms                                 # mooo.com itself: a platform, not a phishing site
             _FEED_SETS[name] = s
         _FEED_LOADED[0] = time.monotonic()
@@ -1351,6 +1388,23 @@ def rdap_tld_supported(domain):
         return None
 
 
+def rdap_lookup(domain):
+    """The registration record from rdap.org; when it is busy (many checks in a row), from the zone's own registry."""
+    kind = "application/rdap+json, application/json"
+    try:
+        return get_json(f"https://rdap.org/domain/{domain}", accept=kind)
+    except Exception as first:
+        if "404" in str(first) or not rdap_tld_supported(domain):
+            raise
+        tld = domain.rsplit(".", 1)[-1].lower()
+        j = _cached_json("iana_rdap_dns.json", "https://data.iana.org/rdap/dns.json", timeout=15, max_age_h=24 * 7)
+        base = next((u for svc in j.get("services", []) if len(svc) > 1 and tld in [t.lower() for t in svc[0]]
+                     for u in svc[1] if u.startswith("https://")), None)
+        if not base:
+            raise
+        return get_json(f"{base.rstrip('/')}/domain/{domain}", accept=kind)
+
+
 CHALLENGE_RE = re.compile(r"cf-chl|challenge-platform|just a moment\.\.\.|attention required! \| cloudflare|"
                           r"ddos-guard|checking your browser|sgcaptcha|_incapsula_resource|px-captcha|"
                           r"verify you are human", re.I)
@@ -1670,15 +1724,23 @@ def same_site_title(old, new):
     return any(len(w) >= 5 and w in jb for w in a) or any(len(w) >= 5 and w in ja for w in b)
 
 
+CLOSED_TITLE = re.compile(r"^\W*(?:this |your )?(?:service|account|web ?site|site|domain|hosting)(?: is| has been| was)?(?: \w+)? "
+                          r"suspended\b", re.I)
+
+
 def incomplete(c):
     """True when the main checks did not run: the page did not open, the phishing lists did not load, or the
     domain age is unknown. Such a check must never end as REAL."""
     d = c.data
     if d.get("short_unresolved"):
         return True                                  # only the shortening service was seen, not the site
+    if d.get("age_na"):
+        return True                                  # a free page on a platform: nothing says who is behind it
+    if CLOSED_TITLE.search(d.get("title") or ""):
+        return True                                  # the hosting company closed it: there is no site to judge
     page_ok = bool((d.get("html") or "").strip() or d.get("dom") or d.get("cf_dom"))
     feeds_ok = d.get("feed_hits") is not None
-    age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or bool(d.get("age_na")) or \
+    age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or \
         bool(d.get("wayback_first"))                 # the archive shows since when the site exists (.az, .eu: no RDAP)
     return not (page_ok and feeds_ok and age_ok)
 
@@ -1734,6 +1796,10 @@ class Check:
         if isinstance(pay, dict) and isinstance(pay.get("steps"), list):
             pay["steps"] = [cap(x) for x in pay["steps"]]
 
+    def shared(self):
+        """Somebody's page on a platform where anyone can open one: the platform's age and good name do not count."""
+        return on_shared_host(self.domain) or bool(self.domain in PATH_HOSTS and getattr(self, "path", None))
+
     # --- 1. punycode
     def normalize(self):
         d = self.domain
@@ -1750,13 +1816,14 @@ class Check:
     # --- 2. RDAP
     def rdap(self):
         d = registrable(self.domain)
-        if on_shared_host(self.domain):
+        if self.shared():
             # a tenant of a hosting platform has no registration of its own; the platform's age says nothing
             self.data["age_na"] = True
+            self.failed.append("Səhifə hamının pulsuz səhifə aça bildiyi platformadadır: sahibi və yaşı məlum deyil, əl ilə yoxlayın")
             self.rows["Domen yaşı"] = ("paylaşılan hostinq platformasıdır: saytın öz domen qeydiyyatı yoxdur", 0)
             return
         try:
-            r = get_json(f"https://rdap.org/domain/{d}", accept="application/rdap+json, application/json")
+            r = rdap_lookup(d)
         except Exception as e:
             if "404" in str(e) and rdap_tld_supported(d) is False:
                 # rdap.org answers 404 for zones without RDAP (.az and others): unknown, not "unregistered"
@@ -1978,6 +2045,9 @@ class Check:
             if d in official:
                 self.data["is_official_brand"] = b
                 continue
+            if b == "amazon" and "amazon" not in re.sub(r"amazon(?:ia|ic[ao]|as(?!s))", "", " ".join([label] + sub_labels)) \
+                    and re.search(r"amazon(?:ia|ic[ao]|as(?!s))", " ".join([label] + sub_labels)):
+                continue                              # the river and the region: amazonia, amazonico, amazonas
             plain_hit = b in tokens or b in sub_tokens or any(x.replace("-", "") == b for x in sub_labels)
             hit = plain_hit
             if not hit and b not in COMMON_WORD_BRANDS and len(b) >= 5:
@@ -2053,6 +2123,11 @@ class Check:
                 exact = self._fetch(self.path)
             except Exception:
                 exact = None
+        if self.domain in PATH_HOSTS and getattr(self, "path", None):
+            # only the pasted page itself: not the platform's home page, and not its sign-in page
+            same = exact and (urllib.parse.urlparse(exact[1] or "").hostname or "") in (self.domain, "www." + self.domain)
+            status, final, body = exact if same else (None, None, "")
+            err, exact = "platformadakı səhifə açılmadı və ya bağlıdır", None
         if status is None and not exact:
             self.failed.append(f"Sayt açılmadı ({err}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
             self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
@@ -2413,7 +2488,8 @@ class Check:
                 self.failed.append(f"Phishing bazası {n}: {st}")
         host = self.domain.lower()
         reg = registrable(host)
-        hits = [n for n, s in sets.items() if host in s or reg in s]
+        page = f"{host}/{(getattr(self, 'path', None) or '').strip('/').lower()}"
+        hits = [n for n, s in sets.items() if host in s or reg in s or not page.endswith("/") and page in s]
         sizes = ", ".join(f"{n}: {len(s):,}" for n, s in sets.items() if s)
         self.data["feed_hits"] = hits
         self.data.setdefault("rep_sources", []).extend(n for n, st in sets.items() if st)
@@ -2501,6 +2577,14 @@ class Check:
             txt.append(f"mətndə: {m_text.group(0)} + forma")
         elif m_text:
             txt.append(f"mətndə adı keçir: {m_text.group(0)} (forma yoxdur — zəif siqnal)")
+        age = self.data.get("age_days")
+        tb = "" if brand_counted or m_title else title_brand(title, self.domain)
+        if tb and (self.shared() or age is not None and age < 365):
+            asks = has_form or seed_form(page)
+            p = 30 if asks else 25             # without a form it may be an article or a fan page: never proof
+            pts += p
+            self.add(p, f"Səhifə başlığı məşhur xidmətin adını daşıyır, domen onun deyil: \"{title[:60]}\"")
+            txt.append(f"başlıqda: {tb}")
         m3 = THREEDS_TEXT.search(plain)
         # A 3-D Secure page is one short page that asks for a code. A full shop page with "Verified by Visa" logos in
         # the footer and a login box is not one.
@@ -2984,7 +3068,7 @@ class Check:
         """#12 Domain history: was this (old) domain parked / for sale or another business until recently?
         An old domain bought for fraud keeps its age, so the age must not count as trust then."""
         d = registrable(self.domain)
-        if on_shared_host(self.domain):
+        if self.shared():
             self.deep["Wayback tarixçəsi"] = (f"{d} ortaq hostinq platformasıdır: onun tarixçəsi bu sayta aid deyil", 0)
             return
         try:
@@ -3097,7 +3181,7 @@ class Check:
         except Exception:
             pass
         seller_host = (urllib.parse.urlsplit(found.get("sellerUrl") or "").hostname or "").lower()
-        seller_match = bool(seller_host) and registrable(seller_host) == d and not on_shared_host(self.domain)
+        seller_match = bool(seller_host) and registrable(seller_host) == d and not self.shared()
         pts = -15 if seller_match else 0
         if seller_match:
             self.add(-15, f"App Store-da rəsmi tətbiq var: \"{found['trackName']}\" (satıcı: {found.get('sellerName')})")
@@ -3146,7 +3230,7 @@ class Check:
                     continue
                 site = re.search(r'aria-label="Website (https?://[^" ]+)', ap)
                 site_host = (urllib.parse.urlparse(site.group(1)).hostname or "") if site else ""
-                official = (registrable(site_host) == d and not on_shared_host(self.domain)) if site_host else False
+                official = (registrable(site_host) == d and not self.shared()) if site_host else False
                 if not official and label not in app_id.lower().split("."):
                     continue
                 name = re.search(r"<title[^>]*>(.*?)( - Apps on Google Play)?</title>", ap, re.S)
@@ -3215,7 +3299,7 @@ class Check:
             bucket = int(r.get("bucket") or 0)
         except ValueError:
             bucket = 0
-        if (r.get("rank") or (bucket and bucket <= 100_000)) and on_shared_host(self.domain):
+        if (r.get("rank") or (bucket and bucket <= 100_000)) and self.shared():
             self.notes.append("Cloudflare Radar reytinqi platformanındır (paylaşılan hostinq), bal verilmədi.")
         elif r.get("rank") or (bucket and bucket <= 100_000):
             if not bad:
@@ -4116,8 +4200,20 @@ class Check:
         # RDAP is exact when it answers; the certificate and the web archive fill in for zones without it
         known_age = age if age is not None else max(cert_days, wb_days)
         established = known_age > 2 * 365 and not self.data.get("repurposed") and \
-            not on_shared_host(self.domain)
+            not self.shared()
         brand_pts = self.rows.get("Brend təqlidi / TLD", ("", 0))[1]
+        # Lists keep hacked sites long after they were cleaned, and domains that have a new owner. An old site with
+        # nothing else against it is "check by hand", not PHISHING.
+        listed = next((f for f in self.findings if f[0] == 60 and f[1].startswith("Domen açıq phishing")), None)
+        if listed and established and brand_pts < 30 and not getattr(self, "path", None) and \
+                self.data.get("feed_hits") and \
+                set(self.data["feed_hits"]) <= {"Phishing.Database", "BlockList Project"} and \
+                not any(p >= 20 for p, t_ in self.findings if (p, t_) != listed and not t_.startswith("Qayda «")):
+            i = self.findings.index(listed)
+            self.findings[i] = (35, listed[1] + " — amma sayt köhnədir və başqa əlamət yoxdur: siyahı köhnəlmiş ola "
+                                                "bilər, əl ilə yoxlayın")
+            if "Phishing bazaları" in self.rows:
+                self.rows["Phishing bazaları"] = (self.rows["Phishing bazaları"][0], 35)
         if established and brand_pts < 30:
             def weak(f):
                 p_, t_ = f
@@ -4146,10 +4242,12 @@ class Check:
             self.findings = [f for f in self.findings if f not in gone]
             self.notes.append(f"Komandanın etibarlı saydığı sayt (qayda: {self.data['rule_trusted']})" +
                               (f": {len(gone)} zəif siqnal sayılmadı." if gone else "."))
+        if CLOSED_TITLE.search(self.data.get("title") or ""):
+            self.failed.append("Sayt hostinq tərəfindən bağlanıb (suspended): yoxlanacaq səhifə yoxdur")
         s = sum(p for p, _ in self.findings)
         rep_ok = self.data.get("feed_hits") is not None and bool(rep_answered(self.data))
         if age and age > 3 * 365 and rep_ok and not self.data.get("urlscan_bad") and \
-                not self.data.get("repurposed") and not on_shared_host(self.domain) and s < 30:
+                not self.data.get("repurposed") and not self.shared() and s < 30:
             self.add(-20, f"Domen {age // 365} ildən çoxdur ki, aktivdir və mənfi reputasiya tapılmadı")
             self.rows["Domen yaşı"] = (self.rows["Domen yaşı"][0], self.rows["Domen yaşı"][1] - 20)
             s -= 20

@@ -134,7 +134,10 @@ expect("clean: weak signals alone never add up to PHISHING", c, "⚠")
 
 # ---- real phishing: must stay PHISHING
 KB = "<html><title>Kapital Bank</title><body><form><input name='card_number'><input name='cvv'></form></body></html>" + " " * 300
-expect("phishing: listed in a phishing feed", run("listed-bad.com", SHOP, listed=True), "❌")
+expect("phishing: a new site in a phishing feed", run("listed-bad.com", SHOP, days=200, listed=True), "❌")
+expect("clean: an old ordinary shop still in a feed (hacked once): by hand", run("listed-old.com", SHOP, listed=True), "⚠")
+expect("phishing: an old site in a feed that asks for card + code",
+       run("listed-old2.com", SHOP + "<input name='card_number'><input name='otp_code'>", listed=True), "❌")
 expect("phishing: new domain, card + SMS code", run("pay-check.com", KB.replace("cvv", "otp_code"), days=5), "❌")
 expect("phishing: age unknown, card + SMS code", run("pay-check.az", KB.replace("cvv", "otp_code"), days=None), "❌")
 expect("phishing: new domain imitating a bank, login form",
@@ -313,6 +316,71 @@ for name, dom, want in (("another page for the browser", "<title>Bank login</tit
     c.data.update(html=PLAIN, dom=dom, title="Good Shop", age_days=3000)
     c.fakeshop()
     fact(f"cloaking: {name}", any("cloaking" in t for _, t in c.findings) == want, str(c.findings)[:80])
+
+# ---- found on live phishing pages (December 2026)
+AGE_DAYS["google.com"] = 10000
+PAGES["sites.google.com"] = "<title>Google Sites</title>" + TEXT
+PAGES["https://sites.google.com/view/coinbase-help"] = "<title>Coinbase Pro Exchange - Google Sites</title><p>Sign in</p>"
+c = paste("https://sites.google.com/view/coinbase-help")
+expect("live: a page on sites.google.com does not get Google's age", c, "⚠❔")
+ok_age = c.data.get("age_days") is None and not any(p < 0 for p, _ in c.findings)
+fact("live: ... and no trust points", ok_age, str(c.findings)[:100])
+expect("live: a closed page on sites.google.com", paste("https://sites.google.com/view/closed-one"), "❔✅")
+expect("live: Meta Center on workers.dev with a login",
+       run("info-0b2d.2122244.workers.dev", "<title>Meta Center</title>" + LOGIN, days=None), "⚠❌")
+expect("live: an unknown page on free hosting is never REAL", run("abc123.pages.dev", PLAIN, days=None), "❔")
+expect("live: new wallet page", run("rabby-w1.com", "<title>Rabby Wallet</title>" + LOGIN, days=5), "❌")
+for title, host, want in (("Coinbase - Sign In", "x-y.com", True), ("Coinbase - Sign In", "coinbase.com", False),
+                          ("How to connect MetaMask wallet to your shop", "blog.com", False),
+                          ("Amazon login", "amazon.de", False), ("Telegram bot for your support team | Botly", "botly.com", True),
+                          ("Good Shop - login", "goodshop.com", False), ("Outlook on business 2027 - Daily News", "news.com", True)):
+    fact(f"title: {title} @ {host}", bool(m.title_brand(title, host)) == want, m.title_brand(title, host))
+expect("live clean: new shop whose title starts with Telegram", run("botly.com", "<title>Telegram support bot</title>" + PLAIN, days=200), "✅⚠")
+expect("live clean: old site with such a title", run("oldbotly.com", "<title>Telegram support bot</title>" + PLAIN), "✅")
+SOFT.clear()
+SOFT.add("evilpages.com/one/login")
+AGE_DAYS["evilpages.com"] = 3000
+PAGES["evilpages.com"] = PLAIN
+m._FEED_SETS.clear()
+for f in m.cache_dir().glob("feed_*"):
+    f.unlink()
+fact("list: one bad page is not the whole site", not m.analyze("evilpages.com", deep=False, render=False).data["feed_hits"])
+fact("list: the bad page itself is found", bool(m.analyze("https://evilpages.com/one/login", deep=False, render=False).data["feed_hits"]))
+
+for host, want in (("institutoamazonico.edu.pe", False), ("amazonia-tours.com", False), ("amazon-login.com", True),
+                   ("amazonsupport.net", True), ("amazonassistance.com", True), ("amazonia-amazon-login.com", True)):
+    c = m.Check(host)
+    c.brand()
+    fact(f"brand: {host}", any("Brend" in t for _, t in c.findings) == want, str(c.findings)[:80])
+
+# ---- rdap.org is busy: the zone's own registry answers; "not registered" is never asked twice
+asked = []
+real = m.get_json, m._cached_json
+
+
+def busy(url, **k):
+    asked.append(url)
+    if "rdap.org" in url:
+        raise RuntimeError("HTTP 404" if "gone" in url else "HTTP 429")
+    return {"ldhName": "x"}
+
+
+m.get_json, m._cached_json = busy, lambda *a, **k: {"services": [[["com"], ["https://rdap.registry.example/com/v1/"]]]}
+fact("rdap: busy -> registry", m.rdap_lookup("shop.com") == {"ldhName": "x"} and
+     asked[-1] == "https://rdap.registry.example/com/v1/domain/shop.com", str(asked))
+for host in ("gone.com", "shop.az"):
+    asked.clear()
+    try:
+        m.rdap_lookup(host)
+        ok = False
+    except RuntimeError:
+        ok = len(asked) == 1
+    fact(f"rdap: {host} is not asked twice", ok, str(asked))
+m.get_json, m._cached_json = real
+
+expect("live: a site its hosting closed", run("closed-1.com", "<title>This service is suspended. Powered by X</title>" + TEXT), "❔")
+expect("live clean: a shop that writes about suspended things",
+       run("lampshop.com", "<title>Suspended ceilings and lamps | Lamp shop</title>" + PLAIN), "✅")
 
 print(f"\n{sum(R)}/{len(R)} passed")
 sys.exit(0 if all(R) else 1)

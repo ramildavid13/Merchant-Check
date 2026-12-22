@@ -2,6 +2,8 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    "Sayt hostinq tərəfindən bağlanıb (suspended): yoxlanacaq səhifə yoxdur": "Сайт закрыт хостингом (suspended): проверять нечего",
+    "Səhifə hamının pulsuz səhifə aça bildiyi platformadadır: sahibi və yaşı məlum deyil, əl ilə yoxlayın": "Страница на платформе, где любой может создать бесплатную страницу: владелец и возраст неизвестны, проверьте вручную",
     "Oxşar domenlər": "Похожие домены",
     "Domenin mümkün saxta yazılışları düzəldilir və hansıların mövcud olduğu yoxlanır. Saytlar açılmır.": "Составляются возможные поддельные написания домена и проверяется, какие существуют. Сайты не открываются.",
     "Fərq": "Отличие",
@@ -420,6 +422,9 @@ EXACT = {
 }
 
 PARTS = {
+    " — amma sayt köhnədir və başqa əlamət yoxdur: siyahı köhnəlmiş ola bilər, əl ilə yoxlayın": " — но сайт старый и других признаков нет: список мог устареть, проверьте вручную",
+    "Səhifə başlığı məşhur xidmətin adını daşıyır, domen onun deyil: ": "В заголовке страницы имя известного сервиса, но домен ему не принадлежит: ",
+    "platformadakı səhifə açılmadı və ya bağlıdır": "страница на платформе не открылась или закрыта",
     " oxşar domen mövcuddur. Mövcud olması hələ phishing demək deyil: yoxlamaq üçün iki dəfə klikləyin.": " похожих доменов существует. Это ещё не значит фишинг: дважды щёлкните, чтобы проверить.",
     "phishing bazasında: ": "в фишинговой базе: ",
     "Çox tanınmış sayt phishing bazasındadır: ": "Очень известный сайт в фишинговой базе: ",
