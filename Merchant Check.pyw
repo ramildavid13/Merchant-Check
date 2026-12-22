@@ -3376,7 +3376,58 @@ def _load_icon():
         pass
 
 
+def _sharp_icon():
+    """Gives Windows the icon in the exact size the taskbar draws (24 px at 100 %, 30 at 125 %, 36 at 150 %…).
+    Tk hands over a 32 px one, which the taskbar shrinks: that is what looked blurry."""
+    try:
+        u = ctypes.WinDLL("user32")
+        u.LoadImageW.restype = ctypes.c_void_p
+        u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+        dpi = u.GetDpiForSystem() or 96
+        hwnd = int(root.wm_frame(), 16)
+        ico = str(Path(__file__).resolve().parent / "merchant_check.ico")
+        for which, base in ((1, 24), (0, 16)):                  # ICON_BIG = taskbar, ICON_SMALL = title bar
+            px = round(base * dpi / 96)
+            h = SHARP_ICONS.get(which) or u.LoadImageW(None, ico, 1, px, px, 0x10)    # IMAGE_ICON, LR_LOADFROMFILE
+            if h:
+                SHARP_ICONS[which] = h
+                u.SendMessageW(hwnd, 0x80, which, h)            # WM_SETICON
+    except Exception:
+        pass
+
+
+SHARP_ICONS = {}
 _load_icon()
+root.bind("<Map>", lambda e: root.after(50, _sharp_icon) if e.widget is root else None, add="+")
+
+
+def logo_image(px):
+    """The MC icon, drawn for exactly this size (None if the .ico could not be read)."""
+    return next((im for im in getattr(root, "_mc_icons", ()) if im.width() == px), None)
+
+
+def draw_wordmark(cv, x, y, px, bg):
+    """The name as the logo: Merchant + Check in a blue box. x = left edge, y = middle, px = text height. Returns the width.
+    Drawn with the plain Tk call: a name is not translated."""
+    f = tkfont.Font(root=root, family=FD, size=-px, weight="bold")
+    m, c = f.measure("Merchant"), f.measure("Check")
+    pad, gap = round(px * 0.36), round(px * 0.34)
+    bw, bh = c + 2 * pad, round(px * 1.42)
+    cv.delete("mark")
+    cv._mark = rr_image(bw, bh, max(3, round(px * 0.25)), ABB, None, bg)
+    _i18n_ct(cv, x, y, text="Merchant", font=f, fill=INK, anchor="w", tags="mark")
+    cv.create_image(x + m + gap, y - bh // 2, image=cv._mark, anchor="nw", tags="mark")
+    _i18n_ct(cv, x + m + gap + bw / 2, y, text="Check", font=f, fill="#FFFFFF", tags="mark")
+    return m + gap + bw
+
+
+def wordmark(master, px):
+    """The name logo as a widget; follows the light / dark switch."""
+    cv = tk.Canvas(master, bg=master.cget("bg"), highlightthickness=0, bd=0, height=round(px * 1.42) + 2, width=10)
+    cv._repaint = lambda: cv.configure(width=draw_wordmark(cv, 0, round(px * 1.42) // 2 + 1, px, cv.cget("bg")) + 1)
+    cv._repaint()
+    return cv
 
 
 def _make_splash():
@@ -3391,14 +3442,11 @@ def _make_splash():
     s.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 3}")
     cv = tk.Canvas(s, width=w, height=h, bg=key, highlightthickness=0)
     cv.pack()
-    s._imgs = [rr_image(w, h, 20, CARD, LINE2, "#0B0B10"), rr_image(60, 60, 16, "#141A23", None, CARD),
-               rr_image(220, 5, 2, ABB, None, CARD, ABB2)]
+    s._imgs = [rr_image(w, h, 20, CARD, LINE2, "#0B0B10"), logo_image(64), rr_image(220, 5, 2, ABB, None, CARD, ABB2)]
     cv.create_image(0, 0, image=s._imgs[0], anchor="nw")
-    cv.create_image(w // 2 - 30, 30, image=s._imgs[1], anchor="nw")
-    cv.create_text(w // 2, 55, text="MC", font=(F, -22, "bold"), fill="#E8EDF4")
-    for i, col in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):
-        cv.create_rectangle(w // 2 - 17 + i * 12, 72, w // 2 - 7 + i * 12, 76, fill=col, outline="")
-    cv.create_text(w // 2, 120, text="Merchant Check", font=(FD, -22, "bold"), fill=INK)
+    if s._imgs[1]:
+        cv.create_image(w // 2 - 32, 26, image=s._imgs[1], anchor="nw")
+    cv.move("mark", (w - draw_wordmark(cv, 0, 118, 22, CARD)) // 2, 0)
     cv.create_text(w // 2, 148, text="ABB ANTI-FRAUD  ·  yüklənir…", font=(F, -12, "bold"), fill=PURPLE)
     cv.create_image(w // 2 - 110, 176, image=s._imgs[2], anchor="nw")
     s.update()
@@ -3425,28 +3473,15 @@ def setup_options():
 setup_options()
 head = tk.Frame(root, bg=HEAD)            # height follows the text (works at 125 % / 150 % Windows scaling)
 head.pack(fill="x")
-logo = tk.Canvas(head, width=36, height=36, bg=HEAD, highlightthickness=0)
-_logo_item = logo.create_image(0, 0, anchor="nw")
-
-
-def _logo_repaint():
-    logo._img = rr_image(36, 36, 10, "#141A23", None, logo.cget("bg"))
-    logo.itemconfigure(_logo_item, image=logo._img)
-
-
-logo._repaint = _logo_repaint
-_logo_repaint()
-logo.create_text(18, 15, text="MC", font=(F, -14, "bold"), fill="#E8EDF4")   # pixels: same size at any scaling
-for _i, _c in enumerate(("#3FB97B", "#E3A93B", "#F0605B")):       # green / amber / red risk line
-    logo.create_rectangle(8 + _i * 7, 25, 13 + _i * 7, 27, fill=_c, outline="")
+logo = tk.Label(head, bg=HEAD, bd=0, image=logo_image(40) or "")
 logo.pack(side="left", padx=(22, 12))
 brand = tk.Frame(head, bg=HEAD)
-brand.pack(side="left", pady=(10, 12))
+brand.pack(side="left", pady=(9, 10))
 _bt = tk.Frame(brand, bg=HEAD)
 _bt.pack(anchor="w")
-tk.Label(_bt, text="Merchant Check", bg=HEAD, fg=INK, font=(FD, 15, "bold")).pack(side="left")
+wordmark(_bt, round(root.winfo_fpixels("15p"))).pack(side="left")
 _bs = tk.Frame(brand, bg=HEAD)
-_bs.pack(anchor="w", pady=(1, 0))
+_bs.pack(anchor="w", pady=(4, 0))
 _pill = Card(_bs, fill=ABB_TINT if IBM else PURPLE_TINT, border=blend(ABB if IBM else PURPLE, HEAD, 0.45), radius=6,
              fit_width=True)
 _pill.pack(side="left")
@@ -4941,12 +4976,15 @@ def build_general(win):
     at, ab = _tile(win)
     at.pack(fill="x", padx=18, pady=(0, 12))
     ver = updater.installed_version() or "dev"
-    tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF4", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
+    tk.Label(ab, bg=CARD, bd=0, image=logo_image(48) or "").pack(side="left", padx=(0, 12))
     RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
                 command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right", padx=(10, 0))
     tx = tk.Frame(ab, bg=CARD)
     tx.pack(side="left", fill="x", expand=True)
-    tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
+    nm = tk.Frame(tx, bg=CARD)
+    nm.pack(anchor="w", pady=(0, 3))
+    wordmark(nm, round(root.winfo_fpixels("11p"))).pack(side="left")
+    tk.Label(nm, text=f"versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold")).pack(side="left", padx=(10, 0))
     SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w", wraplength=900).pack(fill="x")
     up_lbl = tk.Label(tx, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w")
     up_lbl.pack(fill="x")

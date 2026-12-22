@@ -96,6 +96,8 @@ foreach ($p in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFold
     $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
     $lnk.Save()
 }
+# Windows köhnə ikonu yaddaşdan göstərməsin
+if (-not $env:MC_SILENT) { try { Start-Process ie4uinit.exe -ArgumentList "-show" -WindowStyle Hidden } catch { } }
 
 # 5. Proqramı aç
 if ($env:MC_SILENT) { "installed $ver"; return }

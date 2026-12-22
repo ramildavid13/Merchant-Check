@@ -637,7 +637,7 @@ PARTS = {
     "Token işləmədi, saxlanmadı:\n": "Токен не сработал, не сохранён:\n",
     " — yuxarıdakı “Yenilə” düyməsinə basın": " — нажмите «Обновить» вверху",
     "Saxlanmadı: ": "Не сохранено: ",
-    "Merchant Check  ·  versiya ": "Merchant Check  ·  версия ",
+    "versiya ": "версия ",
     " gün sonra yenidən yoxlanacaq": " дн. до повторной проверки",
     "Toplu yoxlama bitdi": "Массовая проверка завершена",
     " yoxlama  ·  ❌ phishing ": " проверок  ·  ❌ фишинг ",

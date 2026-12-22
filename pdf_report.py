@@ -39,11 +39,13 @@ def _font_css():
     return css
 
 
-LOGO = ('<svg width="38" height="38" viewBox="0 0 64 64"><rect x="1.5" y="1.5" width="61" height="61" rx="15" '
-        'fill="#141A22" stroke="#3A4656" stroke-width="2"/><text x="32" y="36" text-anchor="middle" '
-        'font-family="MCFont, Verdana" font-weight="700" font-size="22" fill="#E8EDF3">MC</text>'
-        '<rect x="13" y="45" width="10" height="4" fill="#3FB97A"/><rect x="27" y="45" width="10" height="4" '
-        'fill="#E3A93A"/><rect x="41" y="45" width="10" height="4" fill="#F0605A"/></svg>')
+# the same shapes as merchant_check.ico (qa/make_icon.py)
+LOGO = ('<svg width="38" height="38" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1C2532"/>'
+        '<path d="M7 18h6v28H7zM26 18h6v28h-6zM7 18h6.700L22.900 38.200H16.100z" fill="#fff"/><path d="M32 18h-6.700L16.100 38.200H22.900z" fill="#fff"/>'
+        '<path d="M53.900 27.500A7.500 7.500 0 0 0 46.500 21A7.500 7.500 0 0 0 39 28.500V35.500A7.500 7.500 0 0 0 46.500 43'
+        'A7.500 7.500 0 0 0 53.900 36.500" fill="none" stroke="#4589FF" stroke-width="6"/></svg>')
+NAME = ('Merchant <span style="display:inline-block;background:#0F62FE;color:#fff;border-radius:.24em;'
+        'padding:.06em .34em;line-height:1.25">Check</span>')
 
 
 def _gauge(score, color):
@@ -83,7 +85,7 @@ def _cover(s, color, icon, label, risk_word, now, rep_no):
         qr_html = ""
     big_logo = LOGO.replace('width="38" height="38"', 'width="46" height="46"')
     return f"""<div class="cover"><div class="cv-strip"></div>
-<div class="cv-top">{big_logo}<div><div class="t">Merchant Check</div><div class="s">ABB ANTI-FRAUD · 24/7</div></div></div>
+<div class="cv-top">{big_logo}<div><div class="t">{NAME}</div><div class="s">ABB ANTI-FRAUD · 24/7</div></div></div>
 <div class="cv-mid">
   <div class="cv-k">MERCHANT RİSK REPORTU</div>
   <div class="cv-dom">{e(s["domain"])}</div>
@@ -272,7 +274,7 @@ td:first-child {{ width: 34%; color: #64748b; }}
 </style></head><body>
 {cover}
 <div class="band">{LOGO}
-  <div><div class="t">Merchant Check</div><div class="s">ABB Anti-Fraud · sayt / merchant yoxlama reportu</div></div>
+  <div><div class="t">{NAME}</div><div class="s">ABB Anti-Fraud · sayt / merchant yoxlama reportu</div></div>
   <div class="meta">Tarix: <b>{now}</b><br>Report №: <b>{rep_no}</b></div>
 </div>
 <div class="risk"><i style="background:#3FB97A"></i><i style="background:#E3A93A"></i><i style="background:#F0605A"></i></div>

@@ -385,3 +385,18 @@ def test_setup_in_git_matches_its_checksum():
     blob = subprocess.run(["git", "show", ":Merchant Check Setup.cmd"], cwd=repo, capture_output=True, check=True).stdout
     want = subprocess.run(["git", "show", ":setup.sha256"], cwd=repo, capture_output=True, check=True).stdout.decode().strip()
     assert hashlib.sha256(blob).hexdigest() == want
+
+
+def test_icon_has_a_sharp_picture_for_every_taskbar_size():
+    """Windows must never stretch the icon: taskbar 24 px and title bar 16 px at 100, 125, 150, 175, 200 and 250 %."""
+    import struct
+    from pathlib import Path
+    raw = (Path(__file__).resolve().parent.parent / "merchant_check.ico").read_bytes()
+    sizes = set()
+    for i in range(struct.unpack_from("<H", raw, 4)[0]):
+        size, off = struct.unpack_from("<II", raw, 6 + 16 * i + 8)
+        assert raw[off:off + 4] == b"\x89PNG"
+        sizes.add(struct.unpack_from(">I", raw, off + 16)[0])
+    for scale in (1, 1.25, 1.5, 1.75, 2, 2.5):
+        assert round(24 * scale) in sizes and round(16 * scale) in sizes, scale
+    assert {40, 48, 64} <= sizes                    # header, about box, splash

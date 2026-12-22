@@ -351,7 +351,7 @@ class Tray:
         k32.GetModuleHandleW.restype = W.HMODULE
 
         hinst = k32.GetModuleHandleW(None)
-        hicon = u32.LoadImageW(None, self.icon_path, 1, 16, 16, 0x10) or None    # IMAGE_ICON, LR_LOADFROMFILE
+        hicon = u32.LoadImageW(None, self.icon_path, 1, u32.GetSystemMetrics(49) or 16, u32.GetSystemMetrics(50) or 16, 0x10) or None  # small-icon size at this scaling
         nid = NID()
         nid.cbSize = ctypes.sizeof(NID)
         nid.uID = 1
