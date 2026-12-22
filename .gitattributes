@@ -1,0 +1,4 @@
+# The Setup is checked byte by byte (setup.sha256): git must never change its line ends
+*.cmd -text
+setup.sha256 -text
+version.txt -text

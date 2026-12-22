@@ -372,3 +372,16 @@ def test_pages_suite():
 
 def test_accuracy_suite():
     _script("check_accuracy.py")
+
+
+def test_setup_in_git_matches_its_checksum():
+    """GitHub serves the bytes git stores. If git changes the line ends, every update from GitHub is refused."""
+    import hashlib
+    import subprocess
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent.parent
+    if not (repo / ".git").exists():
+        return
+    blob = subprocess.run(["git", "show", ":Merchant Check Setup.cmd"], cwd=repo, capture_output=True, check=True).stdout
+    want = subprocess.run(["git", "show", ":setup.sha256"], cwd=repo, capture_output=True, check=True).stdout.decode().strip()
+    assert hashlib.sha256(blob).hexdigest() == want
