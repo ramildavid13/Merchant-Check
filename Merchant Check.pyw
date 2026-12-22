@@ -33,6 +33,7 @@ except Exception:
     pass
 import updater  # noqa: E402
 import watch  # noqa: E402
+import rules  # noqa: E402
 import tools  # noqa: E402
 import pdf_report  # noqa: E402
 import applog  # noqa: E402
@@ -347,7 +348,7 @@ ICONS = {"search": "\uE721", "pdf": "\uE896", "history": "\uE81C", "eye": "\uE89
          "remove": "\uE738", "done": "\uE930", "chart": "\uE9D2",
          "cut": "\uE8C6", "paste": "\uE77F", "selectall": "\uE8B3", "undo": "\uE7A7", "redo": "\uE7A6", "doc": "\uE8A5", "back": "\uE72B", "forward": "\uE72A", "open": "\uE8E5", "blank": " ", "menu": "\uE700", "collapse": "\uE76B", "expand": "\uE76C",
          "moon": "\uE708", "sun": "\uE706", "keyboard": "\uE765", "info": "\uE946", "bell": "\uEA8F",
-         "play": "\uE768"}
+         "play": "\uE768", "rules": "\uE9D5", "add": "\uE710", "edit": "\uE70F"}
 
 
 _BLENDS = {}
@@ -3742,7 +3743,7 @@ SHORTCUTS = {                                    # Ctrl + key (no Shift)
     72: lambda: show_page("history"), 66: lambda: show_page("bulk"), 188: lambda: show_page("settings"),
     78: lambda: (show_page("check"), new_search()),
     49: lambda: show_page("check"), 50: lambda: show_page("history"),
-    51: lambda: show_page("watch"), 52: lambda: show_page("settings"),
+    51: lambda: show_page("watch"), 52: lambda: show_page("settings"), 53: lambda: show_page("rules"),
     82: recheck, 77: when_check(lambda: open_scheme_reply()), 68: when_check(lambda: toggle_watch()), 69: export_shortcut,
     84: lambda: toggle_theme(), 81: lambda: quit_app(), 87: lambda: on_close(), 191: show_shortcuts,
     36: lambda: scroll_edge(True), 35: lambda: scroll_edge(False),
@@ -5409,11 +5410,257 @@ def start_tray():
     poll_tray()
 
 
+# ---------------------------------------------------------------- rules page
+
+def pick_button(parent, options, value, on_change=None):
+    """A drop-down in the app's own style. options: {key: text}; value is a one-item list with the chosen key."""
+    def pick(k):
+        value[0] = k
+        b.config(text=options[k])
+        if on_change:
+            on_change()
+
+    def drop():
+        m = PopupMenu(root)
+        for k, text in options.items():
+            m.add_command(label=text, command=lambda k=k: pick(k), icon="check" if k == value[0] else "blank")
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + 2)
+    b = RoundButton(parent, text=options[value[0]], icon="menu", kind="secondary", size=9, padx=10, command=drop)
+    return b
+
+
+def open_rule(rule=None, done=None):
+    """Create or change one rule. A ready-made rule opens as a copy."""
+    rule = json.loads(json.dumps(rule)) if rule else {}
+    win = dialog("Qaydanı dəyiş" if rule.get("id") else "Yeni qayda", 820, 600)
+    msg = tk.Label(win, text="", bg=BG, fg=TEXT2, font=(FM, 10), anchor="w", justify="left", wraplength=770)
+    bar = tk.Frame(win, bg=BG)
+    bar.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+    msg.pack(side="bottom", fill="x", padx=20, pady=(4, 10))
+
+    def head(text):
+        tk.Label(win, text=text, bg=BG, fg=TEXT2, font=(F, 9, "bold")).pack(anchor="w", padx=20, pady=(8, 4))
+    head("Qaydanın adı")
+    nbox, name = field(win)
+    nbox.pack(fill="x", padx=20)
+    name.insert(0, rule.get("name", ""))
+    head("Şərtlər (hamısı ödənməlidir; bir neçə dəyəri vergüllə ayırın, biri kifayətdir)")
+    area = tk.Frame(win, bg=BG)
+    area.pack(fill="x", padx=20)
+    conds = []
+
+    def add_cond(c=None):
+        if len(conds) >= 5:
+            return
+        c = c or {"field": "domain", "op": "contains", "value": ""}
+        fr = tk.Frame(area, bg=BG)
+        fr.pack(fill="x", pady=3)
+        it = {"field": [c["field"]], "op": [c["op"]], "frame": fr}
+        holder = tk.Frame(fr, bg=BG)
+
+        def show_op():
+            for w in holder.winfo_children():
+                w.destroy()
+            ops = rules.OPS[rules.FIELDS[it["field"][0]][1]]
+            if it["op"][0] not in ops:
+                it["op"][0] = next(iter(ops))
+            pick_button(holder, ops, it["op"]).pack(side="left")
+            if rules.FIELDS[it["field"][0]][1] == "bool":
+                vbox.pack_forget()
+            else:
+                vbox.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        pick_button(fr, {k: v[0] for k, v in rules.FIELDS.items()}, it["field"], show_op).pack(side="left", padx=(0, 6))
+        holder.pack(side="left")
+
+        def drop():
+            conds.remove(it)
+            fr.destroy()
+        RoundButton(fr, text="", icon="remove", kind="secondary", size=9, padx=8, command=drop).pack(side="right", padx=(6, 0))
+        vbox, it["value"] = field(fr)
+        it["value"].insert(0, c.get("value", ""))
+        show_op()
+        conds.append(it)
+    for c in rule.get("conditions") or [None]:
+        add_cond(c)
+    RoundButton(win, text="Şərt əlavə et", icon="add", kind="secondary", size=9, command=add_cond).pack(anchor="w", padx=20, pady=(6, 0))
+    head("Nəticə")
+    act = [rule.get("action", "points")]
+    arow = tk.Frame(win, bg=BG)
+    arow.pack(fill="x", padx=20)
+    pbox, pts = field(arow)
+    pbox.config(width=70)
+    pts.insert(0, str(rule.get("points") or 10))
+    note = tk.Label(win, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w", justify="left", wraplength=770)
+    note.pack(fill="x", padx=20, pady=(6, 0))
+    NOTES = {"points": "1–25 bal. Bütün qaydalar birlikdə ən çoxu 30 bal verir və təkbaşına PHISHING yaratmır.",
+             "suspicious": "Sayt ən azı ⚠️ ŞÜBHƏLİ olur, əl ilə yoxlama üçün.",
+             "trusted": "Yalnız dəqiq domen üçün. Zəif siqnallar sayılmır; qara siyahı və kart + OTP forması yenə sayılır.",
+             "phishing": "Yalnız dəqiq domen üçün. Bu domen həmişə ❌ PHISHING olur."}
+
+    def on_act():
+        note.config(text=NOTES[act[0]])
+        if act[0] == "points":
+            pbox.pack(side="left", padx=(8, 0))
+        else:
+            pbox.pack_forget()
+    pick_button(arow, rules.ACTIONS, act, on_act).pack(side="left")
+    on_act()
+
+    def collect():
+        return {"id": rule.get("id"), "on": rule.get("on", True), "name": name.get(), "action": act[0],
+                "points": re.sub(r"\D", "", pts.get())[:4],
+                "conditions": [{"field": i["field"][0], "op": i["op"][0], "value": i["value"].get()} for i in conds]}
+
+    def try_it():
+        try:
+            r = rules.clean(collect())
+        except rules.RuleError as e:
+            msg.config(text=str(e), fg=RED)
+            return
+        msg.config(text="Saxlanmış nəticələrdə yoxlanır…", fg=TEXT2)
+        box = []
+
+        def job():
+            try:
+                box.append(rules.try_on_history(r))
+            except Exception as e:
+                box.append(e)
+
+        def poll():
+            if not win.winfo_exists():
+                return
+            if not box:
+                win.after(120, poll)
+                return
+            if isinstance(box[0], Exception):
+                msg.config(text=f"Yoxlanmadı: {box[0]}", fg=RED)
+                return
+            n, hits, skipped = box[0]
+            clean_ = sum(1 for _, v in hits if str(v).startswith("✅"))
+            if not n:
+                msg.config(text="Hələ saxlanmış nəticə yoxdur, qayda yeni yoxlamalarda işləyəcək.", fg=TEXT2)
+                return
+            text = f"{n} saxlanmış saytdan {len(hits)} saytda işləyərdi."
+            if clean_ and r["action"] in ("points", "suspicious", "phishing"):
+                text += f" Onlardan {clean_} sayt indi REAL-dır: səhv həyəcan ola bilər."
+            if hits:
+                text += "\n" + ", ".join(d for d, _ in hits[:8]) + (" …" if len(hits) > 8 else "")
+            if skipped:
+                text += "\nSəhifə mətni saxlanmır: «Səhifədəki mətn» şərti yalnız yeni yoxlamalarda işləyir."
+            msg.config(text=text, fg=AMBER if clean_ and r["action"] != "trusted" else INK)
+        threading.Thread(target=job, daemon=True).start()
+        poll()
+
+    def save_it():
+        try:
+            r = rules.save(collect())
+        except rules.RuleError as e:
+            msg.config(text=str(e), fg=RED)
+            return
+        applog.info("rules", f"Qayda saxlandı: {r['name']}")
+        win.destroy()
+        toast("Qayda saxlandı")
+        if done:
+            done()
+    RoundButton(bar, text="Köhnə nəticələrdə sına", icon="play", kind="secondary", size=10, command=try_it).pack(side="left")
+    RoundButton(bar, text="Bağla", kind="secondary", size=10, command=win.destroy).pack(side="right")
+    RoundButton(bar, text="Yadda saxla", icon="save", kind="primary", size=10, command=save_it).pack(side="right", padx=(0, 8))
+    name.focus_set()
+    win._parts = {"name": name, "conds": conds, "act": act, "pts": pts, "msg": msg, "save": save_it, "try": try_it}
+    return win
+
+
+def build_rules(win):
+    tk.Label(win, text="Qaydalar hər yeni yoxlamada işləyir. Hazır qaydalar yalnız yeni domenlərə aiddir.",
+             bg=BG, fg=TEXT2, font=(FM, 10)).pack(anchor="w", padx=12, pady=10)
+    cols = ("Vəziyyət", "Qayda", "Şərtlər", "Nəticə", "Əlavə edən")
+    tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
+    for col, w in zip(cols, (105, 300, 370, 150, 125)):
+        tree.heading(col, text=col)
+        tree.column(col, width=w, anchor="w", stretch=col in ("Qayda", "Şərtlər"))
+    tree.tag_configure("off", foreground=MUTED)
+    btns = tk.Frame(win, bg=BG)
+    btns.pack(side="bottom", fill="x", padx=12, pady=8)
+    detail = SelLabel(win, text="", bg=BG, fg=INK, font=(FM, 10), anchor="w", justify="left", wraplength=920)
+    detail.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
+    tree.pack(fill="both", expand=True, padx=12)
+    data = {"items": []}
+
+    def fill():
+        keep = tree.selection()
+        tree.delete(*tree.get_children())
+        try:
+            data["items"] = rules.load()
+        except rules.RuleError as e:
+            data["items"] = []
+            detail.config(text=str(e))
+            return
+        for r in data["items"]:
+            tree.insert("", "end", iid=r["id"], tags=() if r["on"] else ("off",),
+                        values=("Aktiv" if r["on"] else "Söndürülüb", r["name"], rules.describe(r),
+                                rules.result_text(r), r.get("by", "")))
+        if keep and tree.exists(keep[0]):
+            tree.selection_set(keep[0])
+        else:
+            detail.config(text=f"{len(data['items'])} qayda · fayl: {rules.rules_file()}")
+
+    def selected():
+        sel = tree.selection()
+        r = next((r for r in data["items"] if sel and r["id"] == sel[0]), None)
+        if r is None:
+            toast("Əvvəlcə siyahıdan qayda seçin", "warn")
+        return r
+
+    def on_select(_=None):
+        sel = tree.selection()
+        r = next((r for r in data["items"] if sel and r["id"] == sel[0]), None)
+        if r:
+            detail.config(text=rules.describe(r))
+
+    def change(fn, *a):
+        try:
+            fn(*a)
+        except rules.RuleError as e:
+            messagebox.showerror("Qaydalar", str(e), parent=win)
+        fill()
+
+    def edit(_=None):
+        r = selected()
+        if r and r["builtin"]:                     # ready-made: the analyst changes a copy
+            r = {k: v for k, v in r.items() if k not in ("id", "builtin", "by")}
+        if r:
+            open_rule(r, fill)
+
+    def toggle():
+        r = selected()
+        if r:
+            change(rules.set_on, r["id"], not r["on"])
+
+    def remove():
+        r = selected()
+        if not r:
+            return
+        if r["builtin"]:
+            toast("Hazır qayda silinmir, onu söndürə bilərsiniz", "warn")
+        elif messagebox.askyesno("Qaydalar", f"«{r['name']}» silinsin? Geri qaytarmaq olmur.", parent=win):
+            change(rules.delete, r["id"])
+    for text, icon, cmd, kind in (("Yeni qayda", "add", lambda: open_rule(None, fill), "primary"),
+                                  ("Dəyiş", "edit", edit, "secondary"),
+                                  ("Yandır / söndür", "check", toggle, "secondary"),
+                                  ("Sil", "delete", remove, "secondary")):
+        RoundButton(btns, text=text, icon=icon, kind=kind, size=9, command=cmd).pack(side="left", padx=(0, 8))
+    tree.bind("<<TreeviewSelect>>", on_select)
+    tree.bind("<Double-1>", lambda e: tree.identify_row(e.y) and edit())
+    win._refresh, win._tree = fill, tree
+    fill()
+
+
 PAGE_INFO = {
     "history": ("History", "Bütün yoxlamalar: axtarış, yenidən yoxlama və Excel", build_history),
     "bulk": ("Bulk check", "Siyahı, Excel faylı və ya email / ticket mətnindən bir neçə merchant-ı birdən yoxlayın",
              build_bulk),
     "watch": ("Watchlist", "Bu merchant-lar hər 24 saatda bir avtomatik yoxlanır", build_watchlist),
+    "rules": ("Rules", "Öz qaydalarınız və hazır qaydalar: şərt və nəticə, kod lazım deyil", build_rules),
     "settings": ("Settings", "Tema, bildirişlər, API qoşulmaları və loglar", build_settings),
 }
 
@@ -5504,6 +5751,7 @@ NAV = {}
 for _grp, _k, _ic, _lb, _tip in (("ANALYSIS", "check", "search", "Check", "Yoxlama  ·  Ctrl+1"),
                                  (None, "watch", "eye", "Watchlist", "Nəzarət siyahısı  ·  Ctrl+3"),
                                  (None, "bulk", "list", "Bulk check", "Bir neçə merchant birdən: siyahı, Excel, email"),
+                                 (None, "rules", "rules", "Rules", "Qaydalar: öz qaydanızı yaradın  ·  Ctrl+5"),
                                  ("RECORDS", "history", "history", "History", "Tarixçə  ·  Ctrl+H"),
                                  ("SYSTEM", "settings", "settings", "Settings", "Ayarlar: tema, Cloudflare, API  ·  Ctrl+4")):
     if _grp:

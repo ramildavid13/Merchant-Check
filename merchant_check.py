@@ -3894,6 +3894,12 @@ class Check:
                                                         max(0, p_ - minus))
                 self.notes.append("Köhnə domen olduğu üçün zəif siqnallar sayılmadı: " +
                                   "; ".join(t_[:60] for _, t_ in dropped))
+        if self.data.get("rule_trusted"):
+            # trusted by the team: weak signs do not count; a blacklist or a card + code form still does
+            gone = [f for f in self.findings if 0 < f[0] < 25]
+            self.findings = [f for f in self.findings if f not in gone]
+            self.notes.append(f"Komandanın etibarlı saydığı sayt (qayda: {self.data['rule_trusted']})" +
+                              (f": {len(gone)} zəif siqnal sayılmadı." if gone else "."))
         s = sum(p for p, _ in self.findings)
         rep_ok = self.data.get("feed_hits") is not None and bool(rep_answered(self.data))
         if age and age > 3 * 365 and rep_ok and not self.data.get("urlscan_bad") and \
@@ -3906,7 +3912,8 @@ class Check:
             s = max(s, sum(p for p, _ in self.findings if p > 0))
         # PHISHING needs proof. Weak signs (new domain, no contacts, bait words) never add up to it on their own, and on
         # an old site that imitates nobody one page-level sign is not enough: that is "check by hand", not a verdict.
-        heavy = [(p, t_) for p, t_ in self.findings if p >= 25]
+        # A team rule adds points or asks for a manual check; it is not proof (only its exact-domain block, 60, is).
+        heavy = [(p, t_) for p, t_ in self.findings if p >= 25 and (p >= 60 or not t_.startswith("Qayda «"))]
         solid = [(p, t_) for p, t_ in self.findings if p >= 40]
         page_only = all(PAGE_SIGN.search(t_) for _, t_ in solid)
         phishing = bool(solid) or (s >= 60 and any(p >= 30 for p, _ in heavy))
@@ -4332,6 +4339,13 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     if cancel is not None and cancel.is_set():
         return None
     c.checked_at = dt.datetime.now().isoformat(timespec="seconds")
+    try:                                            # the team's own rules and the ready-made ones (rules.json)
+        import rules
+        rules.apply(c)
+    except Exception as e:
+        c.failed.append(f"Qaydalar ({e})")
+        if _applog:
+            _applog.error(f"{c.domain}: qaydalar işləmədi", True)
     c.score()
     c.tidy_text()
     return c

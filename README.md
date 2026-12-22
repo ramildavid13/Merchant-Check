@@ -228,6 +228,17 @@ Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+3
 | 30–59 | ⚠️ ŞÜBHƏLİ (əlavə yoxlama) |
 | 60+ və ən azı bir güclü əlamət (30+), yaxud 40+ əlamət (qara siyahı, kart + OTP forması) | ❌ PHISHING / FRAUD |
 
+**Öz qaydalarınız (Rules səhifəsi, Ctrl+5):** şərt (domen, zona, domen yaşı, səhifə mətni, ölkə, PSP, kart forması…) və nəticə seçilir, kod lazım deyil. "Köhnə nəticələrdə sına" düyməsi qaydanın hansı saxlanmış saytlara düşəcəyini əvvəlcədən göstərir.
+
+| Nəticə | Nə edir |
+|---|---|
+| Bal əlavə et | 1–25 bal; bütün qaydalar birlikdə ən çoxu 30, təkbaşına PHISHING yaratmır |
+| ⚠️ ŞÜBHƏLİ et | əl ilə yoxlama tələb edir |
+| ✅ Etibarlı say | yalnız dəqiq domen; zəif siqnallar sayılmır, qara siyahı və kart + OTP forması sayılır |
+| ❌ Blokla | yalnız dəqiq domen; həmişə PHISHING |
+
+7 hazır qayda var, hamısı yalnız yeni domenlərə aiddir və söndürülə bilər. Qaydalar `rules.json` faylındadır: ortaq qovluq təyin olunubsa, bütün komanda üçün ortaqdır və qovluğa yaza bilən hər kəs onları dəyişə bilər.
+
 **Səhv həyəcanın qarşısı:** zəif əlamətlər (gənc domen, əlaqə yoxdur, "hədiyyə" sözü) toplansa da, təkbaşına PHISHING vermir, ən çoxu ⚠️ ŞÜBHƏLİ olur. Heç bir brendi təqlid etməyən köhnə (2+ il) saytda kart + OTP forması yeganə güclü əlamətdirsə, nəticə ⚠️ olur: formaya əl ilə baxın. Footer-də "Verified by Visa" yazısı və ya login forması olan mağazada bank adının keçməsi (məs. "Birbank ilə hissəli ödəniş") bal vermir.
 | risk az, amma sayt açılmadı, phishing bazaları yüklənmədi və ya domen yaşı bilinmir | ❔ YOXLANMADI: REAL sayılmaz, yenidən və ya əl ilə yoxlayın |
 
