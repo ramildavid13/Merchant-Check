@@ -86,17 +86,31 @@ foreach ($f in "feedback.py", "calibrate.py", "feedback.csv") {
 Set-Content -LiteralPath (Join-Path $dst "version.txt") -Value $ver -Encoding UTF8
 
 # 4. İkonlar (Masaüstü + Start menyusu)
+# Windows ikonu fayl adına görə yadda saxlayır: ikon dəyişəndə adı da dəyişir ki, köhnə şəkil qalmasın
+$src = Join-Path $dst "merchant_check.ico"
+$icoName = "icon-" + (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.Substring(0, 8).ToLower() + ".ico"
+$ico = Join-Path $dst $icoName
+Copy-Item -LiteralPath $src -Destination $ico -Force
 $shell = New-Object -ComObject WScript.Shell
 foreach ($p in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs"))) {
     $lnk = $shell.CreateShortcut((Join-Path $p "Merchant Check.lnk"))
     $lnk.TargetPath = $pyw
     $lnk.Arguments = "`"$dst\Merchant Check.pyw`""
     $lnk.WorkingDirectory = $dst
-    $lnk.IconLocation = "$dst\merchant_check.ico,0"
+    $lnk.IconLocation = "$ico,0"
     $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
     $lnk.Save()
 }
-# Windows köhnə ikonu yaddaşdan göstərməsin
+# taskbara bərkidilmiş qısayol da yeni ikonu göstərsin
+$pins = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+Get-ChildItem -LiteralPath $pins -Filter "*.lnk" -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+        $lnk = $shell.CreateShortcut($_.FullName)
+        if ($lnk.IconLocation -like "$dst\*.ico,*") { $lnk.IconLocation = "$ico,0"; $lnk.Save() }
+    } catch { }
+}
+Get-ChildItem -LiteralPath $dst -Filter "icon-????????.ico" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne $icoName } | Remove-Item -Force -ErrorAction SilentlyContinue
 if (-not $env:MC_SILENT) { try { Start-Process ie4uinit.exe -ArgumentList "-show" -WindowStyle Hidden } catch { } }
 
 # 5. Proqramı aç

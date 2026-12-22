@@ -18444,7 +18444,7 @@ zMyaG9lJvpYpLkQZxxcmP23iNfRTarXOTdmw7hadfH032A6eOAF2FUbnTwb/GY3YpNErWZcLl5Ov
 OXQCaokGuqWYF5sOIB23w+zDrW2E7PXtiCM2zjccV2U9r3HIKAnD9fLs/LVXJgABez/vHr9lW76e
 6LyGUHkGxZZ30pM+QapYxsFDwebuu+P2MLAuDC6X/vPs6vysP2GfnmjDDkwuzmo9Sqt4wfmoPPyY
 wq79Zj4VQV/ul+Dm3vF90hPi17lRWmF9sf/t3/7tm6vX0c3t+aeT+zdGAuSOoJP/H1BLAwQUAAAA
-CAAHtpZdpb6ilDAAAAA9AAAACwAAAGNvbmZpZy5qc29uq+ZSUFAqSs1LSS1SslIoKSpN1QGJZGQW
+CABLtpZdpb6ilDAAAAA9AAAACwAAAGNvbmZpZy5qc29uq+ZSUFAqSs1LSS1SslIoKSpN1QGJZGQW
 l+QXVcanZIKElZTAgqUFKYklqXAxrloAUEsBAhQAFAAAAAgASbKWXXFTJZ5UTwEAsycEABEAAAAA
 AAAAAAAAALaBAAAAAG1lcmNoYW50X2NoZWNrLnB5UEsBAhQAFAAAAAgAW4SVXUbkzAchCQAAIxUA
 AAoAAAAAAAAAAAAAALaBg08BAG5ldHNhZmUucHlQSwECFAAUAAAACABUhZVd0ILct+gTAAByOwAA
@@ -18481,12 +18481,12 @@ SUJNUGxleFNhbnMtU2VtaUJvbGQudHRmUEsBAhQAFAAAAAgAzYKVXdamncb6FwEA/KMCABcAAAAA
 AAAAAAAAALaBU3QNAElCTVBsZXhNb25vLVJlZ3VsYXIudHRmUEsBAhQAFAAAAAgAzYKVXTMC9dS0
 BwAAaBEAAA8AAAAAAAAAAAAAALaBgowOAElCTVBsZXgtT0ZMLnR4dFBLAQIUABQAAAAIACmElV3s
 xCrFt3QBADpmBQAWAAAAAAAAAAAAAAC2gWOUDgBwdWJsaWNfc3VmZml4X2xpc3QudHh0UEsBAhQA
-FAAAAAgAB7aWXaW+opQwAAAAPQAAAAsAAAAAAAAAAAAAAIABTgkQAGNvbmZpZy5qc29uUEsFBgAA
+FAAAAAgAS7aWXaW+opQwAAAAPQAAAAsAAAAAAAAAAAAAAIABTgkQAGNvbmZpZy5qc29uUEsFBgAA
 AAAjACMAHwgAAKcJEAAAAA==
 '@ -replace '\s',''
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
-$ver = "2026.12.22-2248"
+$ver = "2026.12.22-2250"
 $dst = Join-Path $env:LOCALAPPDATA "MerchantCheck"
 
 # 1. Python var?
@@ -18537,17 +18537,31 @@ foreach ($f in "feedback.py", "calibrate.py", "feedback.csv") {
 Set-Content -LiteralPath (Join-Path $dst "version.txt") -Value $ver -Encoding UTF8
 
 # 4. İkonlar (Masaüstü + Start menyusu)
+# Windows ikonu fayl adına görə yadda saxlayır: ikon dəyişəndə adı da dəyişir ki, köhnə şəkil qalmasın
+$src = Join-Path $dst "merchant_check.ico"
+$icoName = "icon-" + (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.Substring(0, 8).ToLower() + ".ico"
+$ico = Join-Path $dst $icoName
+Copy-Item -LiteralPath $src -Destination $ico -Force
 $shell = New-Object -ComObject WScript.Shell
 foreach ($p in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs"))) {
     $lnk = $shell.CreateShortcut((Join-Path $p "Merchant Check.lnk"))
     $lnk.TargetPath = $pyw
     $lnk.Arguments = "`"$dst\Merchant Check.pyw`""
     $lnk.WorkingDirectory = $dst
-    $lnk.IconLocation = "$dst\merchant_check.ico,0"
+    $lnk.IconLocation = "$ico,0"
     $lnk.Description = "Merchant / sayt yoxlama (Anti-Fraud)"
     $lnk.Save()
 }
-# Windows köhnə ikonu yaddaşdan göstərməsin
+# taskbara bərkidilmiş qısayol da yeni ikonu göstərsin
+$pins = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+Get-ChildItem -LiteralPath $pins -Filter "*.lnk" -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+        $lnk = $shell.CreateShortcut($_.FullName)
+        if ($lnk.IconLocation -like "$dst\*.ico,*") { $lnk.IconLocation = "$ico,0"; $lnk.Save() }
+    } catch { }
+}
+Get-ChildItem -LiteralPath $dst -Filter "icon-????????.ico" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne $icoName } | Remove-Item -Force -ErrorAction SilentlyContinue
 if (-not $env:MC_SILENT) { try { Start-Process ie4uinit.exe -ArgumentList "-show" -WindowStyle Hidden } catch { } }
 
 # 5. Proqramı aç
