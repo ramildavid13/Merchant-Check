@@ -3,6 +3,7 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    "F1 bütün qısa yollar": "F1 all shortcuts",
     "Sayt hostinq tərəfindən bağlanıb (suspended): yoxlanacaq səhifə yoxdur": "The site was closed by its hosting company (suspended): there is no page to check",
     "Səhifə hamının pulsuz səhifə aça bildiyi platformadadır: sahibi və yaşı məlum deyil, əl ilə yoxlayın": "The page is on a platform where anyone can open a free page: its owner and age are unknown, check by hand",
     "Oxşar domenlər": "Lookalike domains",
@@ -423,6 +424,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    " merchant · fayl: ": " merchants · file: ",
     " — amma sayt köhnədir və başqa əlamət yoxdur: siyahı köhnəlmiş ola bilər, əl ilə yoxlayın": " — but the site is old and nothing else is against it: the list may be out of date, check by hand",
     "Səhifə başlığı məşhur xidmətin adını daşıyır, domen onun deyil: ": "The page title carries a famous service's name, the domain is not its own: ",
     "platformadakı səhifə açılmadı və ya bağlıdır": "the page on the platform did not open or is closed",

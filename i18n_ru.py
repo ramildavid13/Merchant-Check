@@ -2,6 +2,7 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    "F1 bütün qısa yollar": "F1 все клавиши",
     "Sayt hostinq tərəfindən bağlanıb (suspended): yoxlanacaq səhifə yoxdur": "Сайт закрыт хостингом (suspended): проверять нечего",
     "Səhifə hamının pulsuz səhifə aça bildiyi platformadadır: sahibi və yaşı məlum deyil, əl ilə yoxlayın": "Страница на платформе, где любой может создать бесплатную страницу: владелец и возраст неизвестны, проверьте вручную",
     "Oxşar domenlər": "Похожие домены",
@@ -422,6 +423,7 @@ EXACT = {
 }
 
 PARTS = {
+    " merchant · fayl: ": " мерчантов · файл: ",
     " — amma sayt köhnədir və başqa əlamət yoxdur: siyahı köhnəlmiş ola bilər, əl ilə yoxlayın": " — но сайт старый и других признаков нет: список мог устареть, проверьте вручную",
     "Səhifə başlığı məşhur xidmətin adını daşıyır, domen onun deyil: ": "В заголовке страницы имя известного сервиса, но домен ему не принадлежит: ",
     "platformadakı səhifə açılmadı və ya bağlıdır": "страница на платформе не открылась или закрыта",

@@ -1382,6 +1382,72 @@ def result_text():
     return "\n".join(lines)
 
 
+def wrap_label(lb):
+    """A label packed with fill="x": long text goes to the next line instead of being cut off at the edge."""
+    def fit(e):
+        room = max(60, e.width - 2 * int(str(lb.cget("padx"))) - 4)
+        if int(str(lb.cget("wraplength"))) != room:
+            lb.config(wraplength=room)
+    lb.config(justify="left", anchor="w")
+    lb.bind("<Configure>", fit, add="+")
+    return lb
+
+
+def hint_label(bar, texts, side="right", padx=(16, 0), **kw):
+    """A hint beside buttons: the longest of the texts that fits is shown, none when there is no room for any."""
+    lb = tk.Label(bar, text=texts[0], **kw)
+    font = tkfont.Font(root=bar, font=lb.cget("font"))
+    pads = sum(padx) if isinstance(padx, tuple) else 2 * padx
+    state_ = {"text": None}
+
+    def fit(e=None):
+        if not lb.winfo_exists() or bar.winfo_width() < 50:
+            return
+        used = 0
+        for ch in bar.pack_slaves():
+            if ch is not lb:
+                p = ch.pack_info()["padx"]
+                used += ch.winfo_reqwidth() + (sum(p) if isinstance(p, tuple) else 2 * int(p))
+        room = bar.winfo_width() - used - pads - 12
+        best = next((t for t in texts if font.measure(T(t)) <= room), None)
+        if best == state_["text"] and bool(best) == bool(lb.winfo_manager()):
+            return
+        state_["text"] = best
+        if best:
+            lb.config(text=best)
+            lb.pack(side=side, padx=padx)
+        else:
+            lb.pack_forget()
+    bar.bind("<Configure>", fit, add="+")
+    for ch in bar.winfo_children():
+        if ch is not lb:
+            ch.bind("<Configure>", fit, add="+")              # a button got a longer text
+    LANG_HOOKS.append(fit)
+    return lb
+
+
+def fit_columns(tree):
+    """Columns wider than the window: they get narrower together, so the last one is not outside the table."""
+    def cols():
+        shown = tree["displaycolumns"]
+        return list(tree["columns"]) if not shown or shown[0] == "#all" else list(shown)
+    want = {c: tree.column(c, "width") for c in tree["columns"]}
+    soft = [c for c in tree["columns"] if tree.column(c, "stretch")]
+
+    def fit(e):
+        cs = cols()
+        over = sum(want[c] for c in cs) - (e.width - 4)
+        flex = [c for c in cs if c in soft]
+        total = sum(want[c] for c in flex) or 1
+        for c in cs:
+            w = want[c] - over * want[c] / total if c in flex else want[c]
+            tree.column(c, width=max(60, int(w)) if c in flex else want[c])
+    tree.bind("<Configure>", fit, add="+")
+    # a width the user dragged stays
+    tree.bind("<ButtonRelease-1>", lambda e: tree.identify_region(e.x, e.y) == "separator" and
+              want.update({c: tree.column(c, "width") for c in cols()}), add="+")
+
+
 class SelLabel(tk.Text):
     """Looks like a Label, but the text can be selected with the mouse and copied (Ctrl+C or right click)."""
     instances = []
@@ -1594,8 +1660,13 @@ def fit_verdict(e=None):
     while size > 12 and probe.measure(text) > avail:
         size -= 1
         probe.configure(size=size)
-    if int(verdict_lbl._font.cget("size")) != size:
+    wrap = 0
+    if probe.measure(text) > avail:                      # too long even so: two lines
+        size, wrap = 14, avail
+    if int(verdict_lbl._font.cget("size")) != size or verdict_lbl._wrap_px != wrap:
         verdict_lbl._font.configure(size=size)
+        verdict_lbl._wrap_px = wrap
+        tk.Text.configure(verdict_lbl, wrap="word" if wrap else "none")
         verdict_lbl._fit()
 
 
@@ -2360,14 +2431,14 @@ def build_history(win):
     foot_bar = tk.Frame(win, bg=BG)
     foot_bar.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
     info = tk.Label(foot_bar, text="", bg=BG, fg=MUTED, font=(FM, 9), anchor="w")
-    info.pack(side="left")
-    tk.Label(foot_bar, text="İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla",
-             bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    wrap_label(info).pack(fill="x")
+    wrap_label(tk.Label(foot_bar, text="İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla",
+                        bg=BG, fg=MUTED, font=(FM, 9))).pack(fill="x")
     cols = ("Tarix", "Merchant", "Nəticə", "Score", "PSP", "Yoxlayan", "Dispute", "Giriş", "Şirkət", "Əsas səbəb")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=16)
-    for col, w in zip(cols, (120, 230, 170, 60, 180, 100, 80, 200, 180, 320)):
+    for col, w in zip(cols, (120, 212, 170, 78, 162, 118, 90, 200, 180, 320)):
         tree.heading(col, text=col)
-        tree.column(col, width=w, anchor="w")
+        tree.column(col, width=int(w * 0.88) if COMPACT else w, anchor="w")
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree._key = "history"
@@ -2473,7 +2544,7 @@ def build_history(win):
     tree.bind("<Double-1>", open_saved)
     tree.bind("<Return>", open_saved)
     tree.bind("<Button-3>", row_menu)
-    RoundButton(top, text="Yenidən yoxla", icon="refresh", size=9, command=rerun).pack(side="right", padx=(0, 8))
+    RoundButton(top, text="Yenidən yoxla", icon="refresh", size=9, command=rerun).pack(side="right", padx=8)
     data["recs"] = history.load()
     data["preset"] = HIST_PRESET.pop("kind", None)
     show_chip()
@@ -2760,18 +2831,19 @@ def build_watchlist(win):
              bg=BG, fg=TEXT2, font=(FM, 10)).pack(side="left")
     cols = ("Merchant", "Nəticə", "Score", "Son yoxlama", "Dəyişiklik", "Əlavə edən")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
-    for col, w in zip(cols, (180, 215, 80, 140, 300, 125)):
+    for col, w in zip(cols, (180, 215, 80, 194, 300, 125)):
         tree.heading(col, text=col)
         tree.column(col, width=w, anchor="w", stretch=col in ("Merchant", "Nəticə", "Dəyişiklik"))
     tree.tag_configure("changed", background=TINT_A)
     sortable(tree)
     for key, (color, _, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
-    tree.pack(fill="both", expand=True, padx=12)
+    fit_columns(tree)
+    btns = tk.Frame(win, bg=BG)                      # packed before the table: a low window shortens the table, not the buttons
+    btns.pack(side="bottom", fill="x", padx=12, pady=8)
     detail = SelLabel(win, text="", bg=BG, fg=INK, font=(FM, 10), anchor="w", justify="left", wraplength=920)
-    detail.pack(fill="x", padx=12, pady=(6, 0))
-    btns = tk.Frame(win, bg=BG)
-    btns.pack(fill="x", padx=12, pady=8)
+    detail.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
+    tree.pack(fill="both", expand=True, padx=12)
     data = {"items": []}
 
     def fill():
@@ -2837,8 +2909,8 @@ def build_watchlist(win):
     for text, cmd, primary in (("İndi hamısını yoxla", check_now, True), ("Dəyişiklikləri gördüm", ack, False),
                                ("Siyahıdan çıxar", remove_sel, False)):
         RoundButton(btns, text=text, icon={"İndi hamısını yoxla": "refresh", "Dəyişiklikləri gördüm": "check"}.get(text, "remove"),
-                    kind="primary" if primary else "secondary", size=9, command=cmd).pack(side="left", padx=(0, 8))
-    RoundButton(btns, text="Oxşar domenlər", icon="globe", kind="secondary", size=9, command=open_lookalike).pack(side="left")
+                    kind="primary" if primary else "secondary", size=9, padx=12, command=cmd).pack(side="left", padx=(0, 8))
+    RoundButton(btns, text="Oxşar domenlər", icon="globe", kind="secondary", size=9, padx=12, command=open_lookalike).pack(side="left")
     # its own line: beside four buttons it was cut off in Russian
     tk.Label(win, text="Əsas pəncərədə yoxlamaq üçün iki dəfə klikləyin", bg=BG, fg=MUTED, font=(FM, 9), anchor="w").pack(
         side="bottom", fill="x", padx=btns.pack_info()["padx"], before=btns)
@@ -3457,8 +3529,8 @@ main = main_sf.inner
 card = Card(main, radius=14)
 card.pack(fill="x", padx=24, pady=(20, 14))
 section_title(card.body, "NEW CHECK", bg=CARD, icon="search").pack(anchor="w", padx=14, pady=(10, 2))
-tk.Label(card.body, text="Sayt ünvanı, kart çıxarışındakı descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
-         font=(FM, 10)).pack(anchor="w", padx=14, pady=(0, 8))
+wrap_label(tk.Label(card.body, text="Sayt ünvanı, kart çıxarışındakı descriptor və ya merchant adı", bg=CARD, fg=TEXT2,
+                    font=(FM, 10))).pack(fill="x", padx=14, pady=(0, 8))
 row = tk.Frame(card.body, bg=CARD)
 row.pack(fill="x", padx=14, pady=(0, 12))
 search_box = Card(row, fill=CARD2, border=LINE2, radius=10)
@@ -3823,13 +3895,15 @@ SHORTCUT_LIST = [
 
 
 def show_shortcuts():
-    win = dialog("Klaviatura qısa yolları", 640, 640)
-    box = tk.Frame(win, bg=BG)
-    box.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+    win = dialog("Klaviatura qısa yolları", 780, min(700, max(480, root.winfo_height())))
+    sf = ScrollFrame(win)                            # the list is longer than the window
+    sf.pack(fill="both", expand=True, padx=(20, 6), pady=(0, 16))
+    box = sf.inner
+    box.columnconfigure(1, weight=1)
     for i, (k, what, _) in enumerate(SHORTCUT_LIST):
         tk.Label(box, text=k, bg=BG, fg=ABB_LIGHT, font=(MONO, 9, "bold"), anchor="w").grid(row=i, column=0, sticky="w",
                                                                                          pady=2, padx=(0, 18))
-        tk.Label(box, text=what, bg=BG, fg=INK, font=(FM, 10), anchor="w").grid(row=i, column=1, sticky="w", pady=2)
+        wrap_label(tk.Label(box, text=what, bg=BG, fg=INK, font=(FM, 10))).grid(row=i, column=1, sticky="ew", pady=2, padx=(0, 16))
     win.focus_set()
 
 
@@ -4156,17 +4230,35 @@ for i, ((name, val, col), ic) in enumerate(zip(tile_values_empty(), ("clock", "s
     tcard.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
     grid.columnconfigure(i, weight=1, uniform="tiles")
     top_ = tk.Frame(tcard.body, bg=CARD)
-    top_.pack(fill="x", padx=10, pady=(10, 0))
-    ic_l = tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 8), bg=CARD, fg=MUTED)
-    ic_l.pack(side="left", padx=(0, 5))
+    top_.pack(fill="x", padx=8, pady=(10, 0))
+    ic_l = tk.Label(top_, text=ICONS[ic], font=(ICON_FONT, 8), bg=CARD, fg=MUTED, padx=0)
+    ic_l.pack(side="left", padx=(1, 3))
     n = tk.Label(top_, text=name, bg=CARD, fg=TEXT2, font=(F, 8, "bold"), anchor="w")
     n.pack(side="left")
     v = SelLabel(tcard.body, text=val, bg=CARD, fg=col, font=(FD, 17, "bold"), anchor="w")
-    v.pack(anchor="w", padx=12, pady=(2, 0))
-    sb_ = SelLabel(tcard.body, text="", bg=CARD, fg=MUTED, font=(FM, 8), anchor="w")
-    sb_.pack(anchor="w", padx=12, pady=(0, 10))
+    v.pack(anchor="w", padx=10, pady=(2, 0))
+    sb_ = SelLabel(tcard.body, text="", bg=CARD, fg=MUTED, font=(FM, 8), anchor="w", wraplength=400)
+    sb_.pack(fill="x", padx=10, pady=(0, 10))
     tiles.append({"card": tcard, "icon": ic_l, "name": n, "val": v, "sub": sb_})
     hover_card(tcard)
+
+
+def tiles_layout(e=None):
+    """Four fact cards in a row; two rows of two when the names would not fit."""
+    need = max(tl["name"].winfo_reqwidth() + tl["icon"].winfo_reqwidth() + 28 for tl in tiles)
+    cols = 4 if grid.winfo_width() >= 4 * need + 30 else 2
+    if getattr(grid, "_cols", 4) == cols:
+        return
+    grid._cols = cols
+    for i, tl in enumerate(tiles):
+        tl["card"].grid(row=i // cols, column=i % cols, padx=(0 if i % cols == 0 else 10, 0), pady=(0 if i < cols else 10, 0))
+    for i in range(4):
+        grid.columnconfigure(i, weight=1 if i < cols else 0, uniform="tiles" if i < cols else "")
+
+
+grid.bind("<Configure>", tiles_layout)
+for tl in tiles:
+    tl["name"].bind("<Configure>", tiles_layout)          # another language, longer names
 
 # details card: payment system / subscription (tabs)
 details = Card(main, radius=14)
@@ -4248,8 +4340,8 @@ for _i, (_ic, _t1, _t2) in enumerate((("search", "1. Yazın", "Sayt, descriptor\
     _s.grid(row=0, column=_i, sticky="nsew", padx=(0 if _i == 0 else 10, 0))
     _steps.columnconfigure(_i, weight=1, uniform="wsteps")
     tk.Label(_s.body, text=ICONS[_ic], bg=CARD2, fg=ABB_LIGHT, font=(ICON_FONT, 15)).pack(anchor="w", padx=12, pady=(10, 2))
-    tk.Label(_s.body, text=_t1, bg=CARD2, fg=INK, font=(F, 10, "bold")).pack(anchor="w", padx=12)
-    tk.Label(_s.body, text=_t2, bg=CARD2, fg=ABB_LIGHT, font=(FM, 9), justify="left").pack(anchor="w", padx=12, pady=(2, 12))
+    wrap_label(tk.Label(_s.body, text=_t1, bg=CARD2, fg=INK, font=(F, 10, "bold"))).pack(fill="x", padx=10)
+    wrap_label(tk.Label(_s.body, text=_t2, bg=CARD2, fg=ABB_LIGHT, font=(FM, 9))).pack(fill="x", padx=10, pady=(2, 12))
 _ex = tk.Frame(_wb, bg=CARD)
 _ex.pack(fill="x", pady=(10, 0))
 tk.Label(_ex, text="Nümunə:", bg=CARD, fg=MUTED, font=(F, 9, "bold")).pack(side="left", padx=(0, 6))
@@ -4275,8 +4367,8 @@ watch_btn.pack(side="left", padx=(8, 0))
 Tooltip(watch_btn, "Merchant-ı hər 24 saatda bir avtomatik yoxla")
 list_btn = RoundButton(bottom, text="Nəzarət siyahısı (0)", icon="list", kind="ghost", size=9, bold=False,
                        padx=10, command=open_watchlist)
-tk.Label(bottom, text="Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  F1 bütün qısa yollar",
-         bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+hint_label(bottom, ("Enter yoxla  ·  Esc təmizlə  ·  F5 yenidən  ·  F1 bütün qısa yollar", "F1 bütün qısa yollar", "F1"),
+           bg=BG, fg=MUTED, font=(FM, 9))
 cf_btn = RoundButton(bottom, text="Cloudflare", icon="cloud", kind="ghost", size=9, bold=False, padx=10,
                      command=open_cf_settings)
 api_btn = RoundButton(bottom, text="API açarları", icon="key", kind="ghost", size=9, bold=False, padx=10,
@@ -4366,8 +4458,11 @@ def draw_week(e=None):
                 y -= hh
         if d["total"]:
             cv.create_text(x, base - full - 7, text=str(d["total"]), fill=INK if d["today"] else TEXT2, font=(F, 8, "bold"))
-        cv.create_text(x, base + 11, text="Bu gün" if d["today"] else d["name"], fill=ABB_LIGHT if d["today"] else MUTED,
-                       font=(F, 8, "bold" if d["today"] else "normal"))
+        day = cv.create_text(x, base + 11, text="Bu gün" if d["today"] else d["name"], fill=ABB_LIGHT if d["today"] else MUTED,
+                             font=(F, 8, "bold" if d["today"] else "normal"))
+        x0, _, x1, _ = cv.bbox(day)
+        if x1 - x0 > slot + 4 or x1 > w:                  # "Сегодня" is wider than its slot: the day's name, still in blue
+            cv.itemconfigure(day, text=d["name"])
 
 
 week_cv.bind("<Configure>", draw_week)
@@ -4785,9 +4880,9 @@ def build_general(win):
         t.grid(row=i // 4, column=i % 4, sticky="nsew", padx=(0 if i % 4 == 0 else 8, 0), pady=(0, 8))
         top = tk.Frame(b, bg=CARD)
         top.pack(fill="x")
-        tk.Label(top, text=name, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(side="left")
-        tk.Label(top, text="●", bg=CARD, fg=col, font=(FM, 11)).pack(side="right")
-        tk.Label(b, text=desc, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
+        tk.Label(top, text="●", bg=CARD, fg=col, font=(FM, 11)).pack(side="right", anchor="n")
+        wrap_label(tk.Label(top, text=name, bg=CARD, fg=INK, font=(F, 10, "bold"))).pack(side="left", fill="x", expand=True)
+        wrap_label(tk.Label(b, text=desc, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"))).pack(fill="x")
         tk.Label(b, text="Qoşulub" if on else "Açar gözləyir  ›", bg=CARD, fg=col, font=(F, 9, "bold"), anchor="w").pack(fill="x", pady=(4, 0))
         if goto:
             for w in [t, b, top] + list(b.winfo_children()) + list(top.winfo_children()):
@@ -4840,21 +4935,21 @@ def build_general(win):
         tx = tk.Frame(b, bg=CARD)
         tx.pack(side="left", fill="x", expand=True)
         tk.Label(tx, text=title, bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
-        tk.Label(tx, text=sub, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
+        wrap_label(tk.Label(tx, text=sub, bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"))).pack(fill="x")
 
     # ---- about
     at, ab = _tile(win)
     at.pack(fill="x", padx=18, pady=(0, 12))
     ver = updater.installed_version() or "dev"
     tk.Label(ab, text="MC", bg="#1A2230", fg="#E8EDF4", font=(F, 11, "bold"), width=3, pady=4).pack(side="left", padx=(0, 10))
+    RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
+                command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right", padx=(10, 0))
     tx = tk.Frame(ab, bg=CARD)
     tx.pack(side="left", fill="x", expand=True)
     tk.Label(tx, text=f"Merchant Check  ·  versiya {ver}", bg=CARD, fg=INK, font=(F, 10, "bold"), anchor="w").pack(fill="x")
-    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w").pack(fill="x")
+    SelLabel(tx, text=str(history.history_file()), bg=CARD, fg=ABB_LIGHT, font=(F, 9, "bold"), anchor="w", wraplength=900).pack(fill="x")
     up_lbl = tk.Label(tx, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w")
     up_lbl.pack(fill="x")
-    RoundButton(ab, text="Yeniləməni yoxla", icon="refresh", kind="secondary", size=9,
-                command=lambda: (up_lbl.config(text="Yoxlanır…", fg=MUTED), check_update(up_lbl))).pack(side="right")
 
 
 def build_logs_tab(win):
@@ -5371,9 +5466,9 @@ def enable_file_drop():
 def build_bulk(win):
     top = Card(win, radius=16)
     top.pack(fill="x", padx=12, pady=(4, 10))
-    tk.Label(top.body, text="Domenləri, kart descriptor-larını, Excel siyahısını və ya bütöv email / ticket mətnini "
-                            "yapışdırın: merchant-lar avtomatik tapılır", bg=CARD, fg=ABB_LIGHT,
-             font=(F, 9, "bold"), anchor="w", justify="left").pack(fill="x", padx=12, pady=(10, 6))
+    wrap_label(tk.Label(top.body, text="Domenləri, kart descriptor-larını, Excel siyahısını və ya bütöv email / ticket mətnini "
+                                       "yapışdırın: merchant-lar avtomatik tapılır", bg=CARD, fg=ABB_LIGHT,
+                        font=(F, 9, "bold"))).pack(fill="x", padx=12, pady=(10, 6))
     box = tk.Text(top.body, height=6, bg=CARD2, fg=INK, insertbackground=INK, relief="flat", font=(FM, 10), wrap="word",
                   highlightthickness=1, highlightbackground=LINE2, highlightcolor=ABB, padx=10, pady=8, undo=True)
     box.pack(fill="x", padx=12)
@@ -5394,10 +5489,10 @@ def build_bulk(win):
     RoundButton(bar, text="Dayandır", icon="close", kind="secondary", size=10, command=bulk_stop).pack(side="left", padx=8)
     RoundButton(bar, text="Fayldan yüklə", icon="excel", kind="secondary", size=10,
                 command=bulk_load_file).pack(side="left")
-    tk.Label(bar, text="və ya faylı pəncərəyə sürükləyib atın", bg=CARD, fg=MUTED, font=(FM, 9)).pack(side="left", padx=8)
     sw = Switch(bar, BULK["deep"], lambda v: BULK.update(deep=v))
     sw.pack(side="right")
     tk.Label(bar, text="Dərin yoxlama (API, tətbiqlər)", bg=CARD, fg=TEXT2, font=(F, 9, "bold")).pack(side="right", padx=8)
+    hint_label(bar, ("və ya faylı pəncərəyə sürükləyib atın",), side="left", padx=8, bg=CARD, fg=MUTED, font=(FM, 9))
     BULK["found"] = tk.Label(top.body, text="", bg=CARD, fg=MUTED, font=(F, 9, "bold"), anchor="w", justify="left",
                              wraplength=900)
     BULK["found"].pack(fill="x", padx=12, pady=(2, 10))
@@ -5408,13 +5503,14 @@ def build_bulk(win):
     RoundButton(foot_, text="Excel-ə çıxar", icon="excel", kind="secondary", size=9, command=bulk_export).pack(side="right")
     cols = ("#", "Merchant", "Nəticə", "Bal", "Şirkət", "PSP", "Bağlı")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
-    for col, w in zip(cols, (40, 280, 150, 50, 170, 150, 90)):
+    for col, w in zip(cols, (40, 270, 150, 78, 170, 150, 90)):
         tree.heading(col, text=col)
         tree.column(col, width=w, anchor="w", stretch=col in ("Merchant", "Şirkət"))
     for key, (color, tint, _, _) in THEME.items():
         tree.tag_configure(key, foreground=color)
     tree.tag_configure("run", foreground=ABB_LIGHT)
     sortable(tree)
+    fit_columns(tree)
     sb = SlimScrollbar(win, command=tree.yview)
     tree.configure(yscrollcommand=sb.set)
     sb.pack(side="right", fill="y", padx=(0, 12))
@@ -5671,9 +5767,10 @@ def build_rules(win):
     cols = ("Vəziyyət", "Qayda", "Şərtlər", "Nəticə", "Əlavə edən")
     tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
     for col, w in zip(cols, (105, 300, 370, 150, 125)):
-        tree.heading(col, text=col)
+        tree.heading(col, text=col, anchor="w")
         tree.column(col, width=w, anchor="w", stretch=col in ("Qayda", "Şərtlər"))
     tree.tag_configure("off", foreground=MUTED)
+    fit_columns(tree)
     btns = tk.Frame(win, bg=BG)
     btns.pack(side="bottom", fill="x", padx=12, pady=8)
     detail = SelLabel(win, text="", bg=BG, fg=INK, font=(FM, 10), anchor="w", justify="left", wraplength=920)
