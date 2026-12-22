@@ -40,7 +40,7 @@ CALLS = []
 
 def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None):
     CALLS.append(url)
-    if "Phishing.Database" in url or "blocklistproject" in url or "disposable" in url:
+    if "phish.co.za" in url or "blocklistproject" in url or "disposable" in url:
         return 200, url, FEED
     if "rdap.org/domain/" in url:
         import json
@@ -92,7 +92,8 @@ check("7 user@host checks the real host", c.domain == "evil-example.com", c.doma
 # 8: otp_code / pincode / one-time radio
 PAGES[("form-a.com", "*")] = SHOP + "<input name='card_number'><input name='otp_code'>"
 c = run("form-a.com")
-check("8 card + otp_code is PHISHING", c.verdict.startswith("❌"), f"{c.verdict} {c.total}")
+check("8 card + otp_code is found", any(p == 40 for p, _ in c.findings), f"{c.verdict} {c.total}")
+check("8 card + otp_code on an old site is at least SUSPICIOUS", c.verdict[0] in "⚠❌", f"{c.verdict} {c.total}")
 PAGES[("donate.org", "*")] = SHOP + "<input type='radio' name='freq' value='one-time'><input name='cardnumber'>"
 c = run("donate.org")
 check("8 donation one-time radio not +40", all(p < 40 for p, _ in c.findings), [p for p, _ in c.findings])

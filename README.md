@@ -172,7 +172,7 @@ Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir 
 | 4 | Brend təqlidi (bank, scheme, dövlət, məşhur brendlər), typosquatting, punycode, riskli TLD | daxili siyahı |
 | 5 | Saytın məzmunu: kart + OTP / PIN formaları, tələ mətnləri, APK linkləri, şirkət adı, e-poçt, ölkə | saytın HTML-i |
 | 6 | Reputasiya: köhnə skanlar və "malicious" işarələri | urlscan.io (yalnız axtarış) |
-| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | Phishing.Database, BlockList Project |
+| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | Phishing.Database (`phish.co.za`, bankın proxy-sində açıq olmalıdır), BlockList Project |
 | 6b | **Bank brendi məzmunda**: başlıqda / mətndə AZ bank, e-gov, Visa / Mastercard adı + forma; 3-D Secure səhifəsinin təqlidi; saytın ikonunun (favicon) rəsmi bank ikonu ilə eyni olması | sayt, bankların rəsmi saytları |
 | 6c | **Hosting və registrar riski**: IP şəbəkəsi və ölkə, riskli VPS hosting, phishing-də çox istifadə olunan registrar-lar, yalnız pulsuz e-poçt (gmail, mail.ru…) | rdap.org |
 | 6d | **Saxta mağaza və cloaking**: gənc domendə 70–99% endirim, saxta taymer, kripto ödəniş, yeni Shopify şablonu; bot və brauzerin fərqli səhifə görməsi | sayt |
@@ -226,7 +226,9 @@ Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+3
 |---|---|
 | 0–29 | ✅ REAL (aşağı risk) |
 | 30–59 | ⚠️ ŞÜBHƏLİ (əlavə yoxlama) |
-| 60+ və ya kart + OTP forması | ❌ PHISHING / FRAUD |
+| 60+ və ən azı bir güclü əlamət (30+), yaxud 40+ əlamət (qara siyahı, kart + OTP forması) | ❌ PHISHING / FRAUD |
+
+**Səhv həyəcanın qarşısı:** zəif əlamətlər (gənc domen, əlaqə yoxdur, "hədiyyə" sözü) toplansa da, təkbaşına PHISHING vermir, ən çoxu ⚠️ ŞÜBHƏLİ olur. Heç bir brendi təqlid etməyən köhnə (2+ il) saytda kart + OTP forması yeganə güclü əlamətdirsə, nəticə ⚠️ olur: formaya əl ilə baxın. Footer-də "Verified by Visa" yazısı və ya login forması olan mağazada bank adının keçməsi (məs. "Birbank ilə hissəli ödəniş") bal vermir.
 | risk az, amma sayt açılmadı, phishing bazaları yüklənmədi və ya domen yaşı bilinmir | ❔ YOXLANMADI: REAL sayılmaz, yenidən və ya əl ilə yoxlayın |
 
 Alınmayan yoxlamalar nəticə kartında sarı sətirdə göstərilir. **−20** (köhnə domen) yalnız reputasiya mənbələri cavab verəndə verilir; VAT, LEI və şirkət reyestri uyğunluğu yalnız məlumatdır (0 bal).

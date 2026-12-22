@@ -3,6 +3,7 @@ EXACT: a whole text is replaced. PARTS: pieces of texts built at run time (numbe
 The check results themselves (reasons from the engine) stay in Azerbaijani."""
 
 EXACT = {
+    "Köhnə sayt, başqa phishing əlaməti yoxdur: nəticə PHISHING yox, ŞÜBHƏLİ verildi. Formanı əl ilə yoxlayın.": "Old site with no other phishing sign: the result is SUSPICIOUS, not PHISHING. Check the form by hand.",
     "İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla": "Double-click: saved result  ·  right-click: check again",
     "Köhnə nəticəni aç": "Open saved result",
     "Yoxlama gedir: bitəndən sonra açın": "A check is running: open it when it ends",

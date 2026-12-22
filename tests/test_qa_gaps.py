@@ -368,3 +368,7 @@ def test_store_suite():
 
 def test_pages_suite():
     _script("check_pages.py")
+
+
+def test_accuracy_suite():
+    _script("check_accuracy.py")

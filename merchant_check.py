@@ -334,8 +334,8 @@ FB_PIXEL_RE = re.compile(r"fbq\(\s*['\"]init['\"]\s*,\s*['\"](\d{10,20})")
 FEEDS = {   # open phishing lists, downloaded once a day and checked locally (the domain is not sent anywhere)
     # Only lists whose licence allows use in a bank's security work. OpenPhish was removed: its terms forbid
     # commercial use, security operations included.
-    "Phishing.Database": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
-                         "phishing-domains-ACTIVE.txt",                                   # MIT
+    # (the project moved its files from GitHub to its own site in 2026; address from its README)
+    "Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt",         # MIT
     "BlockList Project": "https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt",   # Unlicense
 }
 DISPOSABLE_URL = ("https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/"
@@ -1463,13 +1463,37 @@ def extract_domain(text):
 INCOMPLETE_VERDICT = "❔ YOXLANMADI (əsas yoxlamalar alınmadı)"
 
 
+def _fold(text):
+    """Lower case, Azerbaijani / accented letters as plain Latin: PAŞABank -> pasabank."""
+    t = (text or "").replace("ə", "e").replace("Ə", "e").replace("ı", "i").replace("İ", "i").lower()
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", t) if not unicodedata.combining(ch))
+    return t.replace("sh", "s").replace("ch", "c")       # İrşad = Irshad
+
+
+# strong signs read from the page itself (not from a blacklist): real wallets and small shops can show them too
+PAGE_SIGN = re.compile(r"kart nömrəsi (ilə yanaşı|\+) OTP|birbaşa Telegram-a|Discord webhook")
+
+
+def same_site_title(old, new):
+    """True when two page titles belong to the same business (or when it cannot be told)."""
+    stop = {"the", "and", "for", "com", "www", "home", "page", "official", "esas", "sehife", "ana", "ve"}
+    a = set(re.findall(r"[a-z]{3,}", _fold(old))) - stop
+    b = set(re.findall(r"[a-z]{3,}", _fold(new))) - stop
+    if not a or not b or a & b:
+        return True
+    ja, jb = re.sub(r"[^a-z]", "", _fold(old)), re.sub(r"[^a-z]", "", _fold(new))
+    # "PAŞABank" and "PAŞA Bank"
+    return any(len(w) >= 5 and w in jb for w in a) or any(len(w) >= 5 and w in ja for w in b)
+
+
 def incomplete(c):
     """True when the main checks did not run: the page did not open, the phishing lists did not load, or the
     domain age is unknown. Such a check must never end as REAL."""
     d = c.data
     page_ok = bool((d.get("html") or "").strip() or d.get("dom") or d.get("cf_dom"))
     feeds_ok = d.get("feed_hits") is not None
-    age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or bool(d.get("age_na"))
+    age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or bool(d.get("age_na")) or \
+        bool(d.get("wayback_first"))                 # the archive shows since when the site exists (.az, .eu: no RDAP)
     return not (page_ok and feeds_ok and age_ok)
 
 
@@ -1869,10 +1893,11 @@ class Check:
             pts += 10
             counted.add("pwd")
             self.add(10, "Brend təqlid edən saytda login/parol forması var")
-        if BAIT_TEXT.search(body):
+        bait = BAIT_TEXT.search(strip_code(body))       # what the visitor sees, not message lists inside scripts
+        if bait:
             pts += 10
             counted.add("bait")
-            m = BAIT_TEXT.search(body).group(0)
+            m = bait.group(0)
             self.add(10, f"Tələ mətni tapıldı: \"{m}\"")
         # apk / messenger
         if re.search(r"href=[\"'][^\"']+\.apk\b", body, re.I) or re.search(r"href=[\"'][^\"']+\.exe\b", body, re.I):
@@ -1915,10 +1940,11 @@ class Check:
         self.data.update(companies=companies[:5], emails=emails[:6], countries=countries,
                          legal_pages=legal_links[:4], all_text=all_text,
                          tel_links=re.findall(r"tel:([+\d][\d\s().-]{6,20})", raw_html, re.I)[:6])
-        if not companies and not emails:
+        chat_only = bool(messengers and not emails and not companies and not self.data["tel_links"])
+        if not companies and not emails and not chat_only:      # one fact, counted once
             pts += 10
             self.add(10, "Şirkət adı və əlaqə məlumatı tapılmadı")
-        if messengers and not emails:
+        if chat_only:
             pts += 15
             self.add(15, "Əlaqə yalnız Telegram / WhatsApp vasitəsilədir")
         txt.append("şirkət: " + (", ".join(companies[:2]) or "tapılmadı"))
@@ -2048,9 +2074,10 @@ class Check:
         elif has_card or has_cvv:
             self.data["own_card_form"] = True
             self.data.setdefault("card_form_where", where)
-        if "bait" not in counted and BAIT_TEXT.search(dom):
+        bait = BAIT_TEXT.search(strip_code(dom))
+        if "bait" not in counted and bait:
             counted.add("bait")
-            self.add(10, f"Tam səhifədə tələ mətni: \"{BAIT_TEXT.search(dom).group(0)}\"")
+            self.add(10, f"Tam səhifədə tələ mətni: \"{bait.group(0)}\"")
         if "apk" not in counted and re.search(r"href=[\"'][^\"']+\.(apk|exe)\b", dom, re.I):
             counted.add("apk")
             self.add(15, f"Tam səhifədə ({where}) APK / EXE yükləmə linki var")
@@ -2229,14 +2256,21 @@ class Check:
             pts += 30
             self.add(30, f"Səhifə başlığında bank / scheme adı var, domen rəsmi deyil: \"{m_title.group(0)}\"")
             txt.append(f"başlıqda: {m_title.group(0)}")
-        elif m_text and has_form and not brand_counted:
+        # a shop with a login box that names banks ("Birbank ilə hissəli ödəniş") is ordinary: the page must ask for
+        # card / code data, or the domain must be new
+        elif m_text and has_form and not brand_counted and (
+                ff["card"] or ff["cvv"] or ff["pin"] or 0 <= (self.data.get("age_days") or 9999) < 60):
             pts += 20
             self.add(20, f"Səhifədə \"{m_text.group(0)}\" adı və məlumat forması var, domen rəsmi deyil")
             txt.append(f"mətndə: {m_text.group(0)} + forma")
         elif m_text:
             txt.append(f"mətndə adı keçir: {m_text.group(0)} (forma yoxdur — zəif siqnal)")
         m3 = THREEDS_TEXT.search(plain)
-        if m3 and (ff["otp"] or ff["password"]):        # a 3-D Secure page asks for a code or password
+        # A 3-D Secure page is one short page that asks for a code. A full shop page with "Verified by Visa" logos in
+        # the footer and a login box is not one.
+        short = max(len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(self.data.get(k) or ""))))
+                    for k in ("html", "dom")) < 3000
+        if m3 and (ff["otp"] or ff["password"]) and short:      # card + code on a longer page already counts +40
             pts += 30
             self.add(30, f"Sayt 3-D Secure (\"{m3.group(0)}\") səhifəsini təqlid edir — real merchant 3DS səhifəsini "
                          f"öz domenində göstərmir")
@@ -2755,11 +2789,9 @@ class Check:
             titles = dict(ex.map(title_of, picks))
         self._wait("content", "rdap")                # started with them: today's title and the domain age
         cur = self.data.get("title", "")
-        cw = set(re.findall(r"[a-z]{3,}", cur.lower())) - {"the", "and", "for", "com", "www", "home", "page", "official"}
 
         def same(tt):
-            a = set(re.findall(r"[a-z]{3,}", tt.lower()))
-            return not a or not cw or bool(a & cw)
+            return same_site_title(tt, cur)
         fmt = lambda t_: f"{t_[:4]}-{t_[4:6]}"
         parts = [f"ilk snapshot: {fmt(first_ts)}; {len(ts)} ay arxivdə"]
         pts = 0
@@ -3352,7 +3384,7 @@ class Check:
         if bot:
             found.append(f"antibot / skaner bloklama kodu (\"{bot.group(0)}\")")
             pts += 15
-            self._kit_add(15, f"Saytda bot və təhlükəsizlik skanerlərini bloklayan kod var (\"{bot.group(0)}\") — "
+            self._kit_add(5 if re.match(r"isbot", bot.group(0), re.I) else 15, f"Saytda bot və təhlükəsizlik skanerlərini bloklayan kod var (\"{bot.group(0)}\") — "
                          f"phishing kit-lərdə tipikdir")
         geo = GEOIP_RE.search(code)
         if geo:
@@ -3446,7 +3478,9 @@ class Check:
         rows.sort(key=lambda r: (not (r["feed"] or r["malicious"] or r["team_bad"]), not r["bait"], r["domain"]))
         d["linked"] = rows[:30]
         bad = [r for r in rows if r["feed"] or r["malicious"] or r["team_bad"]]
-        baity = [r for r in rows if r["bait"] and r not in bad]
+        own = registrable(self.domain).split(".")[0]    # login--binance.com next to an old binance.com is its own
+        own = own if len(own) >= 5 and (d.get("age_days") or 0) > 2 * 365 else None
+        baity = [r for r in rows if r["bait"] and r not in bad and not (own and own in r["domain"])]
         pts = 0
         if bad:
             pts += 25
@@ -3831,13 +3865,17 @@ class Check:
         age = self.data.get("age_days")
         fc = self.data.get("first_cert")
         cert_days = (now() - fc).days if fc else 0
-        established = max(age or 0, cert_days) > 2 * 365 and not self.data.get("repurposed") and \
+        wb = str(self.data.get("wayback_first") or "")
+        wb_days = (now() - parse_date(f"{wb[:4]}-{wb[4:6]}-01")).days if re.match(r"\d{6}", wb) else 0
+        # RDAP is exact when it answers; the certificate and the web archive fill in for zones without it
+        known_age = age if age is not None else max(cert_days, wb_days)
+        established = known_age > 2 * 365 and not self.data.get("repurposed") and \
             not on_shared_host(self.domain)
         brand_pts = self.rows.get("Brend təqlidi / TLD", ("", 0))[1]
         if established and brand_pts < 30:
             def weak(f):
                 p_, t_ = f
-                if t_.startswith("Şübhəli subdomainlər"):
+                if t_.startswith("Şübhəli subdomainlər") or "skanerlərini bloklayan kod" in t_:
                     return True
                 return "tələ mətni" in t_.lower() and bool(WEAK_BAIT.search(t_))
             dropped = [f for f in self.findings if weak(f)]
@@ -3849,6 +3887,11 @@ class Check:
                         minus = sum(p for p, t_ in dropped if (name == "SSL tarixçəsi") == t_.startswith("Şübhəli subdomain"))
                         if minus and name != "Saytın tam görünüşü (JS)":
                             self.rows[name] = (txt_ + " (köhnə domen: zəif siqnal, bal verilmədi)", max(0, p_ - minus))
+                if any("bloklayan kod" in t_ for _, t_ in dropped) and "Phishing kit izləri" in self.rows:
+                    txt_, p_ = self.rows["Phishing kit izləri"]
+                    minus = sum(p for p, t_ in dropped if "bloklayan kod" in t_)
+                    self.rows["Phishing kit izləri"] = (txt_ + " (köhnə domen: zəif siqnal, bal verilmədi)",
+                                                        max(0, p_ - minus))
                 self.notes.append("Köhnə domen olduğu üçün zəif siqnallar sayılmadı: " +
                                   "; ".join(t_[:60] for _, t_ in dropped))
         s = sum(p for p, _ in self.findings)
@@ -3861,9 +3904,21 @@ class Check:
         if any(p >= 30 for p, _ in self.findings):
             # trust points (old domain, app, popularity) never pull a strong risk finding below its verdict
             s = max(s, sum(p for p, _ in self.findings if p > 0))
+        # PHISHING needs proof. Weak signs (new domain, no contacts, bait words) never add up to it on their own, and on
+        # an old site that imitates nobody one page-level sign is not enough: that is "check by hand", not a verdict.
+        heavy = [(p, t_) for p, t_ in self.findings if p >= 25]
+        solid = [(p, t_) for p, t_ in self.findings if p >= 40]
+        page_only = all(PAGE_SIGN.search(t_) for _, t_ in solid)
+        phishing = bool(solid) or (s >= 60 and any(p >= 30 for p, _ in heavy))
+        if phishing and solid and page_only and established and brand_pts < 30 and len(heavy) == 1 and \
+                not getattr(self, "path", None):       # a pasted exact page (hacked old site) keeps the full verdict
+            phishing = False
+            self.notes.append("Köhnə sayt, başqa phishing əlaməti yoxdur: nəticə PHISHING yox, ŞÜBHƏLİ verildi. "
+                              "Formanı əl ilə yoxlayın.")
+        if not phishing:
+            s = min(s, 59)
         self.total = s
-        strong = any(p >= 40 for p, _ in self.findings)
-        if strong or s >= 60:
+        if phishing:
             self.verdict = "❌ PHISHING / FRAUD (yüksək risk)"
         elif s >= 30:
             self.verdict = "⚠️ ŞÜBHƏLİ (əlavə yoxlama)"

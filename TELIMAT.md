@@ -115,7 +115,7 @@ Başqa qovluq üçün: `--out "C:\Users\<ad>\Documents\Reports"`.
 |---|---|---|
 | 0–29 | ✅ REAL | Qeyd et və bağla |
 | 30–59 | ⚠️ ŞÜBHƏLİ | Monitorinqə al, Safer Payments-də rule / watchlist |
-| 60+ | ❌ PHISHING | Blok, scheme-ə fraud kimi cavab, kartları yoxla (CPP) |
+| 60+ və güclü əlamət | ❌ PHISHING | Blok, scheme-ə fraud kimi cavab, kartları yoxla (CPP) |
 | — | ❔ YOXLANMADI | Əsas yoxlamalar alınmadı: REAL sayma. Yenidən yoxla və ya saytı əl ilə yoxla |
 
 Proqram köməkçidir: **son qərarı analitik verir.** Safer Payments / Way4 tarixçəsini (MCC, ECI, decline, chargeback) ayrıca yoxlayın.

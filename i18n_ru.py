@@ -2,6 +2,7 @@
 Texts that are already English in the Azerbaijani window (menu, headings) are in EN_SOURCE."""
 
 EXACT = {
+    "Köhnə sayt, başqa phishing əlaməti yoxdur: nəticə PHISHING yox, ŞÜBHƏLİ verildi. Formanı əl ilə yoxlayın.": "Старый сайт, других признаков фишинга нет: результат ПОДОЗРИТЕЛЬНО, а не ФИШИНГ. Проверьте форму вручную.",
     "İki dəfə klik: köhnə nəticə  ·  sağ klik: yenidən yoxla": "Двойной щелчок: сохранённый результат  ·  правый щелчок: проверить снова",
     "Köhnə nəticəni aç": "Открыть сохранённый результат",
     "Yoxlama gedir: bitəndən sonra açın": "Идёт проверка: откройте после её окончания",
