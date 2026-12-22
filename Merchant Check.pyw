@@ -2602,8 +2602,9 @@ def check_update(manual=None):
         except Exception as e:                      # a failed check is not "up to date"
             applog.warn("update", f"yeniləmə yoxlanmadı: {e}")
             if manual is not None:
+                why = str(e)[:80]                   # Python drops 'e' before the window gets to show it
                 root.after(0, lambda: manual.winfo_exists() and manual.config(
-                    text=f"⚠ Yeniləmə yoxlanmadı: {str(e)[:80]}", fg=AMBER))
+                    text=f"⚠ Yeniləmə yoxlanmadı: {why}", fg=AMBER))
             return
         if manual is not None:
             root.after(0, lambda: manual.winfo_exists() and manual.config(

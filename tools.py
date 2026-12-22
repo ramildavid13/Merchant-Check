@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 import history
-from merchant_check import extract_domain, clean_descriptor, registrable, SHARED_NETS, PSP_HOSTS, SINKHOLE_IPS
+from merchant_check import extract_domain, page_title, clean_descriptor, registrable, SHARED_NETS, PSP_HOSTS, SINKHOLE_IPS
 
 # ---------------------------------------------------------------- 1 + 19: domains from any text / file
 
@@ -541,13 +541,12 @@ def _page_meta(d):
 
     def meta(*names):
         for n in names:
-            m = (re.search(r'<meta[^>]+(?:name|property)=["\']' + re.escape(n) + r'["\'][^>]*content=["\']([^"\']{3,400})', b, re.I)
-                 or re.search(r'<meta[^>]+content=["\']([^"\']{3,400})["\'][^>]*(?:name|property)=["\']' + re.escape(n) + '["\']', b, re.I))
+            m = (re.search(r'<meta[^<>]{1,1000}(?:name|property)=["\']' + re.escape(n) + r'["\'][^<>]{0,1000}content=["\']([^"\']{3,400})', b, re.I)
+                 or re.search(r'<meta[^<>]{1,1000}content=["\']([^"\']{3,400})["\'][^<>]{0,1000}(?:name|property)=["\']' + re.escape(n) + '["\']', b, re.I))
             if m:
                 return _h.unescape(m.group(1)).strip()
         return ""
-    title = meta("og:title") or _h.unescape(re.sub(r"\s+", " ", (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S)
-                                                                or [None, ""])[1])).strip()
+    title = meta("og:title") or _h.unescape(re.sub(r"\s+", " ", page_title(b))).strip()
     import urllib.parse as up
     moved = registrable((up.urlparse(final).hostname or d).lower())
     return {"page_title": title[:110], "snippet": meta("description", "og:description")[:220],

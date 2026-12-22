@@ -16,7 +16,7 @@ import tempfile
 import threading
 
 import history
-from merchant_check import SHARED_HOSTS, _fold, form_fields, registrable, strip_code
+from merchant_check import SHARED_HOSTS, _fold, form_fields, registrable, strip_code, strip_tags
 from netsafe import mask_pans
 
 PREFIX = "Qayda «"               # every finding made by a rule starts with this
@@ -235,7 +235,7 @@ def facts(c):
     if page.strip() and "[saxlanmayıb" not in page[:40]:
         ff = form_fields(page)
         out["card_form"], out["login_form"] = bool(ff["card"] or ff["cvv"]), bool(ff["password"] or ff["login"])
-        out["text"] = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(page)))[:400_000]
+        out["text"] = re.sub(r"\s+", " ", strip_tags(strip_code(page)))[:400_000]
     return out
 
 

@@ -39,7 +39,10 @@ PAGES, AGE_DAYS, LISTED, SOFT, JUMPS, DOWN = {}, {}, set(), set(), {}, set()
 def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None):
     if "warninglists" in url:
         return 200, url, json.dumps({"list": ["famous.com"] + [f"top{i}.com" for i in range(60)]}, indent=1)
-    if "destroylist" in url:
+    if "polkadot-js" in url:
+        return 200, url, json.dumps({"allow": [], "deny": [f"dot{i}.example" for i in range(60)] +
+                                     ["mooo.com", "metam\u0105sk.io"]}, indent=1, ensure_ascii=False)
+    if "destroylist" in url or "ShadowWhisperer" in url:
         return 200, url, "\n".join([f"soft{i}.example" for i in range(100)] + sorted(SOFT)) + "\n"
     if url in JUMPS:
         return 200, JUMPS[url], fake_http_get(JUMPS[url])[2]
@@ -265,6 +268,20 @@ except ValueError:
     fact("lookalike: a network that answers everything is noticed", True)
 lookalike._resolve = real
 
+sets = m.feed_sets()
+fact("json list is read, a platform itself is left out", "dot7.example" in sets["polkadot-js"] and
+     "mooo.com" not in sets["polkadot-js"])
+fact("a name with foreign letters is found by its punycode", "metam\u0105sk.io".encode("idna").decode() in sets["polkadot-js"])
+for code, name, cats in (("5816", True, ["games"]), ("0742", True, None), ("3058", True, ["travel"]), ("3999", None, None),
+                         ("0001", False, None), ("_source", False, None)):
+    if name is not None:
+        fact(f"mcc {code}", bool(m.mcc_name(code)) == name and m.mcc_cats(code) == cats, m.mcc_name(code))
+for code, want in (("0742", "Veterinary"), ("0001", "belə MCC siyahıda yoxdur")):
+    c = m.Check(f"goodshop.com mcc {code}")
+    c.data["all_text"] = "vet clinic"
+    c.mcc_match()
+    fact(f"mcc {code} in the result", want in c.deep["MCC uyğunluğu"][0] and not c.findings, c.deep["MCC uyğunluğu"][0][:80])
+
 base = m.FEEDS["Phishing.Database"].rsplit("/", 1)[0]
 for f in m.cache_dir().glob("feed_*"):
     f.unlink()
@@ -277,6 +294,25 @@ fact("list in parts: a missing part means the spare address, never half a list",
 DOWN.add(m.FEED_FALLBACK["Phishing.Database"])
 (m.cache_dir() / "feed_Phishing.Database.txt").unlink()
 fact("list: both addresses refuse", m._cached_text("feed_Phishing.Database.txt", m.FEEDS["Phishing.Database"]) == "")
+
+# ---- a page made to freeze the check: 300 000 characters of one broken tag (the old code needed minutes)
+import time  # noqa: E402
+for bad in ("<", "<meta ", "<form ", "<link rel=icon ", "<title>", "a"):
+    big = bad * (300_000 // len(bad))
+    t0 = time.monotonic()
+    m.strip_tags(big), m.page_jump(big), m.page_title(big), m.KIT_PHP_RE.search(big), m.EMAIL_RE.findall(big)
+    m.foreign_forms(big, "https://x.com/"), m.seed_form(big), m.form_fields(big), m.parse_url(big), m.extract_domain(big)
+    fact(f"hostile page is quick: {bad!r}", time.monotonic() - t0 < 5, f"{time.monotonic() - t0:.1f} s")
+fact("tags and titles are still read", m.strip_tags("<p>a</p> 1 < 2").split() == ["a", "1", "<", "2"] and
+     m.page_title("<html><TITLE lang=az>Good Shop</TITLE>") == "Good Shop" and
+     m.EMAIL_RE.findall("Mail: info@good-shop.co.uk, x") == ["info@good-shop.co.uk"])
+
+for name, dom, want in (("another page for the browser", "<title>Bank login</title><p>x</p>", True),
+                        ("the same page", "<title>Good Shop - home</title><p>x</p>", False)):
+    c = m.Check("goodshop.com")
+    c.data.update(html=PLAIN, dom=dom, title="Good Shop", age_days=3000)
+    c.fakeshop()
+    fact(f"cloaking: {name}", any("cloaking" in t for _, t in c.findings) == want, str(c.findings)[:80])
 
 print(f"\n{sum(R)}/{len(R)} passed")
 sys.exit(0 if all(R) else 1)

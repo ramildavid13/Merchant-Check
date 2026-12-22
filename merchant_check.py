@@ -320,7 +320,7 @@ SHARED_HOSTS = ("appspot.com", "web.app", "firebaseapp.com", "vercel.app", "netl
 # kapitalbank-login.weeblysite.com would inherit the builder's age and good name
 SITE_BUILDERS = ("weeblysite.com", "jimdofree.com", "jimdosite.com", "site123.me", "webnode.page", "tilda.ws",
                  "durable.co", "canva.site", "my.canva.site", "hostingersite.com", "zyrosite.com", "bigcartel.com",
-                 "company.site", "simdif.com")
+                 "company.site", "simdif.com", "mooo.com", "myhuaweicloud.com")
 
 
 def on_shared_host(host):
@@ -342,7 +342,7 @@ COMPANY_RE = re.compile(
 # Add your own proxy's issuer name here if it differs.
 PROXY_ISSUERS = ["international bank of azerbaijan", "abb", "zscaler", "fortinet", "palo alto",
                  "bluecoat", "forcepoint", "netskope", "kaspersky", "eset ssl filter", "sophos"]
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,250}\.[A-Za-z]{2,}")
 COUNTRY_HINTS = {
     "Cyprus": ["cyprus", "limassol", "nicosia", "larnaca", "kipr"],
     "United Kingdom": ["united kingdom", "england", "london", "companies house"],
@@ -368,9 +368,12 @@ FEEDS = {   # open phishing lists, downloaded once a day and checked locally (th
                          "phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt",       # MIT
     "BlockList Project": "https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt",   # Unlicense
     "destroylist": "https://raw.githubusercontent.com/phishdestroy/destroylist/main/list.txt",     # MIT
+    "polkadot-js": "https://raw.githubusercontent.com/polkadot-js/phishing/master/all.json",       # Apache-2.0, crypto
+    "ShadowWhisperer Scam": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam",  # public domain
 }
 FEED_FALLBACK = {"Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"}
-SOFT_FEEDS = {"destroylist"}     # a hit only here asks for a manual check; together with another list it is proof
+# a hit only in these asks for a manual check; together with one of the main lists it is proof
+SOFT_FEEDS = {"destroylist", "polkadot-js", "ShadowWhisperer Scam"}
 KNOWN_LISTS = {   # MISP warning lists (CC0): very popular sites and real banks. A blacklist hit on one is more likely
     # an error of the blacklist than phishing
     "tranco10k": "https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/tranco10k/list.json",
@@ -437,7 +440,7 @@ EXFIL_SERVICES = [  # services that receive form data from a browser without the
     (r"formsubmit\.co/", "FormSubmit"), (r"sheetdb\.io/api", "SheetDB"), (r"hooks\.zapier\.com/hooks", "Zapier webhook"),
     (r"requestcatcher\.com|requestbin", "RequestBin"), (r"submit-form\.com/", "submit-form.com"),
 ]
-KIT_PHP_RE = re.compile(r"<form[^>]+action=[\"'][^\"']*?\b(next|send|post|mail(er)?|login|verify|card|cc|otp|sms|"
+KIT_PHP_RE = re.compile(r"<form[^<>]{1,1000}?action=[\"'][^\"'<>]{0,500}?\b(next|send|post|mail(er)?|login|verify|card|cc|otp|sms|"
                         r"step\d?|process|submit|res(ult)?|billing|confirm|pay)\.php", re.I)
 ANTIBOT_RE = re.compile(r"anti-?bot|blocker\.php|\bbots?\.php|crawlerdetect|killbot|phishtank|netcraft|"
                         r"\bisbot\s*\(|blacklist(ed)?_ips?|banned_ips", re.I)
@@ -545,7 +548,7 @@ def foreign_forms(page, page_url):
     """[(what, host)]: forms that ask for card data, a code or a password and send it to another site."""
     base, out = (urllib.parse.urlparse(page_url).hostname or "").lower(), []
     own = registrable(base)
-    for m in re.finditer(r"<form\b([^>]{0,3000})>(.*?)(?=</form|<form\b|\Z)", (page or "")[:3_000_000], re.I | re.S):
+    for m in re.finditer(r"<form\b([^<>]{0,3000})>(.*?)(?=</form|<form\b|\Z)", (page or "")[:3_000_000], re.I | re.S):
         act = re.search(r"\baction\s*=\s*[\"']?\s*((?:https?:)?//[^\"'>\s]+)", m.group(1), re.I)
         host = (urllib.parse.urlparse(act.group(1) if act.group(1)[0] != "/" else "https:" + act.group(1)).hostname
                 or "").lower() if act else ""
@@ -614,6 +617,24 @@ def _short_id(x):
     return x if len(x) <= 22 else f"{x[:14]}…{x[-5:]}"
 
 
+def strip_tags(text, repl=" "):
+    """Tags out of the text. '<' signs after the last '>' cannot be tags: without the cut, a page with 100 000 of them
+    (a trap, or a broken page) makes the search start over at each one and takes minutes."""
+    text = text or ""
+    cut = text.rfind(">") + 1
+    return re.sub(r"<[^>]+>", repl, text[:cut]) + text[cut:]
+
+
+def page_title(page):
+    """The text of the first <title>, '' without one."""
+    m = re.search(r"<title\b[^<>]{0,500}>", page or "", re.I)
+    if not m:
+        return ""
+    part = page[m.end():m.end() + 5000]
+    end = re.search(r"</title", part, re.I)
+    return part[:end.start()] if end else ""
+
+
 def strip_code(text, repl=" "):
     """Removes <script>…</script> and <style>…</style> with a linear scan. The regex '<script.*?</script>' takes
     seconds on a page with many unclosed <script tags (and freezes the window, the regex holds the GIL)."""
@@ -659,7 +680,7 @@ def script_bodies(text):
 
 def _plain(html_text):
     t = strip_code(html_text or "")
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
+    return re.sub(r"\s+", " ", html.unescape(strip_tags(t)))
 
 
 def _amount(s):
@@ -976,19 +997,32 @@ def feed_sets():
         with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
             texts = dict(zip([n for n, _ in jobs], ex.map(lambda x: _cached_text(*x), jobs)))
         _load_known(texts[f"known_{n}.json"] for n in KNOWN_LISTS)
+        platforms = _psl().get("private", set()) | set(SHARED_HOSTS)
         for name in FEEDS:
             text = texts[f"feed_{name}.txt"]
             old = _file_age_days(f"feed_{name}.txt")
             _FEED_STATUS[name] = ("yüklənmədi" if not text else
                                   f"köhnədir ({old:.0f} gün əvvəl yüklənib)" if old is not None and old > 3 else "")
-            s = set()
-            for line in text.splitlines():
-                line = line.strip().lower()
+            s, lines = set(), text.splitlines()
+            if FEEDS[name].endswith(".json"):
+                try:
+                    doc = json.loads(text) if text else {}
+                    lines = [str(x) for x in doc.get("deny", [])]
+                except (ValueError, AttributeError):
+                    lines, _FEED_STATUS[name] = [], "yüklənmədi"
+            for line in lines:
+                line = line.strip().lower().rstrip(".")
+                if not line.isascii():                     # metamąsk.io is checked as xn--metamsk-…
+                    try:
+                        line = line.encode("idna").decode("ascii")
+                    except UnicodeError:
+                        continue
                 if not line or line.startswith("#"):
                     continue
                 host = urllib.parse.urlparse(line).hostname if "://" in line else line.split("/")[0]
                 if host:
                     s.add(host[4:] if host.startswith("www.") else host)
+            s -= platforms                                 # mooo.com itself: a platform, not a phishing site
             _FEED_SETS[name] = s
         _FEED_LOADED[0] = time.monotonic()
         return _FEED_SETS
@@ -999,7 +1033,7 @@ def favicon_bytes(domain, html_text=None):
     import hashlib  # noqa: F401  (used by callers)
     urls = []
     if html_text:
-        for tag in re.findall(r"<link\b[^>]*>", html_text, re.I):
+        for tag in re.findall(r"<link\b[^<>]{0,3000}>", html_text, re.I):
             if re.search(r"rel=[\"'][^\"']*icon", tag, re.I):
                 m = re.search(r"href=[\"']([^\"']+)[\"']", tag, re.I)
                 if m and not m.group(1).startswith("data:"):
@@ -1505,16 +1539,37 @@ MCC_NAMES = {"5815": "digital media", "5816": "digital games", "5817": "digital 
              "5968": "subscription / continuity", "4814": "telecom", "4899": "cable / streaming", "8398": "charity",
              "5966": "outbound telemarketing", "5499": "misc food / supplements"}
 HIGH_RISK_CATS = {"adult", "gambling", "crypto", "pharma", "dating"}
+_MCC_LIST = {}
+
+
+def mcc_name(code):
+    """The name of any MCC ('' when there is no such code): our short names first, then the full public list."""
+    if not _MCC_LIST:
+        try:
+            _MCC_LIST.update(json.loads((Path(__file__).resolve().parent / "mcc_codes.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            _MCC_LIST["_source"] = ""
+    return MCC_NAMES.get(code) or _MCC_LIST.get(code, "") if code != "_source" else ""
+
+
+def mcc_cats(code):
+    """What a site with this MCC should sell. 3000-3999 are single airlines, car rentals and hotels."""
+    return MCC_MAP.get(code) or (["travel"] if re.fullmatch(r"3\d{3}", code or "") and mcc_name(code) else None)
+
+
 MCC_IN_TEXT = re.compile(r"\bmcc\s*[:=#-]?\s*(\d{4})\b|(?<![\d*])(\d{4})(?![\d*])\s*$", re.I)
 
 
 URL_TOKEN = re.compile(r"(?:[a-z][a-z0-9+.-]*://\S+|(?<!\S)[^\s/@]+(?:@[^\s/]+)?\.[a-z0-9-]+(?::\d{1,5})?/\S*)", re.I)
 
 
+MAX_INPUT = 4000                 # no real address or descriptor is longer; longer text only slows the search down
+
+
 def parse_url(text):
     """A pasted URL: (host, port, path) by the URL rules (user@host, IP hosts, ports); None if there is none.
     'https://kapitalbank.az@evil-example.com/login' -> ('evil-example.com', None, '/login')."""
-    m = URL_TOKEN.search((text or "").strip())
+    m = URL_TOKEN.search((text or "").strip()[:MAX_INPUT])
     if not m:
         return None
     u = m.group(0).rstrip(".,;)")
@@ -1559,7 +1614,8 @@ def is_ip(host):
 def extract_domain(text):
     """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped.
     A pasted URL is read by the URL rules: the host after 'user@', IP hosts, and never a file name from the path."""
-    pu = parse_url(text or "")
+    text = (text or "")[:MAX_INPUT]
+    pu = parse_url(text)
     if pu and (is_ip(pu[0]) or "://" in text or "@" in text.split("/")[0] or pu[1]):
         return pu[0]
     t = text.strip().lower()
@@ -1636,6 +1692,7 @@ class Check:
     cancel = None   # threading.Event set by analyze(); stops Edge when the search is cancelled
 
     def __init__(self, raw):
+        raw = (raw or "")[:MAX_INPUT]
         self.raw = raw
         pu = parse_url(raw or "")
         self.port = pu[1] if pu else None
@@ -2029,7 +2086,7 @@ class Check:
         self.data["final_url"] = final
         self.data["html"] = body
         final_host = urllib.parse.urlparse(final).hostname or ""
-        title = html.unescape((re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S) or [None, ""])[1]).strip()
+        title = html.unescape(page_title(body)).strip()
         self.data["title"] = re.sub(r"\s+", " ", title)[:150]
         pts = 0
         txt = [f"HTTP {status}, başlıq: \"{self.data['title'] or '—'}\""]
@@ -2085,11 +2142,11 @@ class Check:
                 st, _, b = http_get(link, timeout=20)
                 if st == 200:
                     raw_html += "\n" + b
-                    legal_text += "\n" + re.sub(r"<[^>]+>", " ", b)
+                    legal_text += "\n" + strip_tags(b)
             except Exception:
                 pass
         plain = strip_code(body)
-        plain = html.unescape(re.sub(r"<[^>]+>", " ", plain))
+        plain = html.unescape(strip_tags(plain))
         all_text = plain + "\n" + html.unescape(legal_text)
         self.data["legal_text"] = re.sub(r"\s+", " ", html.unescape(legal_text))
         companies = extract_companies(all_text)
@@ -2165,7 +2222,7 @@ class Check:
         if not pages:
             self.deep["Saytın səhifələri"] = (f"{len(cand)} səhifə açılmadı", 0)
             return
-        extra = "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", strip_code(b))) for _, b in pages)
+        extra = "\n".join(html.unescape(strip_tags(strip_code(b))) for _, b in pages)
         raw = "\n".join(b for _, b in pages)
         d = self.data
         d["all_text"] = (d.get("all_text") or "") + "\n" + extra
@@ -2367,7 +2424,7 @@ class Check:
                 self.add(30, f"Çox tanınmış sayt phishing bazasındadır: {', '.join(hits)} — bazanın səhvi ola bilər, əl ilə yoxlayın")
             elif set(hits) <= SOFT_FEEDS:
                 pts = 35
-                self.add(35, f"Domen yalnız bir əlavə siyahıda var: {', '.join(hits)} — əl ilə yoxlayın")
+                self.add(35, f"Domen yalnız əlavə siyahıda var: {', '.join(hits)} — əl ilə yoxlayın")
             else:
                 self.add(60, f"Domen açıq phishing bazalarında var: {', '.join(hits)}")
             self.rows["Phishing bazaları"] = (f"TAPILDI: {', '.join(hits)} ({sizes} domen)", pts)
@@ -2425,7 +2482,7 @@ class Check:
             return
         pts, txt = 0, []
         title = self.data.get("title", "")
-        plain = re.sub(r"<[^>]+>", " ", strip_code(page))
+        plain = strip_tags(strip_code(page))
         brand_counted = self.rows.get("Brend təqlidi / TLD", ("", 0))[1] >= 30
         m_title = BRAND_TEXT.search(title)
         m_text = BRAND_TEXT.search(plain)
@@ -2447,7 +2504,7 @@ class Check:
         m3 = THREEDS_TEXT.search(plain)
         # A 3-D Secure page is one short page that asks for a code. A full shop page with "Verified by Visa" logos in
         # the footer and a login box is not one.
-        short = max(len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(self.data.get(k) or ""))))
+        short = max(len(re.sub(r"\s+", " ", strip_tags(strip_code(self.data.get(k) or ""))))
                     for k in ("html", "dom")) < 3000
         if m3 and (ff["otp"] or ff["password"]) and short:      # card + code on a longer page already counts +40
             pts += 30
@@ -2477,7 +2534,7 @@ class Check:
         if not page.strip():
             return
         pts, txt = 0, []
-        plain = re.sub(r"<[^>]+>", " ", strip_code(page))
+        plain = strip_tags(strip_code(page))
         age = self.data.get("age_days")
         young = age is not None and age < 180
         discounts = DISCOUNT_RE.findall(plain)
@@ -2502,11 +2559,10 @@ class Check:
         # cloaking: the script (bot) and the browser see different pages
         if dom and static:
             st_title = self.data.get("title", "").lower()
-            m = re.search(r"<title[^>]*>(.*?)</title>", dom, re.I | re.S)
-            dom_title = html.unescape(m.group(1)).strip().lower() if m else ""
+            dom_title = html.unescape(page_title(dom)).strip().lower()
             a = set(re.findall(r"[a-zəğıöüşç]{3,}", st_title))
             b = set(re.findall(r"[a-zəğıöüşç]{3,}", dom_title))
-            static_small = len(re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", static))) < 200
+            static_small = len(re.sub(r"\s+", "", strip_tags(repl="", text=static))) < 200
             if (a and b and not (a & b)) or (static_small and len(dom) > 5000 and not re.search(r"__next|root|app", static, re.I)):
                 pts += 10
                 self.add(10, "Skript və brauzer fərqli səhifə görür (cloaking — bot yoxlamasından gizlənmə)")
@@ -2959,9 +3015,8 @@ class Check:
                 _, _, b = http_get(f"https://web.archive.org/web/{t_}id_/http://{d}/", timeout=10, max_bytes=400_000)
             except Exception:
                 return t_, None
-            tt = re.sub(r"\s+", " ", html.unescape((re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S)
-                                                    or [None, ""])[1])).strip()[:120]
-            parked = bool(PARKED_RE.search(tt) or PARKED_RE.search(b[:20000]) and len(re.sub(r"<[^>]+>", "", b)) < 6000)
+            tt = re.sub(r"\s+", " ", html.unescape(page_title(b))).strip()[:120]
+            parked = bool(PARKED_RE.search(tt) or PARKED_RE.search(b[:20000]) and len(strip_tags(repl="", text=b)) < 6000)
             return t_, (tt, parked)
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=3) as ex:
@@ -3480,7 +3535,7 @@ class Check:
                 return self.data["js_text"], self.data["js_bundles"]
             bundles, parts, hashes = [], [], {}
             for url, b in pages:
-                for s in re.findall(r"<script[^>]+src=[\"']([^\"']+)[\"']", b or "", re.I):
+                for s in re.findall(r"<script[^<>]{1,2000}?src=[\"']([^\"']+)[\"']", b or "", re.I):
                     full = urllib.parse.urljoin(url, s)
                     host = urllib.parse.urlparse(full).hostname or ""
                     if registrable(host) == registrable(self.domain) and full not in bundles:
@@ -3746,7 +3801,7 @@ class Check:
         """10 What the site really sells, by its text, against the MCC the analyst typed (e.g. "site.com mcc 5816").
         Hidden gambling / adult / crypto / pharma content is shown even without an MCC."""
         d = self.data
-        text = " ".join([d.get("title", ""), d.get("all_text") or "", re.sub(r"<[^>]+>", " ", d.get("dom") or "")])[:600_000]
+        text = " ".join([d.get("title", ""), d.get("all_text") or "", strip_tags(d.get("dom") or "")])[:600_000]
         low = text.lower()
         hits = {}
         for k, (_, rx) in MCC_CATS.items():
@@ -3760,9 +3815,11 @@ class Check:
         risky = [k for k in cats if k in HIGH_RISK_CATS and hits[k] >= 5]
         pts, parts = 0, [f"saytın məzmunu: {names}"]
         if self.mcc:
-            want = MCC_MAP.get(self.mcc)
-            label = f"MCC {self.mcc}" + (f" ({MCC_NAMES[self.mcc]})" if self.mcc in MCC_NAMES else "")
-            if not want:
+            want, name = mcc_cats(self.mcc), mcc_name(self.mcc)
+            label = f"MCC {self.mcc}" + (f" ({name})" if name else "")
+            if not name and len(_MCC_LIST) > 1 and not want:
+                parts.insert(0, f"{label}: belə MCC siyahıda yoxdur, rəqəmi yoxlayın")
+            elif not want:
                 parts.insert(0, f"{label}: bu MCC üçün qayda yoxdur, məzmunu özünüz müqayisə edin")
             elif any(k in cats[:3] for k in want):
                 parts.insert(0, f"{label}: məzmun uyğundur")
@@ -4139,7 +4196,7 @@ class Check:
             facts.append(("Registrar", d["registrar"]))
         if "feed_hits" in d:
             facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
-                             else "tapılmadı (Phishing.Database, BlockList Project, destroylist)"))
+                             else "tapılmadı (5 açıq siyahı)"))
         dns = d.get("dns", {})
         if dns:
             ns = dns.get("NS", [])
@@ -4393,7 +4450,7 @@ def find_domain(name):
     def title_hit(d):
         try:
             _, _, b = http_get(f"https://{d}/", timeout=15)
-            t = (re.search(r"<title[^>]*>(.*?)</title>", b, re.I | re.S) or [None, ""])[1].lower()
+            t = page_title(b).lower()
             t = re.sub(r"[^a-z0-9]", "", t)
             return sum(1 for x in toks if len(x) >= 3 and x in t)
         except Exception:
@@ -4412,7 +4469,7 @@ STEP_NAMES = {
     "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
     "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
-    "feeds": "phishing bazaları (Phishing.Database, BlockList Project, destroylist)", "hosting": "hosting / ASN / registrar",
+    "feeds": "phishing bazaları (5 açıq siyahı)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "domen tarixçəsi (Wayback: satılıq idi? başqa biznes idi?)",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
@@ -4458,7 +4515,7 @@ def is_short_link(raw):
     return pu[0] if pu[0] in _SHORT else None
 
 
-META_REFRESH_RE = re.compile(r"<meta\b(?=[^>]*http-equiv\s*=\s*[\"']?refresh)[^>]*?\burl\s*=\s*[\"']?\s*(https?://[^\"'>\s]+)", re.I)
+META_REFRESH_RE = re.compile(r"<meta\b(?=[^<>]{0,1000}http-equiv\s*=\s*[\"']?refresh)[^<>]{0,1000}?\burl\s*=\s*[\"']?\s*(https?://[^\"'>\s]+)", re.I)
 JS_JUMP_RE = re.compile(r"(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*(?:=|\.replace\(|\.assign\()\s*"
                         r"[\"'](https?://[^\"'\s]+)", re.I)
 
@@ -4466,7 +4523,7 @@ JS_JUMP_RE = re.compile(r"(?:window\.|document\.|top\.|self\.)?location(?:\.href
 def page_jump(body):
     """The address a page sends its visitor on to by itself: a meta refresh, or a script on an almost empty page."""
     m = META_REFRESH_RE.search(body or "")
-    if not m and len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(body or "")))) < 300:
+    if not m and len(re.sub(r"\s+", " ", strip_tags(strip_code(body or "")))) < 300:
         m = JS_JUMP_RE.search(body or "")
     return html.unescape(m.group(1)) if m else None
 
@@ -4488,7 +4545,7 @@ def open_short_link(raw):
             continue
         if host and registrable(host) != registrable(first) and not is_short_link(final):
             return final
-        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(body)))
+        text = re.sub(r"\s+", " ", strip_tags(strip_code(body)))
         return raw if status == 200 and len(text) > 2000 else None      # an ordinary page of its own, not a jump
     return None
 
