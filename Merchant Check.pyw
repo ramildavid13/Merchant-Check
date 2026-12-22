@@ -2661,6 +2661,97 @@ def open_watchlist():
     show_page("watch")
 
 
+def open_lookalike():
+    """Domains that imitate the bank's own name and exist now. Only DNS questions are sent; no site is opened."""
+    win = dialog("Oxşar domenlər", 860, 600)
+    top = tk.Frame(win, bg=BG)
+    top.pack(fill="x", padx=20)
+    box, ent = field(top, icon="globe")
+    box.pack(side="left", fill="x", expand=True)
+    ent.insert(0, UI.get("lookalike", "abb-bank.az"))
+    msg = tk.Label(win, text="Domenin mümkün saxta yazılışları düzəldilir və hansıların mövcud olduğu yoxlanır. Saytlar açılmır.",
+                   bg=BG, fg=TEXT2, font=(FM, 10), anchor="w", justify="left", wraplength=810)
+    msg.pack(fill="x", padx=20, pady=8)
+    bar = tk.Frame(win, bg=BG)
+    bar.pack(side="bottom", fill="x", padx=20, pady=(8, 16))
+    cols = ("Domen", "Fərq", "IP", "Qeyd")
+    tree = ttk.Treeview(win, columns=cols, show="headings", height=12)
+    for col, w in zip(cols, (270, 190, 130, 220)):
+        tree.heading(col, text=col)
+        tree.column(col, width=w, anchor="w")
+    tree.tag_configure("bad", foreground=RED)
+    tree.pack(fill="both", expand=True, padx=20)
+    st = {"cancel": None, "rows": []}
+
+    def finish(res):
+        go.config(state="normal")
+        st["cancel"] = None
+        if isinstance(res, Exception):
+            msg.config(text=str(res), fg=RED)
+            return
+        st["rows"] = res
+        for r in res:
+            note = "phishing bazasında: " + ", ".join(r["listed"]) if r["listed"] else \
+                "bankın DNS qoruması bloklayıb" if r["blocked"] else ""
+            tree.insert("", "end", iid=r["domain"], tags=("bad",) if r["listed"] else (),
+                        values=(r["domain"], r["kind"], r["ip"], note))
+        msg.config(text=f"{len(res)} oxşar domen mövcuddur. Mövcud olması hələ phishing demək deyil: yoxlamaq üçün iki dəfə klikləyin.",
+                   fg=INK)
+
+    def run():
+        import lookalike
+        try:
+            dom = lookalike.clean_domain(ent.get())
+        except ValueError as e:
+            msg.config(text=str(e), fg=RED)
+            return
+        UI["lookalike"] = dom
+        save_ui()
+        tree.delete(*tree.get_children())
+        go.config(state="disabled")
+        cancel = st["cancel"] = threading.Event()
+        prog, box_ = [0, 0], []
+
+        def job():
+            try:
+                box_.append(lookalike.search(dom, lambda a, b: prog.__setitem__(slice(None), [a, b]), cancel))
+            except Exception as e:
+                box_.append(e)
+
+        def poll():
+            if not win.winfo_exists():
+                cancel.set()
+                return
+            if box_:
+                finish(box_[0])
+                return
+            msg.config(text=f"Yoxlanır: {prog[0]} / {prog[1]}" if prog[1] else "Siyahılar hazırlanır…", fg=TEXT2)
+            win.after(200, poll)
+        threading.Thread(target=job, daemon=True).start()
+        poll()
+
+    def check(_=None):
+        sel = tree.selection()
+        if not sel:
+            return
+        win.destroy()
+        ph_in(None)
+        entry.delete(0, "end")
+        entry.insert(0, sel[0])
+        show_page("check")
+        start()
+    go = RoundButton(top, text="Axtar", icon="search", kind="primary", size=10, command=run)
+    go.pack(side="left", padx=(8, 0))
+    RoundButton(bar, text="Seçilmiş domeni yoxla", icon="search", kind="secondary", size=10, command=check).pack(side="left")
+    RoundButton(bar, text="Kopyala", icon="copy", kind="secondary", size=10, command=lambda: copy_text(
+        "\n".join(f"{r['domain']}\t{r['ip']}\t{', '.join(r['listed'])}" for r in st["rows"]))).pack(side="left", padx=8)
+    RoundButton(bar, text="Bağla", kind="secondary", size=10, command=win.destroy).pack(side="right")
+    tree.bind("<Double-1>", lambda e: tree.identify_row(e.y) and check())
+    ent.bind("<Return>", lambda e: st["cancel"] is None and run())
+    win._parts = {"run": run, "msg": msg, "tree": tree}
+    return win
+
+
 def build_watchlist(win):
     top = tk.Frame(win, bg=BG)
     top.pack(fill="x", padx=12, pady=10)
@@ -2746,7 +2837,10 @@ def build_watchlist(win):
                                ("Siyahıdan çıxar", remove_sel, False)):
         RoundButton(btns, text=text, icon={"İndi hamısını yoxla": "refresh", "Dəyişiklikləri gördüm": "check"}.get(text, "remove"),
                     kind="primary" if primary else "secondary", size=9, command=cmd).pack(side="left", padx=(0, 8))
-    tk.Label(btns, text="Əsas pəncərədə yoxlamaq üçün iki dəfə klikləyin", bg=BG, fg=MUTED, font=(FM, 9)).pack(side="right")
+    RoundButton(btns, text="Oxşar domenlər", icon="globe", kind="secondary", size=9, command=open_lookalike).pack(side="left")
+    # its own line: beside four buttons it was cut off in Russian
+    tk.Label(win, text="Əsas pəncərədə yoxlamaq üçün iki dəfə klikləyin", bg=BG, fg=MUTED, font=(FM, 9), anchor="w").pack(
+        side="bottom", fill="x", padx=btns.pack_info()["padx"], before=btns)
     tree.bind("<<TreeviewSelect>>", on_select)
     tree.bind("<Double-1>", open_in_main)
     watch_win["refresh"] = lambda: win.winfo_exists() and fill()

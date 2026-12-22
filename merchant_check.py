@@ -112,10 +112,33 @@ BRANDS = {
     "olx": ["olx.com", "olx.pl", "olx.ua", "olx.kz", "olx.uz", "olx.ro", "olx.pt", "olx.bg", "olx.in", "olx.com.br"],
     "dhl": ["dhl.com", "dhl.de"], "fedex": ["fedex.com"], "ups": ["ups.com"],
 }
+# the brands' own other domains, and real companies whose names merely look like a brand: never an imitation
+NOT_IMITATION = {
+    "amazonaws.com", "amazonaws.com.cn", "amazonsilk.com", "amazonvideo.com", "ssl-images-amazon.com", "amazoncognito.com",
+    "amazonses.com", "amazontrust.com", "amazon.dev", "media-amazon.com", "aboutamazon.com", "amazon.jobs", "amazon.ie",
+    "amazonalexa.com", "amazon-adsystem.com", "amazon.eu", "amazon.co.za", "amazon-dss.com", "apple.com.cn", "apple.news",
+    "cdn-apple.com", "apple.co", "apple-dns.net", "apple-dns.cn", "apple-cloudkit.com", "apple-mapkit.com", "icloud.com.cn",
+    "icloud-content.com", "paypal.de", "paypalobjects.com", "mastercard.ae", "visa.cn", "aliexpress-media.com",
+    "pashabank.com.tr", "unibank.am", "bigbank.eu", "bigbank.ee", "binbank.ru", "bibank.com", "abb.com", "egov.uz",
+    "capitalbank-nc.com"}
 # names that are also ordinary words or parts of words ("booking" ~ "cooking", "apple" in "pineapple"):
 # only an exact word in the domain counts for them, no "one letter away" or "inside a word" rule
 COMMON_WORD_BRANDS = {"booking", "apple", "million", "asan", "taxes", "yelo", "ups", "olx", "dhl", "visa", "abb",
                       "temu", "m10", "egov", "icloud", "tapaz", "fedex", "azerpost", "unibank"}
+# worldwide services. Many honest sites carry these names (netflix.az fan sites, "telegram-bot-shop"), so the name alone
+# is not a finding: it needs a bait word next to it or a misspelling (faceb00k, instagrarn)
+GLOBAL_BRANDS = {
+    "netflix": ["netflix.com"], "facebook": ["facebook.com", "fb.com", "messenger.com", "facebookmail.com"],
+    "instagram": ["instagram.com"], "whatsapp": ["whatsapp.com", "whatsapp.net"], "tiktok": ["tiktok.com"],
+    "telegram": ["telegram.org", "t.me", "telegram.me"], "google": ["google.com", "google.az", "googleapis.com"],
+    "microsoft": ["microsoft.com", "microsoftonline.com", "live.com"], "discord": ["discord.com", "discord.gg"],
+    "steamcommunity": ["steamcommunity.com"], "steampowered": ["steampowered.com"], "spotify": ["spotify.com"],
+    "binance": ["binance.com", "binance.us"], "coinbase": ["coinbase.com"], "metamask": ["metamask.io"],
+    "trustwallet": ["trustwallet.com"], "revolut": ["revolut.com"], "trendyol": ["trendyol.com"],
+}
+GLOBAL_TYPO = {"netflix", "facebook", "instagram", "whatsapp", "microsoft", "steamcommunity", "steampowered", "trendyol"}
+GLOBAL_BAIT = {"help", "odenis", "giris", "tesdiq", "security", "unlock", "recover", "recovery", "appeal", "billing",
+               "airdrop", "claim", "free", "nitro"}
 BAIT_WORDS = {"secure", "verify", "verification", "login", "signin", "account", "update",
               "bonus", "gift", "hediyye", "prize", "refund", "support", "pay", "payment",
               "wallet", "3ds", "otp", "confirm", "cerime", "fine", "delivery", "track"}
@@ -293,6 +316,12 @@ SHARED_HOSTS = ("appspot.com", "web.app", "firebaseapp.com", "vercel.app", "netl
                 "ngrok.io", "ngrok-free.app", "trycloudflare.com", "square.site", "mystrikingly.com", "godaddysites.com",
                 "sites.google.com", "notion.site", "gitbook.io", "translate.goog", "ipfs.io", "fleek.co")
 
+# site builders whose customers get a subdomain but which the Public Suffix List does not know: without this
+# kapitalbank-login.weeblysite.com would inherit the builder's age and good name
+SITE_BUILDERS = ("weeblysite.com", "jimdofree.com", "jimdosite.com", "site123.me", "webnode.page", "tilda.ws",
+                 "durable.co", "canva.site", "my.canva.site", "hostingersite.com", "zyrosite.com", "bigcartel.com",
+                 "company.site", "simdif.com")
+
 
 def on_shared_host(host):
     """A tenant of a free hosting / app platform (from the list above or the PSL's private section)."""
@@ -334,9 +363,18 @@ FB_PIXEL_RE = re.compile(r"fbq\(\s*['\"]init['\"]\s*,\s*['\"](\d{10,20})")
 FEEDS = {   # open phishing lists, downloaded once a day and checked locally (the domain is not sent anywhere)
     # Only lists whose licence allows use in a bank's security work. OpenPhish was removed: its terms forbid
     # commercial use, security operations included.
-    # (the project moved its files from GitHub to its own site in 2026; address from its README)
-    "Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt",         # MIT
+    # The project's own GitHub copy, in parts named by a manifest; its site (phish.co.za) sometimes refuses downloads
+    "Phishing.Database": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
+                         "phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt",       # MIT
     "BlockList Project": "https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt",   # Unlicense
+    "destroylist": "https://raw.githubusercontent.com/phishdestroy/destroylist/main/list.txt",     # MIT
+}
+FEED_FALLBACK = {"Phishing.Database": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"}
+SOFT_FEEDS = {"destroylist"}     # a hit only here asks for a manual check; together with another list it is proof
+KNOWN_LISTS = {   # MISP warning lists (CC0): very popular sites and real banks. A blacklist hit on one is more likely
+    # an error of the blacklist than phishing
+    "tranco10k": "https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/tranco10k/list.json",
+    "bank-website": "https://raw.githubusercontent.com/MISP/misp-warninglists/main/lists/bank-website/list.json",
 }
 DISPOSABLE_URL = ("https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/"
                   "disposable_email_blocklist.conf")                                      # CC0
@@ -481,6 +519,47 @@ PARKED_RE = re.compile(r"domain (?:is )?for sale|buy this domain|this domain (?:
                        r"sedo|dan\.com|afternic|hugedomains|domain ?name ?for ?sale|coming soon|under construction|"
                        r"website is under|future home of|default web site page|index of /|account suspended", re.I)
 NOMINATIM_UA = {"User-Agent": "MerchantCheck/1.0 (internal anti-fraud tool; light use)"}
+
+
+SEED_W = re.compile(r"\b(seed|recovery|secret|backup|secret recovery)[ _-]?(phrase|words)\b|\bmnemonic\b", re.I)
+WP_SYSTEM_RE = re.compile(r"/wp-(?:content|includes)/|/wp-admin/(?:css|js|images|includes|maint|network)/|/\.well-known/", re.I)
+CF_PHISHING_RE = re.compile(r"<title>[^<]{0,40}suspected phishing", re.I)
+# where an honest login or card form may post to besides its own server
+FORM_OK = ("google.com", "facebook.com", "apple.com", "microsoftonline.com", "live.com", "auth0.com", "okta.com",
+           "shopify.com", "myshopify.com", "salesforce.com", "force.com", "amazoncognito.com", "wordpress.com", "wix.com",
+           "zendesk.com", "bitrix24.com", "tilda.cc", "tildacdn.com", "epoint.az", "payriff.com", "kapitalbank.az",
+           "pashabank.az", "abb-bank.az", "millikart.az", "e-gov.az", "asan.gov.az", "iyzico.com", "iyzipay.com", "paytr.com")
+
+
+def seed_form(page):
+    """True when an input box of the page asks for a crypto wallet's recovery phrase (not when a text mentions it)."""
+    for tag in re.findall(r"<(?:input|textarea)\b[^>]{0,2000}>", page or "", re.I):
+        words = " ".join(_field_words(x) for _, x in re.findall(
+            r"\b(name|id|placeholder|aria-label)\s*=\s*[\"']([^\"']{0,120})[\"']", tag, re.I))
+        if SEED_W.search(words):
+            return True
+    return False
+
+
+def foreign_forms(page, page_url):
+    """[(what, host)]: forms that ask for card data, a code or a password and send it to another site."""
+    base, out = (urllib.parse.urlparse(page_url).hostname or "").lower(), []
+    own = registrable(base)
+    for m in re.finditer(r"<form\b([^>]{0,3000})>(.*?)(?=</form|<form\b|\Z)", (page or "")[:3_000_000], re.I | re.S):
+        act = re.search(r"\baction\s*=\s*[\"']?\s*((?:https?:)?//[^\"'>\s]+)", m.group(1), re.I)
+        host = (urllib.parse.urlparse(act.group(1) if act.group(1)[0] != "/" else "https:" + act.group(1)).hostname
+                or "").lower() if act else ""
+        if not host or not own or registrable(host) == own or registrable(host).split(".")[0] == own.split(".")[0]:
+            continue
+        reg = registrable(host)
+        if reg in FORM_OK or reg in PSP_DOMAINS or any(reg in v for v in (*BRANDS.values(), *OFFICIAL_SITES.values())) or \
+                any(re.search(rx[0], act.group(1), re.I) for rx in PAY_SIGS):
+            continue
+        ff = form_fields(m.group(2))
+        what = "kart" if ff["card"] or ff["cvv"] or ff["pin"] else "kod" if ff["otp"] else "parol" if ff["password"] else ""
+        if what:
+            out.append((what, host))
+    return out
 
 
 def extract_companies(all_text):
@@ -774,6 +853,21 @@ def _plausible_list(text, min_lines=50):
     return sum(1 for ln in text.splitlines() if ln.strip() and not ln.startswith("#")) >= min_lines
 
 
+def _get_list(url, max_bytes):
+    """(status, text) of a list. '….manifest.txt' names the parts of a big list: all of them, or nothing."""
+    status, _, text = http_get(url, timeout=90, max_bytes=max_bytes)
+    if status != 200 or not url.endswith(".manifest.txt"):
+        return status, text
+    parts = list(dict.fromkeys(re.findall(r"[\w.-]+\.txt\b", text)))[:20]     # the real file names one part twice
+    out = []
+    for part in parts:
+        status, _, body = http_get(url.rsplit("/", 1)[0] + "/" + part, timeout=90, max_bytes=max_bytes)
+        if status != 200 or not _plausible_list(body, 1):
+            return 502, ""
+        out.append(body.rstrip("\n"))
+    return 200, "\n".join(out)
+
+
 def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000, min_lines=50):
     """Downloads url once per max_age_h hours into the cache; returns the text ('' if unavailable).
     A download that does not look like a list (block page, error page) never replaces the cached copy."""
@@ -781,7 +875,13 @@ def _cached_text(name, url, max_age_h=24, max_bytes=60_000_000, min_lines=50):
     fresh = p.exists() and (dt.datetime.now().timestamp() - p.stat().st_mtime) < max_age_h * 3600
     if not fresh:
         try:
-            status, _, text = http_get(url, timeout=90, max_bytes=max_bytes)
+            try:
+                status, text = _get_list(url, max_bytes)
+            except Exception:
+                status, text = 0, ""
+            spare = FEED_FALLBACK.get(name[5:-4]) if name.startswith("feed_") else None
+            if spare and not (status == 200 and _plausible_list(text, min_lines)):
+                status, text = _get_list(spare, max_bytes)
             if status == 200 and _plausible_list(text, min_lines):
                 tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
                 tmp.write_text(text, encoding="utf-8")
@@ -839,6 +939,26 @@ def feed_status():
     return dict(_FEED_STATUS)
 
 
+_KNOWN = set()
+
+
+def known_good(host):
+    """A very popular site or a real bank (MISP warning lists). Never true for a customer page on a platform."""
+    return bool(host) and not on_shared_host(host) and registrable(host) in _KNOWN
+
+
+def _load_known(texts):
+    out = set()
+    for text in texts:
+        try:
+            out.update(str(x).strip().lower().lstrip(".") for x in json.loads(text)["list"])
+        except (ValueError, KeyError, TypeError):
+            continue                                # not available: the check simply works without it
+    if out:
+        _KNOWN.clear()
+        _KNOWN.update(out)
+
+
 def feed_sets():
     """{feed name: set(domains)} — reloaded every 24 hours (a window left open gets the daily update too),
     and after 5 minutes when a list could not be loaded."""
@@ -851,8 +971,13 @@ def feed_sets():
             (cache_dir() / "feed_OpenPhish.txt").unlink(missing_ok=True)   # removed list: drop the old copy
         except OSError:
             pass
-        for name, url in FEEDS.items():
-            text = _cached_text(f"feed_{name}.txt", url)
+        from concurrent.futures import ThreadPoolExecutor
+        jobs = [(f"feed_{n}.txt", u) for n, u in FEEDS.items()] + [(f"known_{n}.json", u) for n, u in KNOWN_LISTS.items()]
+        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+            texts = dict(zip([n for n, _ in jobs], ex.map(lambda x: _cached_text(*x), jobs)))
+        _load_known(texts[f"known_{n}.json"] for n in KNOWN_LISTS)
+        for name in FEEDS:
+            text = texts[f"feed_{name}.txt"]
             old = _file_age_days(f"feed_{name}.txt")
             _FEED_STATUS[name] = ("yüklənmədi" if not text else
                                   f"köhnədir ({old:.0f} gün əvvəl yüklənib)" if old is not None and old > 3 else "")
@@ -1265,6 +1390,9 @@ def _psl():
                 rules.add(f)
                 if in_private:
                     private.add(f)
+    if rules:
+        rules.update(SITE_BUILDERS)
+        private.update(SITE_BUILDERS)
     _PSL.update(rules=rules, wild=wild, exc=exc, private=private)
     return _PSL
 
@@ -1471,7 +1599,7 @@ def _fold(text):
 
 
 # strong signs read from the page itself (not from a blacklist): real wallets and small shops can show them too
-PAGE_SIGN = re.compile(r"kart nömrəsi (ilə yanaşı|\+) OTP|birbaşa Telegram-a|Discord webhook")
+PAGE_SIGN = re.compile(r"seed phrase|kart nömrəsi (ilə yanaşı|\+) OTP|birbaşa Telegram-a|Discord webhook")
 
 
 def same_site_title(old, new):
@@ -1490,6 +1618,8 @@ def incomplete(c):
     """True when the main checks did not run: the page did not open, the phishing lists did not load, or the
     domain age is unknown. Such a check must never end as REAL."""
     d = c.data
+    if d.get("short_unresolved"):
+        return True                                  # only the shortening service was seen, not the site
     page_ok = bool((d.get("html") or "").strip() or d.get("dom") or d.get("cf_dom"))
     feeds_ok = d.get("feed_hits") is not None
     age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or bool(d.get("age_na")) or \
@@ -1509,6 +1639,9 @@ class Check:
         self.raw = raw
         pu = parse_url(raw or "")
         self.port = pu[1] if pu else None
+        # https://paypal.com@evil.com/ : the reader sees paypal.com, the browser opens evil.com
+        um = re.search(r"https?://([a-z0-9.-]+\.[a-z]{2,24})(?::[^@/\s]*)?@", raw or "", re.I)
+        self.shown_host = um.group(1).lower() if um and pu and registrable(um.group(1)) != registrable(pu[0]) else None
         self.path = pu[2] if pu and pu[2] not in ("", "/") else None      # exact page of a pasted URL
         mm = MCC_IN_TEXT.search(URL_TOKEN.sub(" ", raw or ""))             # never a number from the URL path
         self.mcc = (mm.group(1) or (mm.group(2) if mm.group(2) in MCC_MAP else None)) if mm else None
@@ -1547,6 +1680,8 @@ class Check:
     # --- 1. punycode
     def normalize(self):
         d = self.domain
+        if getattr(self, "shown_host", None):
+            self.add(30, f"Linkdə @ hiyləsi: `{self.shown_host}` kimi görünür, amma əslində `{d}` açılır")
         if any(lbl.startswith("xn--") for lbl in d.split(".")):
             try:
                 uni = d.encode("ascii").decode("idna")
@@ -1781,6 +1916,8 @@ class Check:
         sub_tokens = [t for x in sub_labels for t in re.split(r"[^a-z0-9]", x) if t]
         found, swapped = [], []
         for b, official in BRANDS.items():
+            if d in NOT_IMITATION:
+                break
             if d in official:
                 self.data["is_official_brand"] = b
                 continue
@@ -1795,6 +1932,22 @@ class Check:
                     hit = True
                     swapped.append(b)
             if hit:
+                found.append(b)
+        words = set(tokens + sub_tokens)
+        joined = [x.replace("-", "") for x in [label] + sub_labels]
+        for b, official in GLOBAL_BRANDS.items():
+            if found or d in official or d in NOT_IMITATION or b == "google" and label == "google":     # google.de, google.com.tr
+                continue
+            inside = [x for x in joined if b in x]
+            rest = " ".join(x.replace(b, " ") for x in inside)
+            lure = bool(words & (BAIT_WORDS | GLOBAL_BAIT)) or \
+                any(len(w) >= 5 and w in rest for w in BAIT_WORDS | GLOBAL_BAIT)
+            if inside and lure:
+                found.append(b)
+            elif not inside and b in norm.replace("-", ""):
+                found.append(b)
+                swapped.append(b)
+            elif not inside and b in GLOBAL_TYPO and any(levenshtein(t, b) == 1 for t in tokens + joined):
                 found.append(b)
         pts = 0
         txt = []
@@ -1847,6 +2000,16 @@ class Check:
             self.failed.append(f"Sayt açılmadı ({err}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
             self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
             return
+        if any(b and CF_PHISHING_RE.search(b) for b in (body, exact[2] if exact else "")):
+            self.add(45, "Cloudflare bu saytı phishing kimi işarələyib (sayt əvəzinə xəbərdarlıq səhifəsi açılır)")
+            self.data["cf_warning"] = True
+        page = exact or (status, final, body)           # the page the analyst asked about, on its own
+        where = urllib.parse.urlparse(page[1] or "").path if not is_error_page(page[0], page[2]) else ""
+        if WP_SYSTEM_RE.search(where):
+            fx = form_fields(page[2])
+            if fx["card"] or fx["cvv"] or fx["otp"] or fx["pin"] or fx["password"] or seed_form(page[2]):
+                self.add(40, f"Saytın sistem qovluğunda məlumat istəyən forma var ({where[:60]}): sındırılmış saytda phishing "
+                             f"səhifəsinin tipik yeri")
         if status is None:
             status, final, body = exact
             exact = None
@@ -1872,6 +2035,14 @@ class Check:
         txt = [f"HTTP {status}, başlıq: \"{self.data['title'] or '—'}\""]
         if status in (403, 503) and "cloudflare" in body.lower():
             self.notes.append("Sayt bot qorumasına görə skriptə məzmunu göstərmədi — brauzerdə əl ilə baxın.")
+        jump = page_jump(body)
+        jump_host = ((parse_url(jump) or ("",))[0] or "") if jump else ""
+        if registrable(final_host) == registrable(self.domain) and jump_host and \
+                registrable(jump_host).split(".")[0] != registrable(self.domain).split(".")[0]:
+            pts += 10
+            self.data["page_jump"] = jump_host
+            self.add(10, f"Səhifə ziyarətçini özü başqa sayta atır: {jump_host} — həmin saytı da yoxlayın")
+            txt.append(f"gizli yönləndirmə → {jump_host}")
         if registrable(final_host) != registrable(self.domain):
             pts += 10
             self.add(10, f"Sayt başqa domenə yönləndirir: {final_host}")
@@ -2190,8 +2361,16 @@ class Check:
         self.data["feed_hits"] = hits
         self.data.setdefault("rep_sources", []).extend(n for n, st in sets.items() if st)
         if hits:
-            self.add(60, f"Domen açıq phishing bazalarında var: {', '.join(hits)}")
-            self.rows["Phishing bazaları"] = (f"TAPILDI: {', '.join(hits)} ({sizes} domen)", 60)
+            pts = 60
+            if known_good(host) and len(hits) == 1:
+                pts = 30
+                self.add(30, f"Çox tanınmış sayt phishing bazasındadır: {', '.join(hits)} — bazanın səhvi ola bilər, əl ilə yoxlayın")
+            elif set(hits) <= SOFT_FEEDS:
+                pts = 35
+                self.add(35, f"Domen yalnız bir əlavə siyahıda var: {', '.join(hits)} — əl ilə yoxlayın")
+            else:
+                self.add(60, f"Domen açıq phishing bazalarında var: {', '.join(hits)}")
+            self.rows["Phishing bazaları"] = (f"TAPILDI: {', '.join(hits)} ({sizes} domen)", pts)
         else:
             self.rows["Phishing bazaları"] = (f"tapılmadı ({sizes} domen yoxlandı)", 0)
 
@@ -3374,6 +3553,16 @@ class Check:
                 pts += 25
                 self._kit_add(25, f"{what_form.capitalize()} forması məlumatı öz serverinə yox, xarici servisə göndərir: "
                              f"{', '.join(ex)}")
+        away = {w: h for u, b in pages for w, h in foreign_forms(b, u)}
+        for what, host in away.items():
+            found.append(f"{what} forması başqa sayta göndərir: {host}")
+            p = 10 if what == "parol" else 25
+            pts += p
+            self._kit_add(p, f"{what.capitalize()} istəyən forma məlumatı başqa sayta göndərir: {host}")
+        if any(seed_form(b) for _, b in pages):
+            found.append("kripto cüzdanın bərpa sözlərini istəyir")
+            pts += 40
+            self._kit_add(40, "Səhifə kripto cüzdanın bərpa sözlərini (seed phrase) istəyir: həqiqi xidmət bunu heç vaxt istəmir")
         php = KIT_PHP_RE.search(src)
         if php:
             found.append(f"forma {php.group(1)}.php faylına göndərilir")
@@ -3470,7 +3659,7 @@ class Check:
         brand_words = {w for v in BRANDS for w in re.split(r"[^a-z0-9]+", v.lower()) if len(w) >= 4} | BAIT_WORDS
         rows = []
         for dom, why in links.items():
-            feed = next((f for f, s in sets.items() if dom in s or f"www.{dom}" in s), None)
+            feed = next((f for f, s in sets.items() if f not in SOFT_FEEDS and dom in s), None)
             bait = any(w in re.split(r"[.\-]", dom) for w in brand_words)
             v = verdicts.get(dom, "")
             rows.append({"domain": dom, "why": sorted(why), "feed": feed, "malicious": dom in malicious, "bait": bait,
@@ -3950,7 +4139,7 @@ class Check:
             facts.append(("Registrar", d["registrar"]))
         if "feed_hits" in d:
             facts.insert(0, ("Phishing bazaları", ("TAPILDI: " + ", ".join(d["feed_hits"])) if d["feed_hits"]
-                             else "tapılmadı (Phishing.Database, BlockList Project)"))
+                             else "tapılmadı (Phishing.Database, BlockList Project, destroylist)"))
         dns = d.get("dns", {})
         if dns:
             ns = dns.get("NS", [])
@@ -4223,7 +4412,7 @@ STEP_NAMES = {
     "dns": "DNS resolve", "tls": "TLS handshake", "crtsh": "SSL sertifikat tarixçəsi (crt.sh)",
     "brand": "typosquatting / brend scan", "content": "HTML fetch + legal səhifələr",
     "render": "headless Edge render + screenshot", "urlscan": "urlscan.io reputasiya",
-    "feeds": "phishing bazaları (Phishing.Database, BlockList Project)", "hosting": "hosting / ASN / registrar",
+    "feeds": "phishing bazaları (Phishing.Database, BlockList Project, destroylist)", "hosting": "hosting / ASN / registrar",
     "brand_content": "bank brendi: məzmun + favicon", "fakeshop": "saxta mağaza / cloaking",
     "payment_and_tracking": "ödəniş axını / PSP / tracker ID", "wayback": "domen tarixçəsi (Wayback: satılıq idi? başqa biznes idi?)",
     "appstore": "App Store yoxlaması", "company": "şirkət məlumatı",
@@ -4252,6 +4441,58 @@ STEP_NAMES = {
 STEP_NAMES = {k: cap_first(v) for k, v in STEP_NAMES.items()}
 
 
+_SHORT = set()
+
+
+def is_short_link(raw):
+    """(host, path) when the text is a link of a shortening service (bit.ly/abc), else None."""
+    pu = parse_url(raw or "")
+    if not pu or pu[2] in ("", "/") or pu[0] in PSP_HOSTS:
+        return None
+    if not _SHORT:
+        try:
+            text = (Path(__file__).resolve().parent / "short_links.txt").read_text(encoding="utf-8")
+        except OSError:
+            text = "bit.ly\ntinyurl.com\nt.co\nis.gd\ncutt.ly\nrb.gy"
+        _SHORT.update(x.strip() for x in text.splitlines() if x.strip() and not x.startswith("#"))
+    return pu[0] if pu[0] in _SHORT else None
+
+
+META_REFRESH_RE = re.compile(r"<meta\b(?=[^>]*http-equiv\s*=\s*[\"']?refresh)[^>]*?\burl\s*=\s*[\"']?\s*(https?://[^\"'>\s]+)", re.I)
+JS_JUMP_RE = re.compile(r"(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*(?:=|\.replace\(|\.assign\()\s*"
+                        r"[\"'](https?://[^\"'\s]+)", re.I)
+
+
+def page_jump(body):
+    """The address a page sends its visitor on to by itself: a meta refresh, or a script on an almost empty page."""
+    m = META_REFRESH_RE.search(body or "")
+    if not m and len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(body or "")))) < 300:
+        m = JS_JUMP_RE.search(body or "")
+    return html.unescape(m.group(1)) if m else None
+
+
+def open_short_link(raw):
+    """Follows a short link to the site behind it. Returns the final address, or None when it cannot be found."""
+    url = URL_TOKEN.search(raw.strip()).group(0).rstrip(".,;)")
+    url = url if "://" in url else "https://" + url
+    first = parse_url(url)[0]
+    for _ in range(4):
+        try:
+            status, final, body = http_get(url, timeout=15)
+        except Exception:
+            return None
+        host = (parse_url(final) or ("",))[0]
+        nxt = page_jump(body)
+        if nxt and parse_url(nxt) and registrable(parse_url(nxt)[0]) != registrable(host):
+            url = nxt
+            continue
+        if host and registrable(host) != registrable(first) and not is_short_link(final):
+            return final
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", strip_code(body)))
+        return raw if status == 200 and len(text) > 2000 else None      # an ordinary page of its own, not a jump
+    return None
+
+
 def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     """Runs all checks and returns the Check object (no file is written). None if no domain.
     If the input has no domain, the site is first found by the merchant name.
@@ -4262,6 +4503,20 @@ def analyze(raw, deep=True, render=None, on_step=None, cancel=None):
     step_cb = on_step or (lambda name: None)
     raw = netsafe.mask_pans(raw, " ")[0]           # a card number never goes into a search or a report
     c = Check(raw)
+    short = is_short_link(raw)
+    if short:                                      # bit.ly says nothing about itself: the site behind it is checked
+        target = open_short_link(raw)
+        t_ = Check(target) if target else None
+        if target == raw:
+            pass
+        elif t_ is not None and t_.domain:
+            t_.raw, t_.mcc = c.raw, c.mcc
+            c = t_
+            c.data["short_link"] = short
+            c.notes.append(f"Qısa link açıldı: {short} → {c.domain}. Yoxlanan sayt {c.domain}-dir.")
+        else:
+            c.data["short_unresolved"] = True
+            c.failed.append(f"Qısa link ({short}) açılmadı: arxasındakı sayt məlum deyil, linki yoxlamaq mümkün olmadı")
     if not c.domain:
         step_cb("find_domain")
         found, note = find_domain(raw)

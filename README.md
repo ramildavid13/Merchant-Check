@@ -172,7 +172,9 @@ Report-lar `reports\` qovluğuna yazılır (`--out` ilə dəyişmək olar). Bir 
 | 4 | Brend təqlidi (bank, scheme, dövlət, məşhur brendlər), typosquatting, punycode, riskli TLD | daxili siyahı |
 | 5 | Saytın məzmunu: kart + OTP / PIN formaları, tələ mətnləri, APK linkləri, şirkət adı, e-poçt, ölkə | saytın HTML-i |
 | 6 | Reputasiya: köhnə skanlar və "malicious" işarələri | urlscan.io (yalnız axtarış) |
-| 6a | **Phishing bazaları**: ~390 000 aktiv phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌ | Phishing.Database (`phish.co.za`, bankın proxy-sində açıq olmalıdır), BlockList Project |
+| 6a | **Phishing bazaları**: ~700 000 phishing domeni. Siyahı gündə bir dəfə yüklənir, yoxlama kompüterdə aparılır (domen heç yerə göndərilmir). Tapılsa: ❌. Yalnız əlavə siyahıda (destroylist) varsa və ya sayt çox tanınmışdırsa: ⚠️, əl ilə yoxlayın | Phishing.Database, destroylist və MISP tanınmış sayt siyahıları (`raw.githubusercontent.com`; ehtiyat: `phish.co.za`), BlockList Project (`blocklistproject.github.io`). Bu ünvanlar bankın proxy-sində açıq olmalıdır |
+| 6a² | **Qısa linklər** (bit.ly, t.co…): arxasındakı sayt tapılır və o yoxlanır; tapılmasa nəticə ❔ olur, REAL olmur | qısa linkin özü, `short_links.txt` |
+| 6a³ | **Fırıldaq formaları**: kartı və ya parolu başqa sayta göndərən forma, sındırılmış WordPress qovluğunda login, kripto cüzdanın bərpa sözləri, gizli yönləndirmə, Cloudflare phishing xəbərdarlığı, linkdə `@` hiyləsi | saytın HTML-i |
 | 6b | **Bank brendi məzmunda**: başlıqda / mətndə AZ bank, e-gov, Visa / Mastercard adı + forma; 3-D Secure səhifəsinin təqlidi; saytın ikonunun (favicon) rəsmi bank ikonu ilə eyni olması | sayt, bankların rəsmi saytları |
 | 6c | **Hosting və registrar riski**: IP şəbəkəsi və ölkə, riskli VPS hosting, phishing-də çox istifadə olunan registrar-lar, yalnız pulsuz e-poçt (gmail, mail.ru…) | rdap.org |
 | 6d | **Saxta mağaza və cloaking**: gənc domendə 70–99% endirim, saxta taymer, kripto ödəniş, yeni Shopify şablonu; bot və brauzerin fərqli səhifə görməsi | sayt |
@@ -238,6 +240,10 @@ Hər tapıntı bal verir (məs. kart + OTP forması **+40**, brend təqlidi **+3
 | ❌ Blokla | yalnız dəqiq domen; həmişə PHISHING |
 
 7 hazır qayda var, hamısı yalnız yeni domenlərə aiddir və söndürülə bilər. Qaydalar `rules.json` faylındadır: ortaq qovluq təyin olunubsa, bütün komanda üçün ortaqdır və qovluğa yaza bilən hər kəs onları dəyişə bilər.
+
+**Oxşar domenlər (Watchlist səhifəsində düymə):** bankın domeninin (məs. `abb-bank.az`) mümkün saxta yazılışlarını düzəldir və hansıların hazırda mövcud olduğunu göstərir. Yalnız DNS sorğusu göndərilir, saytlar açılmır. Mövcud olması hələ phishing demək deyil: iki dəfə klikləyib yoxlayın.
+
+**İstifadə olunan açıq layihələr:** [dnstwist](https://github.com/elceef/dnstwist) (Apache-2.0, `dnstwist-LICENSE.txt`), [destroylist](https://github.com/phishdestroy/destroylist) (MIT), [MISP warning lists](https://github.com/MISP/misp-warninglists) (CC0), [ShortURL-Services-List](https://github.com/sambokai/ShortURL-Services-List) (Beerware).
 
 **Səhv həyəcanın qarşısı:** zəif əlamətlər (gənc domen, əlaqə yoxdur, "hədiyyə" sözü) toplansa da, təkbaşına PHISHING vermir, ən çoxu ⚠️ ŞÜBHƏLİ olur. Heç bir brendi təqlid etməyən köhnə (2+ il) saytda kart + OTP forması yeganə güclü əlamətdirsə, nəticə ⚠️ olur: formaya əl ilə baxın. Footer-də "Verified by Visa" yazısı və ya login forması olan mağazada bank adının keçməsi (məs. "Birbank ilə hissəli ödəniş") bal vermir.
 | risk az, amma sayt açılmadı, phishing bazaları yüklənmədi və ya domen yaşı bilinmir | ❔ YOXLANMADI: REAL sayılmaz, yenidən və ya əl ilə yoxlayın |

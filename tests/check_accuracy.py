@@ -33,10 +33,20 @@ socket.getaddrinfo = lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 443)
 subprocess.run = lambda *a, **k: (_ for _ in ()).throw(OSError("no nslookup"))
 m.Check.tls = lambda self: None
 
-PAGES, AGE_DAYS, LISTED = {}, {}, set()
+PAGES, AGE_DAYS, LISTED, SOFT, JUMPS, DOWN = {}, {}, set(), set(), {}, set()
 
 
 def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None):
+    if "warninglists" in url:
+        return 200, url, json.dumps({"list": ["famous.com"] + [f"top{i}.com" for i in range(60)]}, indent=1)
+    if "destroylist" in url:
+        return 200, url, "\n".join([f"soft{i}.example" for i in range(100)] + sorted(SOFT)) + "\n"
+    if url in JUMPS:
+        return 200, JUMPS[url], fake_http_get(JUMPS[url])[2]
+    if url.endswith(".manifest.txt"):
+        return 200, url, "phishing-domains-ACTIVE1.txt\nphishing-domains-ACTIVE1.txt\nphishing-domains-ACTIVE2.txt\n"
+    if url in DOWN:
+        return 403, url, "<html>403</html>"
     if any(x in url for x in ("Phishing.Database", "phish.co.za", "blocklistproject", "disposable")):
         return 200, url, "\n".join([f"phish{i}.example" for i in range(100)] + sorted(LISTED)) + "\n"
     if "rdap.org/domain/" in url:
@@ -49,6 +59,8 @@ def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None)
     if "data.iana.org" in url:
         return 200, url, '{"services": [[["com","shop","org"], ["x"]]]}'
     host = url.split("://", 1)[1].split("/", 1)[0]
+    if url in PAGES:
+        return 200, url, PAGES[url]
     if host in PAGES:
         return 200, url, PAGES[host]
     raise urllib.error.URLError("offline in test")
@@ -66,6 +78,22 @@ def run(host, page, days=3000, listed=False):
     for f in m.cache_dir().glob("feed_*"):
         f.unlink()
     return m.analyze(host, deep=False, render=False)
+
+
+def paste(text, soft=()):
+    """Checks a pasted address as it is (pages and ages are set before)."""
+    SOFT.clear()
+    SOFT.update(soft)
+    LISTED.clear()
+    m._FEED_SETS.clear()
+    for f in [*m.cache_dir().glob("feed_*"), *m.cache_dir().glob("known_*")]:
+        f.unlink()
+    return m.analyze(text, deep=False, render=False)
+
+
+def fact(name, cond, info=""):
+    R.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + f"{name}  [{info}]")
 
 
 def expect(name, c, marks):
@@ -131,5 +159,124 @@ if hasattr(m, "same_site_title"):
 else:
     R.append(False)
     print("FAIL title comparison helper is missing")
+
+# ---------------------------------------------------------------- checks taken from other open projects
+PLAIN = f"<html><title>Good Shop</title><body>{TEXT}{CONTACT}</body></html>"
+CARD = "<input name='card_number'><input name='cvv'>"
+PAGES.update({"goodshop.com": SHOP, "famous.com": PLAIN, "listed.com": PLAIN})
+
+# 1 site builders
+c = run("kapitalbank-login.weeblysite.com", "<title>Giris</title>" + LOGIN)
+expect("builder: bank name on weeblysite is not trusted", c, "⚠❌")
+fact("builder: the platform's age is not used", c.data.get("age_days") is None and not any(p < 0 for p, _ in c.findings))
+expect("builder clean: a small shop on a builder", run("goodshop.jimdosite.com", PLAIN), "✅❔")
+
+# 2 short links
+JUMPS["https://bit.ly/abc"] = "https://evil-pay.com/card"
+PAGES["evil-pay.com"], AGE_DAYS["evil-pay.com"] = f"<title>Odenis</title><form>{CARD}<input name='otp_code'></form>", 4
+c = paste("https://bit.ly/abc")
+expect("short link: the site behind it is checked", c, "❌")
+fact("short link: domain is the target", c.domain == "evil-pay.com", c.domain)
+JUMPS["https://bit.ly/shop"] = "https://goodshop.com/x"
+expect("short link clean: leads to an ordinary shop", paste("bit.ly/shop"), "✅")
+expect("short link: a dead link is never REAL", paste("https://bit.ly/dead"), "❔")
+fact("short link: g.co in a card statement text is not a link", not m.is_short_link("GOOGLE *APP G.CO/HELPPAY#"))
+
+# 3 brands
+for host, want in (("netflix-odenis.com", True), ("faceb00k-login.com", True), ("instagram-verify-help.com", True),
+                   ("instagrarn.com", True), ("steamcommunlty.com", True), ("binance-airdrop.net", True),
+                   ("finance.com", False), ("google.de", False), ("telegraf.az", False), ("netflix.az", False),
+                   ("steam-cleaning-baku.az", False), ("killedbygoogle.com", False), ("whatsapp-crm.com", False),
+                   ("facebook.com", False), ("microsoft.com", False), ("amazonaws.com", False), ("bigbank.ee", False),
+                   ("birbamk.az", True), ("amazon-verify.com", True), ("modern-shop.az", False), ("returns.com", False)):
+    c = m.Check(host)
+    c.brand()
+    fact(f"brand: {host} imitation={want}", any(p >= 30 for p, _ in c.findings) == want, str(c.findings)[:90])
+
+# 4 forms that post elsewhere
+for name, form, want in (
+        ("card to an unknown site", f"<form action='https://collect-x.ru/a'>{CARD}</form>", ["kart"]),
+        ("password to an unknown site", "<form action='//collect-x.ru/a'><input type=password></form>", ["parol"]),
+        ("card to a payment company", f"<form action='https://checkout.stripe.com/p'>{CARD}</form>", []),
+        ("card to the bank's gateway", f"<form action='https://mpi.azericard.com/x'>{CARD}</form>", []),
+        ("own subdomain", f"<form action='https://pay.goodshop.com/x'>{CARD}</form>", []),
+        ("own name in another zone", f"<form action='https://goodshop.az/x'>{CARD}</form>", []),
+        ("newsletter to a mail service", "<form action='https://x.list-manage.com/s'><input name=email></form>", []),
+        ("relative address", f"<form action='/pay'>{CARD}</form>", [])):
+    got = [w for w, _ in m.foreign_forms(form, "https://goodshop.com/")]
+    fact(f"form: {name}", got == want, str(got))
+expect("form clean: old shop whose login posts elsewhere",
+       run("oldlogin.com", PLAIN + "<form action='https://sso-x.com/a'><input type=password></form>"), "✅")
+
+# 5 hacked WordPress
+AGE_DAYS["hacked.com"] = 4000
+PAGES["hacked.com"] = PLAIN
+PAGES["https://hacked.com/wp-content/uploads/bank/"] = f"<title>Sign in</title>{LOGIN}"
+expect("wordpress: login form in a system folder", paste("https://hacked.com/wp-content/uploads/bank/"), "❌")
+PAGES["https://hacked.com/wp-login.php"] = LOGIN
+expect("wordpress clean: the normal login page", paste("https://hacked.com/wp-login.php"), "✅")
+
+# 6 recovery phrase
+seed = "<textarea placeholder='Enter your 12-word recovery phrase'></textarea>"
+expect("seed phrase: a new site asks for it", run("wallet-sync.com", seed, days=5), "❌")
+expect("seed phrase clean: an article only mentions it",
+       run("cryptoblog.com", PLAIN + "<p>Never share your seed phrase or recovery phrase.</p><input name='search'>"), "✅")
+
+# 7 hidden redirect, Cloudflare warning
+c = run("jumper.com", "<meta http-equiv='refresh' content='0;url=https://other-x.com/a'>", days=1000)
+fact("redirect: a meta refresh to another site is reported", c.data.get("page_jump") == "other-x.com", str(c.findings)[:120])
+c = run("bigshop.com", PLAIN + "<script>if(x){location.href='https://other-x.com'}</script>")
+fact("redirect clean: a link inside a normal page's script", not c.data.get("page_jump"))
+c = run("flagged.com", "<html><title>Suspected phishing site | Cloudflare</title></html>")
+expect("cloudflare warning page", c, "❌")
+
+# 8 the @ trick
+c = paste("https://paypal.com@evil-pay2.com/login")
+fact("@ trick is reported", c.domain == "evil-pay2.com" and any("@" in t for _, t in c.findings), str(c.findings)[:100])
+fact("@ trick clean: an e-mail address", not m.Check("john.smith@goodshop.com").shown_host and
+   not m.Check("https://goodshop.com/@user.name").shown_host)
+
+# 9, 10 the extra list and the well-known sites
+AGE_DAYS["listed.com"] = 3000
+expect("extra list only: check by hand", paste("listed.com", soft=["listed.com"]), "⚠")
+AGE_DAYS["famous.com"] = 3000
+SOFT.clear()
+LISTED.add("famous.com")
+m.FEEDS = {k: v for k, v in m.FEEDS.items() if k != "BlockList Project"}
+m._FEED_SETS.clear()
+for f in m.cache_dir().glob("feed_*"):
+    f.unlink()
+expect("very popular site in a list is not PHISHING at once", m.analyze("famous.com", deep=False, render=False), "⚠")
+fact("a customer page on a platform is never well-known", not m.known_good("famous.github.io"))
+
+# 11 lookalike domains
+import lookalike  # noqa: E402
+names = [n for n, _ in lookalike.variants("abb-bank.az")]
+fact("lookalike: typical imitations are made", {"abb-bank.com", "abb-bank-login.com", "abbbank.az"} <= set(names), len(names))
+fact("lookalike: official domains are left out", "abb-bank.az" not in names and len(names) <= lookalike.MAX_NAMES)
+real = lookalike._resolve
+lookalike._resolve = lambda n: ["1.2.3.4"] if n in ("abb-bank.com", "abbbank.az") else []
+fact("lookalike: only existing ones are shown", {r["domain"] for r in lookalike.search("https://www.abb-bank.az/x")} == {"abb-bank.com", "abbbank.az"})
+lookalike._resolve = lambda n: ["1.2.3.4"]
+try:
+    lookalike.search("abb-bank.az")
+    fact("lookalike: a network that answers everything is noticed", False)
+except ValueError:
+    fact("lookalike: a network that answers everything is noticed", True)
+lookalike._resolve = real
+
+base = m.FEEDS["Phishing.Database"].rsplit("/", 1)[0]
+for f in m.cache_dir().glob("feed_*"):
+    f.unlink()
+got = m._cached_text("feed_Phishing.Database.txt", m.FEEDS["Phishing.Database"])
+fact("list in parts: both parts are joined", got.count("phish7.example") == 2 and "\n\n" not in got)
+(m.cache_dir() / "feed_Phishing.Database.txt").unlink()
+DOWN.add(base + "/phishing-domains-ACTIVE2.txt")
+got = m._cached_text("feed_Phishing.Database.txt", m.FEEDS["Phishing.Database"])
+fact("list in parts: a missing part means the spare address, never half a list", got.count("phish7.example") == 1)
+DOWN.add(m.FEED_FALLBACK["Phishing.Database"])
+(m.cache_dir() / "feed_Phishing.Database.txt").unlink()
+fact("list: both addresses refuse", m._cached_text("feed_Phishing.Database.txt", m.FEEDS["Phishing.Database"]) == "")
+
 print(f"\n{sum(R)}/{len(R)} passed")
 sys.exit(0 if all(R) else 1)

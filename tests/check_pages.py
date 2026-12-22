@@ -40,7 +40,11 @@ CALLS = []
 
 def fake_http_get(url, timeout=25, accept=None, max_bytes=3_000_000, extra=None):
     CALLS.append(url)
-    if "phish.co.za" in url or "blocklistproject" in url or "disposable" in url:
+    if "warninglists" in url:
+        return 200, url, '{"list": [\n' + ",\n".join(f'"top{i}.com"' for i in range(60)) + "\n]}"
+    if url.endswith(".manifest.txt"):
+        return 200, url, "phishing-domains-ACTIVE1.txt"
+    if "destroylist" in url or "Phishing.Database" in url or "phish.co.za" in url or "blocklistproject" in url or "disposable" in url:
         return 200, url, FEED
     if "rdap.org/domain/" in url:
         import json
