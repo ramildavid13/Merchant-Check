@@ -308,6 +308,10 @@ EXACT = {
     "Nəzarət siyahısını aç": "Открыть список контроля",
     "⚠  Əvvəlki yeniləmə alınmadı: köhnə versiya qaldı. Yenidən cəhd edin": "⚠  Прошлое обновление не завершилось: осталась старая версия. Попробуйте снова",
     "Yenidən cəhd et": "Попробовать снова",
+    'Bankın DNS-i bu saytı kateqoriyaya görə bloklayıb (0.0.0.0): sayt bank şəbəkəsindən açılmır. Bu, zərərli olması demək deyil.': 'DNS банка блокирует этот сайт по категории (0.0.0.0): из сети банка он не открывается. Это не значит, что сайт вредоносный.',
+    'Sayt açılmadı: bankın DNS filtri bloklayıb (0.0.0.0). Saytı bank şəbəkəsindən kənarda əl ilə yoxlayın.': 'Сайт не открылся: фильтр DNS банка блокирует его (0.0.0.0). Проверьте вручную вне сети банка.',
+    'bankın DNS filtri bloklayıb (0.0.0.0); real IP görünmür': 'заблокирован DNS-фильтром банка (0.0.0.0); реальный IP не виден',
+    'bankın DNS filtri bloklayıb, məzmun yoxlanmadı': 'заблокирован DNS-фильтром банка, содержимое не проверено',
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -496,6 +500,8 @@ EXACT = {
 }
 
 PARTS = {
+    'Sayt yalnız www.': 'Сайт открывается только по адресу www.',
+    ' ünvanında açılır (domenin özünün ünvanı yoxdur).': ' (у самого домена нет адреса).',
     "Yeniləndi: versiya ": "Обновлено: версия ",
     " tərəfindən söndürülüb (": ": домен отключён (",
     "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): из-за жалобы, ложных данных владельца или неоплаты. Возможно, закрытый фишинг, это не рабочий магазин — проверьте вручную",

@@ -1714,10 +1714,29 @@ def is_ip(host):
         return False
 
 
+_DEFANG = [(re.compile(r"\bhxxp(s?)(?=\[?:)", re.I), r"http\1"), (re.compile(r"\[:\]"), ":"),
+           (re.compile(r"\s*(?:\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\})\s*", re.I), ".")]
+
+
+def refang(text):
+    """Links written safe in tickets and alerts: hxxps://evil[.]com, evil(dot)com -> https://evil.com."""
+    for rx, rep in _DEFANG:
+        text = rx.sub(rep, text)
+    return text
+
+
+def _real_zone(host):
+    """False for 'invoice.docx' / 'file.pdf': the last part is no domain zone (when the list is shipped)."""
+    psl = _psl()
+    if "tlds" not in psl:                       # "za" is only listed as co.za, org.za …: every rule's last label
+        psl["tlds"] = {r.rsplit(".", 1)[-1] for r in psl["rules"] | psl["wild"]}
+    return not psl["tlds"] or host.rsplit(".", 1)[-1] in psl["tlds"]
+
+
 def extract_domain(text):
     """'ENGLISH LOLASPEAK.COM' / 'https://x.com/a?b' -> 'lolaspeak.com'. Payment company prefixes are skipped.
     A pasted URL is read by the URL rules: the host after 'user@', IP hosts, and never a file name from the path."""
-    text = (text or "")[:MAX_INPUT]
+    text = refang((text or "")[:MAX_INPUT])
     pu = parse_url(text)
     if pu and (is_ip(pu[0]) or "://" in text or "@" in text.split("/")[0] or pu[1]):
         return pu[0]
@@ -1741,7 +1760,7 @@ def extract_domain(text):
     if not hosts:
         return None
     hosts = [h[4:] if h.startswith("www.") else h for h in hosts]
-    hosts = [h for h in hosts if "." in h]          # "Inf*www.conferencefora": a cut descriptor, no zone -> search by name
+    hosts = [h for h in hosts if "." in h and _real_zone(h)]   # "Inf*www.conferencefora" (cut), "invoice.docx": no zone
     if not hosts:
         return None
     hosts = [h for h in hosts if h not in PSP_HOSTS] or ([] if DESCRIPTOR_PREFIX.match(text) else hosts)
@@ -1791,6 +1810,8 @@ def incomplete(c):
     if CLOSED_TITLE.search(d.get("title") or ""):
         return True                                  # the hosting company closed it: there is no site to judge
     page_ok = bool((d.get("html") or "").strip() or d.get("dom") or d.get("cf_dom"))
+    if not page_ok and (d.get("rule_trusted") or (d.get("dns_blocked") and known_good(c.domain))):
+        page_ok = True          # trusted by the team / a world-famous site the bank's filter blocks: the page is not needed
     feeds_ok = d.get("feed_hits") is not None
     age_ok = d.get("age_days") is not None or bool(d.get("first_cert")) or \
         bool(d.get("wayback_first"))                 # the archive shows since when the site exists (.az, .eu: no RDAP)
@@ -1806,8 +1827,8 @@ class Check:
     cancel = None   # threading.Event set by analyze(); stops Edge when the search is cancelled
 
     def __init__(self, raw):
-        raw = (raw or "")[:MAX_INPUT]
-        self.raw = raw
+        self.raw = (raw or "")[:MAX_INPUT]
+        raw = refang(self.raw)                  # hxxps://evil[.]com/login: the page path is kept too
         pu = parse_url(raw or "")
         self.port = pu[1] if pu else None
         # https://paypal.com@evil.com/ : the reader sees paypal.com, the browser opens evil.com
@@ -1937,6 +1958,9 @@ class Check:
             return sorted({m.lower().rstrip(".") for m in re.findall(r"nameserver\s*=\s*(\S+)", txt)})
         if rtype == "MX":
             return sorted({m.lower().rstrip(".") for m in re.findall(r"mail exchanger\s*=\s*(\S+)", txt)})
+        if rtype == "A":                                 # the answer part only (after "Name:"), not the DNS server
+            ans = txt.split("Name:", 1)[1] if "Name:" in txt else ""
+            return sorted(set(re.findall(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])", ans)))
         return []
 
     def dns(self):
@@ -1950,6 +1974,8 @@ class Check:
             nohost = {getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA") if hasattr(socket, n)} | {11001, 11004}
             if e.errno in nohost:
                 out["A"], a_ok = [], True
+                if "0.0.0.0" in (self._nslookup("A") or []):     # Windows hides a 0.0.0.0 answer (bank DNS filter)
+                    out["A"] = ["0.0.0.0"]
             else:
                 out["A"], a_ok = [], False
                 self.failed.append(f"DNS A (müvəqqəti xəta: {e})")
@@ -1967,6 +1993,13 @@ class Check:
         ns = out.get("NS", []) or []
         host = "Cloudflare (real host gizlidir)" if any("cloudflare" in n for n in ns) else ", ".join(ns[:2]) or "—"
         mx = ", ".join(out.get("MX", [])[:3]) or "MX yoxdur"
+        if a and set(a) <= {"0.0.0.0"}:
+            # the bank's DNS filter (streaming, games…): not a sign of fraud, but the page cannot be opened from here
+            self.data["dns_blocked"] = True
+            self.notes.append("Bankın DNS-i bu saytı kateqoriyaya görə bloklayıb (0.0.0.0): sayt bank şəbəkəsindən "
+                              "açılmır. Bu, zərərli olması demək deyil.")
+            self.rows["DNS / Hosting"] = ("bankın DNS filtri bloklayıb (0.0.0.0); real IP görünmür", 0)
+            return
         if a_ok and not a:
             self.notes.append("Domen IP-yə resolve olmur (sayt bağlı və ya silinib ola bilər).")
         if set(a) & SINKHOLE_IPS:
@@ -2190,6 +2223,12 @@ class Check:
             status, final, body = exact if same else (None, None, "")
             err, exact = "platformadakı səhifə açılmadı və ya bağlıdır", None
         if status is None and not exact:
+            self._wait("dns")
+            if self.data.get("dns_blocked"):
+                self.failed.append("Sayt açılmadı: bankın DNS filtri bloklayıb (0.0.0.0). Saytı bank şəbəkəsindən "
+                                   "kənarda əl ilə yoxlayın.")
+                self.rows["Saytın məzmunu"] = ("bankın DNS filtri bloklayıb, məzmun yoxlanmadı", 0)
+                return
             self.failed.append(f"Sayt açılmadı ({err}). Phishing saytları tez bağlanır — bunun özü də siqnaldır.")
             self.rows["Saytın məzmunu"] = ("sayt açılmadı", 0)
             return
@@ -3622,8 +3661,12 @@ class Check:
         tags = sorted({str(t).lower() for p in pulses for t in (p.get("tags") or [])})
         phishy = [t for t in tags if any(k in t for k in ("phish", "scam", "fraud", "carding", "skimm", "fake"))]
         names = "; ".join(str(p.get("name", ""))[:60] for p in pulses[:2])
+        self._wait("feeds")                             # the popular-sites list is loaded there
         if not n:
             self.deep["AlienVault OTX"] = ("təhdid hesabatı yoxdur", 0)
+        elif known_good(self.domain):                   # temu.com: named in reports about scams that imitate it
+            self.deep["AlienVault OTX"] = (f"{n} hesabatda adı keçir, amma dünyanın ən populyar saytlarındandır "
+                                           "(adətən onu təqlid edən kampaniyalarda çəkilir) — bal verilmədi", 0)
         elif allow:                                         # popular / allow-listed domain: info only
             self.deep["AlienVault OTX"] = (f"{n} hesabatda adı keçir, amma domen etibarlı siyahıdadır "
                                            f"({', '.join(map(str, allow[:2]))}) — bal verilmədi", 0)
@@ -4726,7 +4769,7 @@ _SHORT = set()
 
 def is_short_link(raw):
     """(host, path) when the text is a link of a shortening service (bit.ly/abc), else None."""
-    pu = parse_url(raw or "")
+    pu = parse_url(refang(raw or ""))
     if not pu or pu[2] in ("", "/") or pu[0] in PSP_HOSTS:
         return None
     if not _SHORT:

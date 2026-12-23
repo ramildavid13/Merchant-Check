@@ -162,6 +162,7 @@ def _run(jid, raw, save_history):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MerchantCheck"
+    timeout = 30                    # a client that stops sending mid-request does not keep a thread forever
     allowed_hosts = {"127.0.0.1", "localhost"}
     save_history = True
 
@@ -201,6 +202,18 @@ class Handler(BaseHTTPRequestHandler):
         return _jobs.get(jid)
 
     # ---- routes
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (ConnectionError, TimeoutError):
+            pass
+        except Exception:                       # never a dropped connection without an answer
+            applog.error("[web] sorğu xətası", True, kind="error")
+            try:
+                self._send(500, {"error": "Daxili xəta"})
+            except Exception:
+                pass
+
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, {"error": "host"})
@@ -255,6 +268,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(n) or b"{}")
         except (ValueError, OSError):
             return self._send(400, {"error": "Sorğu oxunmadı"})
+        if not isinstance(data, dict):
+            return self._send(400, {"error": "Sorğu oxunmadı"})
         if u.path == "/api/check":
             raw = str(data.get("q") or "").strip()[:MAX_INPUT]
             if not raw:
@@ -269,7 +284,8 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=_run, args=(jid, raw, self.save_history), daemon=True).start()
             return self._send(200, {"id": jid})
         if u.path == "/api/cancel":
-            job = _jobs.get(str(data.get("id") or ""))
+            jid = data.get("id")
+            job = _jobs.get(jid) if isinstance(jid, str) else None
             if job:
                 job["cancel"].set()
             return self._send(200, {"ok": True})

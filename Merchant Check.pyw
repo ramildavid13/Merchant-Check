@@ -2519,7 +2519,7 @@ def build_history(win):
 
     def row_menu(e):
         iid = tree.identify_row(e.y)
-        if not iid:
+        if not iid or tree.identify_region(e.x, e.y) == "heading":
             return
         tree.selection_set(iid)
         r = selected()
@@ -2553,7 +2553,7 @@ def build_history(win):
     q.bind("<KeyRelease>", fill)
     tree.bind("<Double-1>", open_saved)
     tree.bind("<Return>", open_saved)
-    tree.bind("<Button-3>", row_menu)
+    tree.bind("<Button-3>", row_menu, add="+")    # "+": the column menu on the header stays
     RoundButton(top, text="Yenidən yoxla", icon="refresh", size=9, command=rerun).pack(side="right", padx=8)
     data["recs"] = history.load()
     data["preset"] = HIST_PRESET.pop("kind", None)

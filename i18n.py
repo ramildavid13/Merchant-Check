@@ -309,6 +309,10 @@ EXACT = {
     "Nəzarət siyahısını aç": "Open the watchlist",
     "⚠  Əvvəlki yeniləmə alınmadı: köhnə versiya qaldı. Yenidən cəhd edin": "⚠  The last update did not finish: the old version stayed. Try again",
     "Yenidən cəhd et": "Try again",
+    'Bankın DNS-i bu saytı kateqoriyaya görə bloklayıb (0.0.0.0): sayt bank şəbəkəsindən açılmır. Bu, zərərli olması demək deyil.': "The bank's DNS blocks this site by category (0.0.0.0): it does not open from the bank network. This does not mean it is malicious.",
+    'Sayt açılmadı: bankın DNS filtri bloklayıb (0.0.0.0). Saytı bank şəbəkəsindən kənarda əl ilə yoxlayın.': "The site did not open: the bank's DNS filter blocks it (0.0.0.0). Check it by hand outside the bank network.",
+    'bankın DNS filtri bloklayıb (0.0.0.0); real IP görünmür': "blocked by the bank's DNS filter (0.0.0.0); the real IP is not visible",
+    'bankın DNS filtri bloklayıb, məzmun yoxlanmadı': "blocked by the bank's DNS filter, content not checked",
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -497,6 +501,8 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    'Sayt yalnız www.': 'The site opens only at www.',
+    ' ünvanında açılır (domenin özünün ünvanı yoxdur).': ' (the domain itself has no address).',
     "Yeniləndi: versiya ": "Updated: version ",
     " tərəfindən söndürülüb (": ": switched off by it (",
     "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): because of a complaint, false owner data or an unpaid bill. It may be a closed phishing site, it is not a working shop — check by hand",
