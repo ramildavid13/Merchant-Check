@@ -67,6 +67,47 @@ def _best_by_name(raw, job):
     return raw                      # analyze() still tries to find the site by the name itself
 
 
+def _tiles(c):
+    """The 4 tiles of the desktop app (same rules as tile_values there). Colour = a name, the page picks the shade."""
+    d = c.data
+    age = d.get("age_days")
+    age_txt = (f"{age / 365:.1f} il" if age >= 365 else f"{age} gün") if age is not None else "—"
+    age_col = "red" if age is not None and age < 30 else "amber" if age is not None and age < 180 else "blue"
+    try:
+        created = d.get("created")
+        age_sub = f"yaradılıb {created:%d.%m.%Y}" if age is not None and age < 365 else f"yaradılıb {created:%Y}"
+    except Exception:
+        age_sub = "WHOIS məlumatı yoxdur"
+    hits = list(d.get("feed_hits") or [])
+    for flag, name in (("gsb_bad", "Google"), ("abusech_bad", "abuse.ch"), ("otx_bad", "OTX")):
+        if d.get(flag):
+            hits.append(name)
+    loaded = d.get("feed_hits") is not None
+    feed_txt, feed_col = ("var", "red") if hits else ("təmiz", "green") if loaded else ("—", "muted")
+    n_bases = 2 + sum(1 for k in ("Təhdid bazaları (abuse.ch)", "Google Safe Browsing", "AlienVault OTX") if k in c.deep)
+    feed_sub = ", ".join(hits)[:26] if hits else f"{n_bases} bazada yoxdur" if loaded else "yüklənmədi"
+    brand_bad = any(k in t for _, t in c.findings for k in ("Brend təqlidi", "bank / scheme", "favicon", "3-D Secure"))
+    if "card_otp" in d.get("counted", set()):
+        form = ("kart + OTP", "red", "kart və OTP sahəsi var")
+    elif d.get("own_card_form"):
+        form = ("kart", "amber", "saytın öz kart forması var")
+    elif d.get("dom") or d.get("html"):
+        form = ("yoxdur", "green", "kart sahəsi tapılmadı")
+    else:
+        form = ("—", "muted", "səhifə oxunmadı")
+    return [["Domen yaşı", age_txt, age_col, age_sub], ["Phishing bazaları", feed_txt, feed_col, feed_sub],
+            ["Brend təqlidi", "var" if brand_bad else "yoxdur", "red" if brand_bad else "green",
+             "brend təqlidi əlaməti" if brand_bad else "oxşar brend tapılmadı"], ["Kart/OTP forması", *form]]
+
+
+def _safe_tiles(c):
+    try:
+        return _tiles(c)
+    except Exception:
+        applog.error("[web] göstərici kartları hesablanmadı", True, kind="check")
+        return []
+
+
 def _step(job, name):
     """Live checklist like the desktop app: "rdap" = running, "rdap:done" = finished."""
     key = name.split(":")[0]
@@ -102,6 +143,7 @@ def _run(jid, raw, save_history):
                     "notes": list(getattr(c, "notes", []) or []),
                     "shot": bool(s.get("screenshot") and Path(s["screenshot"]).exists()),
                     "secs": round(time.perf_counter() - t0, 1),
+                    "tiles": _safe_tiles(c),
                 }
                 job["shot_path"] = s.get("screenshot")
                 job["state"] = "done"
@@ -168,7 +210,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         if u.path == "/favicon.ico":
             return self._send(200, (HERE / "merchant_check.ico").read_bytes(), "image/x-icon")
-        if u.path in ("/fonts/Rubik-Regular.ttf", "/fonts/Rubik-Medium.ttf", "/fonts/Rubik-Bold.ttf"):
+        if u.path in ("/fonts/IBMPlexSans-Regular.ttf", "/fonts/IBMPlexSans-Medium.ttf",
+                      "/fonts/IBMPlexSans-SemiBold.ttf", "/fonts/IBMPlexMono-Regular.ttf"):
             return self._send(200, (HERE / u.path.rsplit("/", 1)[1]).read_bytes(), "font/ttf",
                               {"Cache-Control": "max-age=86400"})
         job = self._job(q)
