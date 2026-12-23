@@ -121,16 +121,17 @@ def _update_folder(sha):
 def _run_update_with(folder):
     import updater
     started = []
-    real_popen, real_dir = subprocess.Popen, updater.update_dir
+    real_popen, real_dir, real_mark = subprocess.Popen, updater.update_dir, updater.PENDING
     subprocess.Popen = lambda *a, **k: started.append(a)
     updater.update_dir = lambda: folder
+    updater.PENDING = Path(folder) / "update_pending.json"     # never the app's own folder
     try:
         updater.run_update()
         return None, started
     except RuntimeError as e:
         return str(e), started
     finally:
-        subprocess.Popen, updater.update_dir = real_popen, real_dir
+        subprocess.Popen, updater.update_dir, updater.PENDING = real_popen, real_dir, real_mark
 
 
 def test_should_refuse_an_update_whose_checksum_does_not_match():

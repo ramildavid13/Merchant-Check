@@ -1741,6 +1741,9 @@ def extract_domain(text):
     if not hosts:
         return None
     hosts = [h[4:] if h.startswith("www.") else h for h in hosts]
+    hosts = [h for h in hosts if "." in h]          # "Inf*www.conferencefora": a cut descriptor, no zone -> search by name
+    if not hosts:
+        return None
     hosts = [h for h in hosts if h not in PSP_HOSTS] or ([] if DESCRIPTOR_PREFIX.match(text) else hosts)
     return hosts[0] if hosts else None
 
@@ -2149,13 +2152,22 @@ class Check:
     def _fetch(self, path="/"):
         """The page over https, then http. Returns (status, final_url, body)."""
         host = self.domain + (f":{self.port}" if getattr(self, "port", None) else "")
-        try:
-            return http_get(f"https://{host}{path}")
-        except Exception as e:
-            try:
-                return http_get(f"http://{host}{path}")
-            except Exception:
-                raise e from None
+        hosts = [host] if getattr(self, "port", None) or self.domain.startswith("www.") else [host, "www." + host]
+        if self.data.get("www_only"):
+            hosts = hosts[1:]
+        first = None
+        for h in hosts:                     # some sites answer only on www. (ecutbrasil.com.br has no address itself)
+            for scheme in ("https", "http"):
+                try:
+                    res = http_get(f"{scheme}://{h}{path}")
+                except Exception as e:
+                    first = first or e
+                    continue
+                if h != host and not self.data.get("www_only"):
+                    self.data["www_only"] = True
+                    self.notes.append(f"Sayt yalnız www.{self.domain} ünvanında açılır (domenin özünün ünvanı yoxdur).")
+                return res
+        raise first
 
     def content(self):
         if self._blocked():
