@@ -116,6 +116,24 @@ Kodda dəyişiklik edəndən sonra: `python build_setup.py`. Yeni `Merchant Chec
 
 Quraşdırıcını düzəltməzdən əvvəl testləri işə salın: `python tests/run.py`. Testlər internetə çıxmır və təxminən 5 saniyə çəkir; hamısı keçməlidir. QA sənədləri (risk xəritəsi, test planı, təhlükəsizlik, buraxılış qərarı) `qa/` qovluğundadır.
 
+## Sayt versiyası (brauzerdə)
+
+Eyni yoxlama brauzerdə də işləyir (`web_app.py`). Hələlik yalnız bu kompüterdə açılır:
+
+```powershell
+python web_app.py
+```
+
+Sonra brauzerdə http://127.0.0.1:8765 açın. Merchant adı və ya domen yazıb **Yoxla** basın; nəticə, şəkil və PDF hesabat pəncərəli proqramdakı kimidir.
+
+Bankın daxili serverinə qoyulanda (IT təsdiqindən sonra):
+
+```powershell
+python web_app.py --host 0.0.0.0 --port 8765 --allow merchantcheck.bank.local
+```
+
+`--allow`: komandanın brauzerdə yazacağı ünvan. Başqa ünvanla gələn sorğular rədd olunur. Kart nömrəsi yazılsa, sorğu qəbul edilmir; saytdan gələn mətn səhifəyə yalnız mətn kimi qoyulur.
+
 ## Tam səhifə yoxlaması (Edge)
 
 Proqram saytı görünməz Edge pəncərəsində (müvəqqəti, təmiz profil) tam yükləyir: JavaScript ilə açılan kart, OTP və login formalarını, ödəniş səhifəsini görür və screenshot çəkir. Söndürmək üçün `config.json`-da `"render": false` yazın.

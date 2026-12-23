@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merchant Check</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  @font-face { font-family: Rubik; src: url(/fonts/Rubik-Regular.ttf); font-weight: 400; }
+  @font-face { font-family: Rubik; src: url(/fonts/Rubik-Medium.ttf); font-weight: 500; }
+  @font-face { font-family: Rubik; src: url(/fonts/Rubik-Bold.ttf); font-weight: 700; }
+  :root {
+    --abb: #6E5BFF; --abb2: #3D8BFF; --bg: #0B0B10; --head: #0F0F14; --card: #1C1C24; --card2: #26262F;
+    --ink: #F5F5F7; --text2: #A1A1AE; --muted: #6E6E7C; --line: #25252E; --line2: #34343F;
+    --green: #3DDC97; --amber: #FFB547; --red: #FF5C5C;
+    --tint-g: #12291F; --tint-a: #2E2414; --tint-r: #33191B; --tint-b: #24223A;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 Rubik, "Segoe UI", sans-serif; }
+  header { background: var(--head); border-bottom: 1px solid var(--line); padding: 14px 28px;
+           display: flex; align-items: center; gap: 12px; }
+  header .logo { width: 30px; height: 30px; border-radius: 8px;
+                 background: linear-gradient(135deg, var(--abb), var(--abb2)); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; }
+  header .sub { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .accent { height: 2px; background: linear-gradient(90deg, var(--abb), var(--abb2)); }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 24px 60px; }
+  .search { display: flex; gap: 10px; }
+  .search input { flex: 1; background: var(--card2); color: var(--ink); border: 1px solid var(--line2);
+                  border-radius: 12px; padding: 14px 16px; font: inherit; font-size: 16px; outline: none; }
+  .search input:focus { border-color: var(--abb); }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 12px; padding: 0 22px; color: #fff;
+           background: linear-gradient(135deg, var(--abb), var(--abb2)); font-weight: 500; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: var(--card2); color: var(--ink); border: 1px solid var(--line2); }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 2px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin-top: 18px; }
+  .hidden { display: none !important; }
+  .verdict { display: flex; gap: 20px; align-items: center; }
+  .verdict .txt { flex: 1; min-width: 0; }
+  .verdict .big { font-size: 24px; font-weight: 700; }
+  .verdict .line2 { color: var(--text2); margin-top: 4px; word-break: break-word; }
+  .gauge { width: 92px; height: 92px; border-radius: 50%; display: grid; place-items: center; flex: none;
+           font-size: 26px; font-weight: 700; }
+  .gauge span { background: var(--card); width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; }
+  .shot { max-width: 200px; max-height: 140px; border-radius: 10px; border: 1px solid var(--line2); cursor: zoom-in; flex: none; }
+  .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .actions button { padding: 9px 16px; font-size: 14px; }
+  h2 { font-size: 14px; color: var(--text2); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 10px; font-weight: 500; }
+  ul.reasons { margin: 0; padding-left: 20px; }
+  ul.reasons li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.k { color: var(--text2); width: 34%; }
+  .steps { color: var(--text2); font-size: 13px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 12px; }
+  .steps div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 640px) { .steps { grid-template-columns: 1fr 1fr; } }
+  .steps div::before { content: "✓  "; color: var(--green); }
+  .steps div.cur::before { content: "●  "; color: var(--abb); }
+  .bar { height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; margin-bottom: 12px; }
+  .bar i { display: block; height: 100%; width: 30%; background: linear-gradient(90deg, var(--abb), var(--abb2));
+           animation: slide 1.1s infinite ease-in-out; }
+  @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+  .err { border-color: var(--red); background: var(--tint-r); }
+  .note { color: var(--text2); font-size: 14px; }
+  .warnings li { color: var(--amber); }
+  #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; cursor: zoom-out; }
+  #zoom img { max-width: 92vw; max-height: 92vh; border-radius: 10px; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 30px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"></div><h1>Merchant Check</h1>
+  <div class="sub">Anti-fraud · sayt yoxlaması</div>
+</header>
+<div class="accent"></div>
+<main>
+  <form class="search" id="form" autocomplete="off">
+    <input id="q" maxlength="300" placeholder="Sayt, URL və ya merchant adı — məs. wolt.com və ya Wolt" autofocus>
+    <button id="go" type="submit">Yoxla</button>
+  </form>
+  <div class="hint">Kart nömrəsi, müştəri adı və ya hesab məlumatı yazmayın: yalnız sayt və ya merchant adı.</div>
+
+  <section id="busy" class="card hidden">
+    <div class="bar"><i></i></div>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b id="busyTitle">Yoxlanır…</b>
+      <span><span id="timer" class="note"></span> &nbsp; <button class="ghost" id="stop" type="button" style="padding:6px 14px">Dayandır</button></span>
+    </div>
+    <div class="steps" id="steps" style="margin-top:10px"></div>
+  </section>
+
+  <section id="error" class="card err hidden"></section>
+
+  <section id="result" class="hidden">
+    <div class="card" id="vcard">
+      <div class="verdict">
+        <div class="gauge" id="gauge"><span id="score"></span></div>
+        <div class="txt">
+          <div class="big" id="vtext"></div>
+          <div class="line2" id="vline"></div>
+        </div>
+        <img id="shot" class="shot hidden" alt="Saytın şəkli">
+      </div>
+      <div class="actions">
+        <button id="pdf" type="button">PDF hesabat</button>
+        <button class="ghost" id="copy" type="button">Nəticəni kopyala</button>
+      </div>
+    </div>
+    <div class="card"><h2>Əsas səbəblər</h2><ul class="reasons" id="reasons"></ul></div>
+    <div class="card"><h2>Tövsiyə</h2><div id="rec"></div></div>
+    <div class="card"><h2>Yoxlama detalları</h2><table id="facts"></table></div>
+    <div class="card hidden" id="failedCard"><h2>Yoxlanıla bilmədi</h2><ul class="reasons warnings" id="failed"></ul></div>
+    <div class="card hidden" id="notesCard"><h2>Qeydlər</h2><ul class="reasons note" id="notes"></ul></div>
+  </section>
+  <footer>Nəticə avtomatikdir: qərarı analitik verir. VirusTotal, Safer Payments / Way4 tarixçəsini əl ilə yoxlayın.</footer>
+</main>
+<div id="zoom" class="hidden"><img id="zoomImg" alt=""></div>
+
+<script>
+"use strict";
+// Everything from the checked site is put on the page with textContent only: never as HTML.
+const $ = id => document.getElementById(id);
+const COLORS = {"✅": ["--green", "--tint-g"], "⚠️": ["--amber", "--tint-a"], "❌": ["--red", "--tint-r"], "❔": ["--muted", "--card"]};
+let job = null, t0 = 0, timer = null, last = null;
+
+function show(id, on) { $(id).classList.toggle("hidden", !on); }
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+function li(list, text) { const e = document.createElement("li"); e.textContent = text; list.appendChild(e); }
+
+async function api(path, body) {
+  const opt = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-MC": "1"}, body: JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function fail(msg) {
+  stopTimer(); show("busy", false); show("result", false);
+  $("error").textContent = "⚠  " + msg; show("error", true); $("go").disabled = false;
+}
+
+function stopTimer() { if (timer) clearInterval(timer); timer = null; }
+
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  if (job) api("/api/cancel", {id: job}).catch(() => {});
+  show("error", false); show("result", false); show("busy", true); clear($("steps"));
+  $("busyTitle").textContent = "Yoxlanır… “" + q + "”";
+  $("go").disabled = true;
+  t0 = performance.now(); stopTimer();
+  timer = setInterval(() => $("timer").textContent = ((performance.now() - t0) / 1000).toFixed(0) + " san", 500);
+  try {
+    const r = await api("/api/check", {q});
+    if (r.pan) $("q").value = "";
+    job = r.id; poll(job);
+  } catch (e) {
+    if (/Kart nömrəsi/.test(e.message)) $("q").value = "";
+    fail(e.message);
+  }
+});
+
+$("stop").addEventListener("click", () => {
+  if (job) api("/api/cancel", {id: job}).catch(() => {});
+  job = null; stopTimer(); show("busy", false); $("go").disabled = false;
+});
+
+async function poll(id) {
+  if (id !== job) return;
+  let s;
+  try { s = await api("/api/job?id=" + id); } catch (e) { return fail(e.message); }
+  if (id !== job) return;
+  const box = $("steps"); clear(box);
+  s.steps.forEach(([t, done]) => { const d = document.createElement("div"); d.textContent = t;
+    if (!done && s.state !== "done") d.className = "cur"; box.appendChild(d); });
+  const fin = s.steps.filter(x => x[1]).length;
+  if (s.steps.length) $("busyTitle").textContent = "Yoxlanır…  " + fin + " / " + s.steps.length + " addım";
+  if (s.state === "done") return render(s.result);
+  if (s.state === "error") return fail(s.error || "Yoxlama alınmadı");
+  setTimeout(() => poll(id), 700);
+}
+
+function render(r) {
+  last = r; stopTimer(); show("busy", false); $("go").disabled = false;
+  const key = Object.keys(COLORS).find(k => r.verdict.startsWith(k)) || "❔";
+  const [c, tint] = COLORS[key].map(v => getComputedStyle(document.documentElement).getPropertyValue(v).trim());
+  const pct = Math.max(0, Math.min(100, r.score));
+  $("gauge").style.background = `conic-gradient(${c} ${pct * 3.6}deg, var(--line2) 0)`;
+  $("score").textContent = r.score; $("score").style.color = c;
+  $("vcard").style.background = tint; $("vcard").style.borderColor = c;
+  $("vtext").textContent = r.verdict; $("vtext").style.color = c;
+  $("vline").textContent = (r.found_by_name ? "Tapılan sayt: " : "") + r.domain +
+    "   ·   risk score " + r.score + "   ·   dispute riski: " + r.dispute + "   ·   " + r.secs + " san";
+  const reasons = $("reasons"); clear(reasons); r.reasons.forEach(t => li(reasons, t));
+  $("rec").textContent = r.rec;
+  const facts = $("facts"); clear(facts);
+  r.facts.forEach(([k, v]) => { const tr = facts.insertRow(); const a = tr.insertCell(), b = tr.insertCell();
+    a.className = "k"; a.textContent = k; b.textContent = v; });
+  const failed = $("failed"); clear(failed); r.failed.forEach(t => li(failed, t)); show("failedCard", r.failed.length);
+  const notes = $("notes"); clear(notes); r.notes.forEach(t => li(notes, t)); show("notesCard", r.notes.length);
+  if (r.shot) { $("shot").src = "/api/shot?id=" + job; show("shot", true); } else show("shot", false);
+  show("result", true);
+}
+
+$("shot").addEventListener("click", () => { $("zoomImg").src = $("shot").src; show("zoom", true); });
+$("zoom").addEventListener("click", () => show("zoom", false));
+document.addEventListener("keydown", e => { if (e.key === "Escape") show("zoom", false); });
+
+$("pdf").addEventListener("click", () => { if (job) location.href = "/api/pdf?id=" + job; });
+$("copy").addEventListener("click", async () => {
+  if (!last) return;
+  const text = [`Merchant Check: ${last.domain}`, `Nəticə: ${last.verdict} — risk score ${last.score}`,
+    "Əsas səbəblər:", ...last.reasons.map(t => "- " + t), "Tövsiyə: " + last.rec].join("\n");
+  try { await navigator.clipboard.writeText(text); $("copy").textContent = "Kopyalandı ✓"; }
+  catch { $("copy").textContent = "Kopyalanmadı"; }
+  setTimeout(() => $("copy").textContent = "Nəticəni kopyala", 1500);
+});
+</script>
+</body>
+</html>
