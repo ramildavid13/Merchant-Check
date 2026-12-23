@@ -307,6 +307,8 @@ EXACT = {
     "Bugünkü phishing nəticələrini göstər": "Show today's phishing results",
     "Bugünkü şübhəli nəticələri göstər": "Show today's suspicious results",
     "Nəzarət siyahısını aç": "Open the watchlist",
+    "⚠  Əvvəlki yeniləmə alınmadı: köhnə versiya qaldı. Yenidən cəhd edin": "⚠  The last update did not finish: the old version stayed. Try again",
+    "Yenidən cəhd et": "Try again",
     "Şirkət reyestri (UK)": "Company registry (UK)",
     "Rəylərdə şikayətlər": "Complaints in reviews",
     "Scheme cavabı": "Scheme reply",
@@ -495,6 +497,7 @@ EXACT = {
 
 # pieces of texts that are put together at run time; longest first when applied
 PARTS = {
+    "Yeniləndi: versiya ": "Updated: version ",
     " tərəfindən söndürülüb (": ": switched off by it (",
     "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): because of a complaint, false owner data or an unpaid bill. It may be a closed phishing site, it is not a working shop — check by hand",
     "Domen registrar": "Domain registrar",

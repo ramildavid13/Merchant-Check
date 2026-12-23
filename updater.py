@@ -106,7 +106,58 @@ def run_update():
         raise RuntimeError("Setup faylının SHA-256 yoxlaması alınmadı: fayl işə salınmadı")
     tmp.write_bytes(data)
     # pythonw has no console: the Setup needs real output handles, otherwise PowerShell stops silently
-    log = open(tmp.parent / "update_log.txt", "w", encoding="utf-8", errors="replace")
+    log_path = tmp.parent / "update_log.txt"
+    log = open(log_path, "w", encoding="utf-8", errors="replace")
+    _mark_pending(log_path)
     subprocess.Popen(["cmd", "/c", str(tmp)], cwd=str(tmp.parent), stdin=subprocess.DEVNULL, stdout=log,
                      stderr=subprocess.STDOUT,
                      creationflags=0x08000000 | 0x00000200 if os.name == "nt" else 0)   # no window, own group
+
+
+# ---- did the last update really happen? The Setup can be stopped from outside (for example by the
+#      security agent) together with this program: then nothing tells the analyst that the old version stayed.
+PENDING = APP_DIR / "update_pending.json"
+
+
+def _mark_pending(log_path):
+    import json
+    import time
+    try:
+        PENDING.write_text(json.dumps({"from": installed_version(), "ts": time.time(), "log": str(log_path)}),
+                           encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _read_log(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()[-600:]
+    except (OSError, TypeError):
+        return ""
+
+
+def pending_result(min_age=0):
+    """After an update was started: ("ok", new version), ("failed", Setup output) or None.
+    min_age: seconds the Setup gets before a still-unchanged version counts as failed."""
+    import json
+    import time
+    try:
+        rec = json.loads(PENDING.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except ValueError:
+        rec = {}                                     # damaged marker: report as failed and remove it
+    if not isinstance(rec, dict):
+        rec = {}
+    now_v = installed_version()
+    if rec.get("from") and now_v and now_v != rec.get("from"):
+        res = ("ok", now_v)
+    elif time.time() - float(rec.get("ts") or 0) < min_age:
+        return None                                 # the Setup may still be working
+    else:
+        res = ("failed", _read_log(rec.get("log")))
+    try:
+        PENDING.unlink()
+    except OSError:
+        pass
+    return res

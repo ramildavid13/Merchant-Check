@@ -306,6 +306,8 @@ EXACT = {
     "Bugünkü phishing nəticələrini göstər": "Показать phishing за сегодня",
     "Bugünkü şübhəli nəticələri göstər": "Показать подозрительные за сегодня",
     "Nəzarət siyahısını aç": "Открыть список контроля",
+    "⚠  Əvvəlki yeniləmə alınmadı: köhnə versiya qaldı. Yenidən cəhd edin": "⚠  Прошлое обновление не завершилось: осталась старая версия. Попробуйте снова",
+    "Yenidən cəhd et": "Попробовать снова",
     "Şirkət reyestri (UK)": "Реестр компаний (UK)",
     "Rəylərdə şikayətlər": "Жалобы в отзывах",
     "Scheme cavabı": "Ответ схеме",
@@ -494,6 +496,7 @@ EXACT = {
 }
 
 PARTS = {
+    "Yeniləndi: versiya ": "Обновлено: версия ",
     " tərəfindən söndürülüb (": ": домен отключён (",
     "): şikayət, yalan sahib məlumatı və ya ödənilməmiş haqq səbəbi ilə. Bağlanmış phishing ola bilər, işlək mağaza deyil — əl ilə yoxlayın": "): из-за жалобы, ложных данных владельца или неоплаты. Возможно, закрытый фишинг, это не рабочий магазин — проверьте вручную",
     "Domen registrar": "Регистратор домена",

@@ -2693,9 +2693,30 @@ def do_update():
         updater.run_update()
         applog.info("update", f"yeniləmə başladı ({updater.installed_version() or '—'} → yeni versiya)")
         update_lbl.config(text="⬆  Yenilənir… proqram bağlanıb yenidən açılacaq")
+        root.after(60_000, lambda: report_update(min_age=55))   # the Setup closes this window in seconds
     except Exception as e:
         applog.error("Yeniləmə alınmadı", True, kind="update")
         update_lbl.config(text=f"Yeniləmə alınmadı: {str(e)[:70]}")
+
+
+def report_update(min_age=0):
+    """Tells whether the last started update really happened (on start, and 60 s after starting one)."""
+    try:
+        res = updater.pending_result(min_age)
+    except Exception:
+        return
+    if not res:
+        return
+    if res[0] == "ok":
+        applog.info("update", f"yeniləndi: versiya {res[1]}")
+        toast(f"Yeniləndi: versiya {res[1]}", "ok", 4000)
+        return
+    applog.warn("update", "yeniləmə alınmadı: Setup yarımçıq dayandı (təhlükəsizlik proqramı dayandırmış ola bilər)"
+                + (f" · Setup çıxışı: {res[1]}" if res[1] else ""))
+    UPDATE_HIDDEN["on"] = False
+    show_bar(update_bar, update_lbl, update_bar_btn,
+             "⚠  Əvvəlki yeniləmə alınmadı: köhnə versiya qaldı. Yenidən cəhd edin",
+             "Yenidən cəhd et", do_update, TINT_A)
 
 
 def periodic():
@@ -6029,6 +6050,7 @@ tick_clock()
 entry.focus_set()
 update_watch_count()
 refresh_watch_notice()
+root.after(1500, report_update)         # did the update started last time really happen?
 root.after(2000, periodic)              # updates + due watchlist checks, then every hour
 start_tray()
 root.deiconify()
