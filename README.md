@@ -119,12 +119,8 @@ Quraşdırıcını düzəltməzdən əvvəl testləri işə salın: `python test
 ## Sayt versiyası (brauzerdə)
 
 Eyni yoxlama brauzerdə də işləyir (`web_app.py`). Hələlik yalnız bu kompüterdə açılır:
-
-```powershell
-python web_app.py
-```
-
-Sonra brauzerdə http://127.0.0.1:8765 açın. Merchant adı və ya domen yazıb **Yoxla** basın; nəticə, şəkil və PDF hesabat pəncərəli proqramdakı kimidir.
+**Merchant Check Web.bat** faylına iki klik edin: server arxa planda açılır və brauzerdə http://127.0.0.1:8765 özü açılır
+(ikinci dəfə klikləsəniz, sadəcə səhifə yenidən açılır). Server kompüter söndürülənə qədər işləyir. Merchant adı və ya domen yazıb **Yoxla** basın; nəticə, şəkil və PDF hesabat pəncərəli proqramdakı kimidir.
 
 Bankın daxili serverinə qoyulanda (IT təsdiqindən sonra):
 

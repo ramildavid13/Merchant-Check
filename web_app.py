@@ -240,16 +240,28 @@ def main(argv=None):
     ap.add_argument("--allow", action="append", default=[],
                     help="extra host name the browser uses for this server (can repeat)")
     ap.add_argument("--no-history", action="store_true", help="do not write checks to the history")
+    ap.add_argument("--open", action="store_true", help="open the page in the default browser")
     a = ap.parse_args(argv)
     applog.setup()
     Handler.allowed_hosts = {"127.0.0.1", "localhost", *(h.lower() for h in a.allow)}
     if a.host not in ("127.0.0.1", "localhost"):
         Handler.allowed_hosts.add(a.host.lower())
     Handler.save_history = not a.no_history
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    url = f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}/"
+    try:
+        srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    except OSError:                         # already running (second double-click): just show the page
+        if a.open:
+            import webbrowser
+            webbrowser.open(url)
+            return
+        raise
     srv.daemon_threads = True
-    applog.info("start", f"[web] server açıldı: http://{a.host}:{a.port}")
-    print(f"Merchant Check web: http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}", flush=True)
+    applog.info("start", f"[web] server açıldı: {url}")
+    print(f"Merchant Check web: {url}", flush=True)
+    if a.open:
+        import webbrowser
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
