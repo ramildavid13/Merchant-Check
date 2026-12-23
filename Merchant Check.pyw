@@ -1890,6 +1890,12 @@ def show_search(raw, res, err, sid):
     if not res:
         set_result(MUTED, CARD, "Heç nə tapılmadı", err[:90] if err else "Domeni özünüz yazın, məs. wolt.com")
         return
+    # the best match is checked at once: the analyst does not have to choose (the result says which site it was)
+    best = res[0]["domain"]
+    applog.info("check", f"ada görə tapıldı: {raw[:80]} → {best}")
+    rerun(best)
+    state["found_from"] = (state["scan"], raw)
+    return
     res = res[:4 if COMPACT else 6]
     state["sr"] = (raw, res)
     typo = res[0].get("typo_of")
@@ -2216,6 +2222,10 @@ def show(c, err, scan=None, record=True):
         gauge.reset()
         notify("Merchant Check: sayt tapılmadı", state.get("raw") or "")
         return
+    ff = state.pop("found_from", None)
+    if ff and ff[0] == scan and not getattr(c, "found_by_name", None):
+        c.found_by_name = ff[1]                  # typed a name: the best site was picked by itself
+        c.notes.append(f"Sayt ada görə tapıldı: \"{ff[1]}\" → {c.domain}. Düzgün sayt olduğunu yoxlayın.")
     state["check"] = c
     key = (c.verdict.split() or ["?"])[0]
     color, tint, label, word = THEME.get(key, (INK, CARD, c.verdict, ""))
